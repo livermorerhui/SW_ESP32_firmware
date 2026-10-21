@@ -31,7 +31,8 @@ enum class FaultCode : uint16_t {
   MEASUREMENT_UNAVAILABLE = 200,
   INVALID_PARAM = 300,
   NOT_ARMED = 400,
-  FAULT_LOCKED = 401
+  FAULT_LOCKED = 401,
+  AUTHORIZATION_REQUIRED = 402
 };
 
 // verification contract 对外区分“谁触发了停波”。
@@ -71,6 +72,7 @@ inline const char* faultCodeName(FaultCode code) {
     case FaultCode::INVALID_PARAM: return "INVALID_PARAM";
     case FaultCode::NOT_ARMED: return "NOT_ARMED";
     case FaultCode::FAULT_LOCKED: return "FAULT_LOCKED";
+    case FaultCode::AUTHORIZATION_REQUIRED: return "AUTHORIZATION_REQUIRED";
   }
   return "UNKNOWN";
 }

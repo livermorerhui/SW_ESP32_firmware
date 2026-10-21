@@ -73,7 +73,11 @@ inline String audioCueNack(AudioCueId id, const char* reason) {
 }
 
 inline String startRejected(FaultCode reason) {
-  return (reason == FaultCode::FAULT_LOCKED) ? "NACK:FAULT_LOCKED" : "NACK:NOT_ARMED";
+  if (reason == FaultCode::FAULT_LOCKED) return "NACK:FAULT_LOCKED";
+  if (reason == FaultCode::AUTHORIZATION_REQUIRED) {
+    return "NACK:AUTHORIZATION_REQUIRED reason=（AUTHORIZATION_REQUIRED）";
+  }
+  return "NACK:NOT_ARMED";
 }
 
 inline String cap(

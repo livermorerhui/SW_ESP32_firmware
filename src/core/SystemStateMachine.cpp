@@ -41,6 +41,7 @@ FaultOrigin faultOrigin(FaultCode code) {
     case FaultCode::INVALID_PARAM:
     case FaultCode::NOT_ARMED:
     case FaultCode::FAULT_LOCKED:
+    case FaultCode::AUTHORIZATION_REQUIRED:
     case FaultCode::NONE:
       return FaultOrigin::COMMAND_INPUT;
   }
@@ -947,6 +948,14 @@ bool SystemStateMachine::requestStart(FaultCode& reason) {
       startSnapshot.laserAvailable ? 1 : 0,
       startSnapshot.protectionDegraded ? 1 : 0);
 
+  if (!commercial_start_allowed) {
+    reason = FaultCode::AUTHORIZATION_REQUIRED;
+    SW_VERBOSE_SERIAL_PRINTLN(
+        "[LAYER:START_GATE] decision=reject reason=AUTHORIZATION_REQUIRED");
+    HumanReadableLog::startDecision(false, "：设备授权未生效");
+    return false;
+  }
+
   if (blocking_fault_code != FaultCode::NONE) {
     reason = FaultCode::FAULT_LOCKED;
     SW_VERBOSE_SERIAL_PRINTF(
@@ -1050,6 +1059,17 @@ bool SystemStateMachine::requestStart(FaultCode& reason) {
   setState(TopState::RUNNING);
   reason = FaultCode::NONE;
   return true;
+}
+
+void SystemStateMachine::setCommercialStartAllowed(bool allowed) {
+  if (commercial_start_allowed == allowed) return;
+  commercial_start_allowed = allowed;
+  SW_VERBOSE_SERIAL_PRINTF(
+      "[AUTH] commercial_start_allowed=%d\n", allowed ? 1 : 0);
+}
+
+bool SystemStateMachine::commercialStartAllowed() const {
+  return commercial_start_allowed;
 }
 
 void SystemStateMachine::stopForConfigurationFault() {

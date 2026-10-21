@@ -14,6 +14,7 @@
 #include "HubAckBuilder.h"
 #include "modules/wave/WaveModule.h"
 #include "modules/laser/LaserModule.h"
+#include "modules/authorization/AuthorizationService.h"
 #include "ota/FirmwareRollbackConfirmation.h"
 #include "transport/ble/BleTransport.h"
 
@@ -24,6 +25,7 @@ static SystemStateMachine g_fsm;
 static WaveModule g_wave;
 static LaserModule g_laser;
 static BleTransport g_ble;
+static AuthorizationService g_authorization;
 static String g_bleDeviceName;
 static String buildBleDeviceName(PlatformModel model);
 
@@ -75,8 +77,12 @@ static const char* resetReasonName(esp_reset_reason_t reason) {
 
 class HubHandler : public CommandHandler, public BleDisconnectSink {
 public:
-  HubHandler(SystemStateMachine* fsm, WaveModule* wave, LaserModule* laser)
-    : sm(fsm), w(wave), l(laser) {}
+  HubHandler(
+      SystemStateMachine* fsm,
+      WaveModule* wave,
+      LaserModule* laser,
+      AuthorizationService* authorization)
+    : sm(fsm), w(wave), l(laser), auth(authorization) {}
 
   bool handle(const Command& c, String& outAck) override {
     switch (c.type) {
@@ -270,6 +276,38 @@ public:
             l->streamSubscriptionRateHz());
         return true;
       }
+
+      case CmdType::AUTH_BEGIN:
+        if (!auth) {
+          outAck = "NACK:AUTH reason=（AUTH_SERVICE_UNAVAILABLE）";
+          return false;
+        }
+        return auth->handleBegin(c.authorization, outAck);
+
+      case CmdType::AUTH_CHUNK:
+        if (!auth) {
+          outAck = "NACK:AUTH reason=（AUTH_SERVICE_UNAVAILABLE）";
+          return false;
+        }
+        return auth->handleChunk(c.authorization, outAck);
+
+      case CmdType::AUTH_COMMIT: {
+        if (!auth) {
+          outAck = "NACK:AUTH reason=（AUTH_SERVICE_UNAVAILABLE）";
+          return false;
+        }
+        const bool accepted = auth->handleCommit(c.authorization, outAck);
+        if (sm) sm->setCommercialStartAllowed(auth->canStart());
+        return accepted;
+      }
+
+      case CmdType::AUTH_STATUS_QUERY:
+        if (!auth) {
+          outAck = "NACK:AUTH reason=（AUTH_SERVICE_UNAVAILABLE）";
+          return false;
+        }
+        outAck = auth->statusAck();
+        return true;
 
       case CmdType::WAVE_SET: {
         HumanReadableLog::command("设置波形参数");
@@ -635,9 +673,10 @@ private:
   SystemStateMachine* sm;
   WaveModule* w;
   LaserModule* l;
+  AuthorizationService* auth;
 };
 
-static HubHandler g_handler(&g_fsm, &g_wave, &g_laser);
+static HubHandler g_handler(&g_fsm, &g_wave, &g_laser, &g_authorization);
 
 static String buildBleDeviceName(PlatformModel model) {
   switch (model) {
@@ -700,6 +739,12 @@ void setup() {
   // Init order: state machine -> rollback confirmation -> modules -> startup measurement gate -> BLE transport.
   // EventBus is connected to BLE only after BLE queues are initialized; startup samples are recovered by SNAPSHOT.
   g_fsm.begin(&g_eventBus, &g_wave);
+  String firmwareDeviceId;
+  if (!FirmwareDeviceIdentityProvider::readFromEfuse(firmwareDeviceId)) {
+    firmwareDeviceId = "";
+  }
+  g_authorization.begin(firmwareDeviceId);
+  g_fsm.setCommercialStartAllowed(g_authorization.canStart());
   FirmwareRollbackConfirmation::confirmIfPending();
 
   g_wave.begin(&g_eventBus);

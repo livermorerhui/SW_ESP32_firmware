@@ -184,6 +184,63 @@ public:
       out.type = CmdType::DEVICE_SECURITY_QUERY;
       return true;
     }
+    if (s.equalsIgnoreCase("AUTH:STATUS?")) {
+      out.type = CmdType::AUTH_STATUS_QUERY;
+      return true;
+    }
+    if (s.startsWith("AUTH:BEGIN")) {
+      out.type = CmdType::AUTH_BEGIN;
+      String transferId, total, grantVersion, sha256;
+      if (!readParam("transfer_id=", transferId) ||
+          !readParam("total=", total) ||
+          !readParam("grant_version=", grantVersion) ||
+          !readParam("sha256=", sha256)) {
+        err = "INVALID_PARAM";
+        return false;
+      }
+      int totalValue = 0;
+      int grantVersionValue = 0;
+      if (!parseStrictInt(total, totalValue) || totalValue <= 0 ||
+          !parseStrictInt(grantVersion, grantVersionValue) || grantVersionValue <= 0 ||
+          sha256.length() != 64) {
+        err = "INVALID_PARAM";
+        return false;
+      }
+      out.authorization.transferId = transferId;
+      out.authorization.totalBytes = static_cast<uint32_t>(totalValue);
+      out.authorization.grantVersion = static_cast<uint32_t>(grantVersionValue);
+      out.authorization.sha256 = sha256;
+      return true;
+    }
+    if (s.startsWith("AUTH:CHUNK")) {
+      out.type = CmdType::AUTH_CHUNK;
+      String transferId, index, data;
+      if (!readParam("transfer_id=", transferId) ||
+          !readParam("index=", index) || !readParam("data=", data)) {
+        err = "INVALID_PARAM";
+        return false;
+      }
+      int indexValue = 0;
+      if (!parseStrictInt(index, indexValue) || indexValue < 0 ||
+          data.length() == 0 || (data.length() % 2) != 0) {
+        err = "INVALID_PARAM";
+        return false;
+      }
+      out.authorization.transferId = transferId;
+      out.authorization.chunkIndex = static_cast<uint32_t>(indexValue);
+      out.authorization.dataHex = data;
+      return true;
+    }
+    if (s.startsWith("AUTH:COMMIT")) {
+      out.type = CmdType::AUTH_COMMIT;
+      String transferId;
+      if (!readParam("transfer_id=", transferId)) {
+        err = "INVALID_PARAM";
+        return false;
+      }
+      out.authorization.transferId = transferId;
+      return true;
+    }
     // Keep this exact query ahead of the legacy F/I/E substring parser below:
     // DEVICE:GET_CONFIG contains "E:" and would otherwise be mistaken for a
     // legacy wave command.

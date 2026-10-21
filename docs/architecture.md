@@ -1,5 +1,10 @@
 # SonicWave 系统架构文档
 
+状态：当前实现架构（源码事实）
+更新时间：2026-10-21
+
+本文记录当前固件已经运行的结构，不把规划中的重构写成已实现。按业务模块理解和重构目标请阅读 [`architecture_refactor_design.md`](./architecture_refactor_design.md)；按任务、线程和真实调用路径请阅读 [`architecture_runtime.md`](./architecture_runtime.md)。
+
 ## 1. 系统总体架构
 
 SonicWave 由 Android App、BLE 通信链路、ESP32 固件、Wave 输出链路、Laser 测重链路组成。
@@ -178,3 +183,29 @@ NewSensorModule (Safety Related)
     -> state/fault transition
     -> EventBus fault/state notify
 ```
+
+## 7. 业务模块与重构设计入口
+
+从业务角度，固件功能分为：
+
+```text
+蓝牙连接
+  -> 传输协议
+  -> 设备身份 / 律动授权
+  -> 律动会话
+  -> 正弦波输出
+  -> 激光传感器
+  -> 安全保护
+```
+
+其中：
+
+- 蓝牙连接只负责连接和数据收发。
+- 传输协议只负责命令、事件的编码和解析。
+- 律动会话负责决定是否进入运行状态。
+- 正弦波模块只负责执行已经批准的输出。
+- 激光模块只负责提供测量和在位事实。
+- 安全保护负责提出停止要求，最终停波仍由 `SystemStateMachine` 执行。
+- 律动授权是新增的商业功能，不应混入正弦波、激光或安全故障逻辑。
+
+详细的业务模块地图、APP/后台/ESP32 交互、目标模块、迁移顺序和验收矩阵见 [`architecture_refactor_design.md`](./architecture_refactor_design.md)。

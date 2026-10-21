@@ -30,6 +30,10 @@ enum class CmdType : uint8_t {
   LEAVE_PROTECTION_SET,
   MOTION_SAMPLING_MODE_SET,
   STREAM_SET,
+  AUTH_BEGIN,
+  AUTH_CHUNK,
+  AUTH_COMMIT,
+  AUTH_STATUS_QUERY,
   LEGACY_FIE     // 兼容 F/I/E 组合命令
 };
 
@@ -101,6 +105,15 @@ struct StreamSubscriptionCommand {
   uint8_t rateHz = 10;
 };
 
+struct AuthorizationTransferCommand {
+  String transferId;
+  uint32_t totalBytes = 0;
+  uint32_t grantVersion = 0;
+  String sha256;
+  uint32_t chunkIndex = 0;
+  String dataHex;
+};
+
 struct Command {
   CmdType type = CmdType::CAP_QUERY;
   WaveParams wave{};
@@ -117,6 +130,7 @@ struct Command {
   DeviceProfileConfigCommand deviceProfileConfig{};
   DegradedStartCommand degradedStart{};
   StreamSubscriptionCommand streamSubscription{};
+  AuthorizationTransferCommand authorization{};
 
   // Captured by BleTransport when the command enters the control queue.
   // They are not wire fields; they fence delayed work from an older BLE

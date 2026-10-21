@@ -47,6 +47,8 @@ public:
   bool startReady() const;
   bool leaveDetectionEnabled() const;
   void setSensorHealthy(bool healthy);
+  void setCommercialStartAllowed(bool allowed);
+  bool commercialStartAllowed() const;
   const char* lastStopReasonText() const;
   const char* lastStopSourceText() const;
   SafetySignalKind lastStopSafetyEffect() const;
@@ -128,6 +130,7 @@ private:
   float start_ready_stable_weight_kg = 0.0f;
   bool sensor_healthy = false;
   bool sensor_state_known = false;
+  bool commercial_start_allowed = true;
   bool has_logged_start_ready = false;
   bool last_logged_start_ready = false;
   float last_logged_start_ready_weight_kg = 0.0f;
