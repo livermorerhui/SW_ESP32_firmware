@@ -289,7 +289,7 @@ AuthorizationSnapshotProjection    → 查询/回报的只读投影
 - `AuthorizationSnapshotProjection` 负责生成查询和实际回报，原先的 `AuthorizationReport` 不单独建立 Owner；
 - 授权组件不得直接操作 `WaveModule`、I2S 或 `LaserModule`，启停和受控停机仍由 `SystemStateMachine` 统一负责。
 
-授权 BLE 传输的施工候选已归档：新增独立 Auth GATT Service，保留旧 NUS/WAVE 和 OTA 通道；按 `AUTH_OPEN → TRANSFER_BEGIN → DATA → COMMIT → AUTH_RESULT` 工作流传输完整 COSE 包。MVP 候选上限为 COSE 1536 字节、传输总长 2048 字节、有效 MTU 至少 64、单连接一个 transfer、约 2KB 临时重组缓冲；未提交数据不得写入正式授权区。具体 UUID、帧头布局、端序、CRC、错误码和兼容矩阵仍需在授权协议合同中冻结，当前不代表已实现。
+授权 BLE 传输的施工候选已归档：新增独立 Auth GATT Service，保留旧 NUS/WAVE 和 OTA 通道；唯一工作流为 `BEGIN → CHUNK → COMMIT → ACK/NACK`，用于传输完整 COSE 包。MVP 候选上限为 COSE 1536 字节、传输总长 2048 字节、有效 MTU 至少 64、单连接一个 transfer、约 2KB 临时重组缓冲；未提交数据不得写入正式授权区。具体 UUID、帧头布局、端序、CRC、错误码和兼容矩阵以 SW 三端接口合同 v1 为准，当前不代表已实现。
 
 授权施工还必须满足以下运行约束：旧/新 APP 的原有 WAVE 和设备功能保持兼容；Auth Service 不改变广播、NUS 或 OTA 合同；BLE callback 不执行验签、NVS 或耗时策略；授权处理不得等待或占用 I2S、Wave、Laser 和安全状态机的实时资源；单连接资源有界，忙时返回明确 `BUSY`；授权传输与波形、激光测量、安全停波并发时不得产生欠载、延迟或语义变化。阶段 10 的性能验收必须与无授权基线对照，不能只凭编译通过。
 
@@ -501,7 +501,7 @@ algorithm, nonce, signature
 - 授权状态优先通过版本化能力查询或独立状态命令返回，不直接塞入固定长度的旧 `SNAPSHOT`，除非完成 MTU、字段兼容和旧 APP 忽略规则评审。
 - 设备身份始终由 `FirmwareDeviceIdentityProvider` 提供，APP 传入的设备 ID 只作为匹配条件，不能成为真相源。
 
-当前业务存量边界：目前没有已销售的分期设备；已售设备全部是全款旧固件设备。因此，旧固件默认保持原有启动和输出行为，不能因授权模块尚未存在而锁定。未来分期设备只有在新固件具备 Auth Service、配套 APP 能完成 `AUTH_OPEN`、首次授权已持久化并回报成功后，Backend 才能启用 `authorization_required=true`。
+当前业务存量边界：目前没有已销售的分期设备；已售设备全部是全款旧固件设备。因此，旧固件默认保持原有启动和输出行为，不能因授权模块尚未存在而锁定。未来分期设备只有在新固件具备 Auth Service、配套 APP 能完成 `BEGIN/CHUNK/COMMIT`、首次授权已持久化并回报成功后，Backend 才能启用 `authorization_required=true`。
 
 版本组合原则：
 
@@ -512,9 +512,9 @@ algorithm, nonce, signature
 | 旧/新 | 新固件继续接受旧WAVE | 授权设备不能绕过升级APP门禁 |
 | 新/新 | 原功能保持，可执行存量迁移 | 执行完整授权闭环 |
 
-固件只执行签名授权凭据中的实际资格，不直接执行 Backend 的 `authorization_required` 布尔目标。首次授权、授权更新、锁定、结清和存量迁移都必须经过 `AuthorizationVerifier`、`AuthorizationPolicy`、`AuthorizationStore`，成功持久化后再通过 `AuthorizationEligibilityPort` 提供给 `SystemStateMachine`；目标值未送达时不得覆盖本机当前有效状态。
+固件只执行签名授权凭据中的实际资格，不直接执行 Backend 的 `authorization_required` 布尔目标。首次授权、授权更新、锁定、结清和存量迁移都必须经过 `AuthorizationVerifier`、`AuthorizationPolicy`、`AuthorizationStore`，成功持久化后再通过 `AuthorizationEligibilityPort` 提供给 `SystemStateMachine`；目标值未送达时不得覆盖本机当前有效状态。`authorization_required=false` 表示全款或已结清长期授权：离线额度字段填 0 并忽略，不启动离线计量和额度门禁。
 
-ESP32本地授权快照建议保存设备绑定、`authorization_required`、`entitlement`、`contract_mode`、`grant_id`、`grant_version`、payload 指纹、有效期、当前周期额度总量、累计次数/秒数、已处理 `quota_update_id`、运行同步状态以及 generation/提交标记/CRC。订单手机号、验证码、付款流水不进入快照。上电时只恢复最新完整快照；不清零用量、不降低版本、不自动恢复中断训练；快照损坏时保留旧有效记录并对已启用授权门禁的设备拒绝启动。旧全款免授权设备的存量迁移另列为 MVP 后专题。
+ESP32本地授权快照建议保存设备绑定、`authorization_required`、`entitlement`、`contract_mode`、`grant_id`、`grant_version`、payload 指纹、有效期、当前周期额度总量、累计次数/秒数、已处理 `quota_update_id`、运行同步状态以及 generation/提交标记/CRC。`QUOTA_TOPUP` 在当前周期内替换额度基线并将当前周期已用次数/秒数重置为 0，同一 `quota_update_id` 不能重复生效；月份切换由 `AUTH_UPDATE` 建立新周期。订单手机号、验证码、付款流水不进入快照。上电时只恢复最新完整快照；不清零用量、不降低版本、不自动恢复中断训练；快照损坏时保留旧有效快照并对已启用授权门禁的设备拒绝启动。旧全款免授权设备的存量迁移另列为 MVP 后专题。
 
 NVS施工建议：授权/额度更新写入非活动槽位，完成读回和完整性校验后再切换活动槽位；用量检查点使用有界的小记录，不能按秒写Flash；所有写入在非实时上下文完成，Wave/I2S、Laser和BLE callback不直接写NVS。掉电时无提交标记的新槽位必须被丢弃，不能覆盖旧有效授权。NVS的掉电恢复和磨损均衡能力不能替代生产阶段的NVS Encryption、Flash Encryption和防整片回滚措施。
 
