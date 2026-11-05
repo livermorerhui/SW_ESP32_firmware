@@ -10,6 +10,7 @@
 #include <freertos/task.h>
 #include <atomic>
 #include <string>
+#include "auth/AuthorizationTransferContracts.h"
 #include "config/GlobalConfig.h"
 #include "core/EventBus.h"
 #include "core/FirmwareLogPolicy.h"
@@ -35,7 +36,9 @@ public:
   virtual ~AuthorizationTransferSink() = default;
 };
 
-class BleTransport : public EventSink, public FirmwareOtaStatusSink {
+class BleTransport : public EventSink,
+                     public FirmwareOtaStatusSink,
+                     public AuthorizationResponsePort {
 public:
   void begin(CommandBus* cb, const char* deviceName = nullptr, const char* advertisedModel = nullptr);
   void updateAdvertisingIdentity(const char* deviceName, const char* advertisedModel = nullptr);
@@ -48,7 +51,7 @@ public:
   void setAuthorizationTransferSink(AuthorizationTransferSink* s) {
     authorizationTransferSink = s;
   }
-  bool sendAuthorizationResponse(const uint8_t* payload, size_t length);
+  bool sendAuthorizationResponse(const uint8_t* payload, size_t length) override;
   void setPlatformSnapshotOwner(const PlatformSnapshotOwner* owner) { platformSnapshotOwner = owner; }
 
   // EventSink

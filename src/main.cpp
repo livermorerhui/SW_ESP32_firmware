@@ -13,6 +13,7 @@
 #include "core/VerboseSerial.h"
 #include "core/SystemStateMachine.h"
 #include "auth/AuthorizationService.h"
+#include "auth/AuthorizationTransferManager.h"
 #include "HubAckBuilder.h"
 #include "modules/wave/WaveModule.h"
 #include "modules/laser/LaserModule.h"
@@ -35,6 +36,7 @@ static AuthorizationService g_authorization;
 static WaveModule g_wave;
 static LaserModule g_laser;
 static BleTransport g_ble;
+static AuthorizationTransferManager g_authorizationTransfer(&g_ble);
 static BleDeviceConfigEffects g_bleConfigEffects(&g_ble);
 
 static void configureHumanSerialLog() {
@@ -157,6 +159,7 @@ void setup() {
   g_cmdBus.setHandler(&g_handler);
 
   g_ble.setDisconnectSink(&g_bleLifecycle);
+  g_ble.setAuthorizationTransferSink(&g_authorizationTransfer);
   g_ble.setPlatformSnapshotOwner(&g_fsm);
   waitForMeasurementStartupResolved();
   g_bleConfigEffects.setInitialDeviceName(

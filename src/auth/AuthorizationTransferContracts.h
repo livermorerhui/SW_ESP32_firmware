@@ -1,0 +1,28 @@
+#pragma once
+
+#include <Arduino.h>
+#include <stdint.h>
+
+enum class AuthorizationFrameType : uint8_t {
+  BEGIN = 1,
+  CHUNK = 2,
+  COMMIT = 3,
+};
+
+enum class AuthorizationAckType : uint8_t {
+  ACK = 0x80,
+  NACK = 0x81,
+};
+
+struct AuthorizationTransferResult {
+  bool accepted = false;
+  bool persisted = false;
+  const char* reasonCode = "AUTH_TRANSFER_INVALID";
+  uint64_t grantVersion = 0;
+};
+
+class AuthorizationResponsePort {
+public:
+  virtual bool sendAuthorizationResponse(const uint8_t* payload, size_t length) = 0;
+  virtual ~AuthorizationResponsePort() = default;
+};
