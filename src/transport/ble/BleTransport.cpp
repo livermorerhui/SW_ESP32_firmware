@@ -296,6 +296,18 @@ class MyOtaDataCallbacks : public BLECharacteristicCallbacks {
   }
 };
 
+class MyAuthorizationCallbacks : public BLECharacteristicCallbacks {
+  void onWrite(BLECharacteristic* c) override {
+    if (!g_self || !c) return;
+    const std::string raw = c->getValue();
+    if (raw.empty()) return;
+    if (!g_self->enqueueAuthorizationFrame(raw)) {
+      SW_VERBOSE_SERIAL_PRINTF("[AUTH BLE] event=queue_rejected bytes=%u\n",
+          static_cast<unsigned>(raw.size()));
+    }
+  }
+};
+
 void BleTransport::controlTaskThunk(void* arg) {
   static_cast<BleTransport*>(arg)->controlTaskLoop();
 }
@@ -337,6 +349,7 @@ void BleTransport::begin(CommandBus* cb, const char* deviceName, const char* adv
 
   controlQueue = xQueueCreate(kControlQueueLen, sizeof(ControlMsg));
   otaQueue = xQueueCreate(8, sizeof(OtaMsg));
+  authQueue = xQueueCreate(4, sizeof(AuthMsg));
   txControlQueue = xQueueCreate(kTxControlQueueLen, sizeof(TxMsg));
   txStreamQueue = xQueueCreate(kTxStreamQueueLen, sizeof(TxMsg));
   streamSendMutex = xSemaphoreCreateMutex();
@@ -406,6 +419,16 @@ void BleTransport::begin(CommandBus* cb, const char* deviceName, const char* adv
       BLECharacteristic::PROPERTY_NOTIFY);
   pOtaStatus->addDescriptor(new BLE2902());
   otaSvc->start();
+
+  BLEService* authSvc = pServer->createService(AUTH_SERVICE_UUID);
+  BLECharacteristic* authRx = authSvc->createCharacteristic(
+      AUTH_CHAR_UUID_RX,
+      BLECharacteristic::PROPERTY_WRITE | BLECharacteristic::PROPERTY_WRITE_NR);
+  authRx->setCallbacks(new MyAuthorizationCallbacks());
+  pAuthTx = authSvc->createCharacteristic(
+      AUTH_CHAR_UUID_TX, BLECharacteristic::PROPERTY_NOTIFY);
+  pAuthTx->addDescriptor(new BLE2902());
+  authSvc->start();
   otaManager.begin(platformSnapshotOwner, this);
 
   configureAdvertising(
@@ -1096,6 +1119,43 @@ bool BleTransport::enqueueCommand(const std::string& raw) {
   return xQueueSend(controlQueue, &msg, 0) == pdTRUE;
 }
 
+bool BleTransport::enqueueAuthorizationFrame(const std::string& raw) {
+  if (!authQueue || raw.empty() || raw.size() > sizeof(AuthMsg::payload)) return false;
+  AuthMsg msg{};
+  msg.length = static_cast<uint16_t>(raw.size());
+  memcpy(msg.payload, raw.data(), raw.size());
+  msg.sessionId = sessionId;
+  msg.connId = currentConnId;
+  msg.connIdKnown = currentConnIdValid;
+  return xQueueSend(authQueue, &msg, 0) == pdTRUE;
+}
+
+bool BleTransport::processAuthorizationFrame() {
+  if (!authQueue) return false;
+  AuthMsg msg{};
+  if (xQueueReceive(authQueue, &msg, 0) != pdTRUE) return false;
+  const bool stale = !deviceConnected || msg.sessionId != sessionId ||
+      (msg.connIdKnown && (!currentConnIdValid || msg.connId != currentConnId));
+  if (stale) {
+    SW_VERBOSE_SERIAL_PRINTF("[AUTH BLE] event=stale_frame session_id=%lu current_session=%lu\n",
+        static_cast<unsigned long>(msg.sessionId),
+        static_cast<unsigned long>(sessionId));
+    return true;
+  }
+  if (authorizationTransferSink) {
+    authorizationTransferSink->onAuthorizationFrame(
+        msg.payload, msg.length, msg.sessionId, msg.connId, msg.connIdKnown);
+  }
+  return true;
+}
+
+bool BleTransport::sendAuthorizationResponse(const uint8_t* payload, size_t length) {
+  if (!pAuthTx || !deviceConnected || !payload || length == 0 || length > 240) return false;
+  pAuthTx->setValue(const_cast<uint8_t*>(payload), length);
+  pAuthTx->notify();
+  return true;
+}
+
 bool BleTransport::enqueueOtaControlWrite(const std::string& raw) {
   return enqueueOtaWrite(OtaMsg::Type::CONTROL, raw);
 }
@@ -1599,6 +1659,7 @@ void BleTransport::controlTaskLoop() {
   ControlMsg msg{};
 
   while (true) {
+    if (processAuthorizationFrame()) continue;
     if (xQueueReceive(controlQueue, &msg, controlTaskIdleWaitTicks()) != pdTRUE) {
       const uint32_t nowMs = millis();
       if (!deviceConnected) {

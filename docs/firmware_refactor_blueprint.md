@@ -489,6 +489,7 @@ algorithm, nonce, signature
 - `AuthorizationStore`：独立 `sw_auth` NVS 命名空间，授权快照和用量快照分别双槽保存，带 generation、提交标记、CRC 和写后读回。
 - `AuthorizationService`：恢复授权总量与累计用量；无授权快照时保持历史全款设备的免授权兼容；分期设备在 entitlement、设备绑定和额度均满足时才允许启动。
 - `SystemStateMachine`：保留既有故障、配置、Plus 安全和 start-ready 判断顺序，最后才执行授权启动门禁。
+- `BleTransport`：新增独立 Auth GATT Service、RX 有界队列和 TX 通知入口；BLE 回调只复制并排队，授权业务线程才消费，旧 NUS/WAVE 与 OTA 通道未改。
 
 尚未施工：
 
