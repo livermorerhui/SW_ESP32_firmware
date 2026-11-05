@@ -31,7 +31,10 @@ bool sameSnapshot(const AuthorizationSnapshot& left,
 bool AuthorizationService::begin() {
   FirmwareDeviceIdentityProvider::readFromEfuse(boardId_);
   storageAvailable_ = store_.begin();
-  if (storageAvailable_) store_.load(snapshot_, usage_);
+  if (storageAvailable_) {
+    store_.load(snapshot_, usage_);
+    store_.loadTimeAssist(timeAssist_);
+  }
   evaluate();
   return storageAvailable_;
 }
@@ -204,10 +207,46 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
     return false;
   }
   if (message.purpose == AuthorizationPurpose::ONLINE_CHECK) {
-    // TimeAssistSlot is intentionally a separate next-stage implementation;
-    // never treat an online time response as an AuthSlot update.
-    reasonCode = "AUTH_ONLINE_CHECK_DEFERRED";
-    return false;
+    if (!storageAvailable_ || message.serverTimeUtc == 0 ||
+        message.responseId[0] == '\0' ||
+        message.responseExpiresAt < message.serverTimeUtc ||
+        message.grantVersion == 0) {
+      reasonCode = "AUTH_ONLINE_CHECK_INVALID";
+      return false;
+    }
+    if (snapshot_.present && snapshot_.authorizationRequired &&
+        message.grantVersion != snapshot_.grantVersion) {
+      reasonCode = "AUTH_TIME_VERSION_MISMATCH";
+      return false;
+    }
+    if (timeAssist_.present && message.grantVersion < timeAssist_.grantVersion) {
+      reasonCode = "AUTH_TIME_ROLLBACK";
+      return false;
+    }
+    if (timeAssist_.present && message.grantVersion == timeAssist_.grantVersion &&
+        strcmp(message.responseId, timeAssist_.responseId) == 0) {
+      reasonCode = "NONE";
+      return true;
+    }
+    if (timeAssist_.present && message.grantVersion == timeAssist_.grantVersion &&
+        message.serverTimeUtc < timeAssist_.serverTimeUtc) {
+      reasonCode = "AUTH_TIME_ROLLBACK";
+      return false;
+    }
+    AuthorizationTimeAssist next{};
+    next.present = true;
+    next.serverTimeUtc = message.serverTimeUtc;
+    next.responseExpiresAt = message.responseExpiresAt;
+    next.grantVersion = message.grantVersion;
+    strlcpy(next.boardId, boardId_.c_str(), sizeof(next.boardId));
+    strlcpy(next.responseId, message.responseId, sizeof(next.responseId));
+    if (!store_.saveTimeAssist(next)) {
+      reasonCode = "AUTH_STORAGE_UNAVAILABLE";
+      return false;
+    }
+    timeAssist_ = next;
+    reasonCode = "NONE";
+    return true;
   }
   if (message.purpose == AuthorizationPurpose::INITIAL_AUTH ||
       message.purpose == AuthorizationPurpose::AUTH_UPDATE) {

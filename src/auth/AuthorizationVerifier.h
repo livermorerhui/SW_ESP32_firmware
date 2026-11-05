@@ -7,6 +7,9 @@
 
 struct AuthorizationVerifiedMessage {
   AuthorizationPurpose purpose = AuthorizationPurpose::INITIAL_AUTH;
+  // The signed grant version is present for every purpose, including
+  // ONLINE_CHECK where the rest of the authorization snapshot is omitted.
+  uint64_t grantVersion = 0;
   AuthorizationSnapshot snapshot{};
   // QUOTA_TOPUP and ONLINE_CHECK intentionally omit field 20. The service
   // must not mistake the default false value for a signed FULL_PAID grant.

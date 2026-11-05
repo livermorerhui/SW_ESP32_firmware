@@ -5,6 +5,7 @@
 namespace {
 constexpr char kAuthKeys[2][8] = {"auth_a", "auth_b"};
 constexpr char kUsageKeys[2][8] = {"usage_a", "usage_b"};
+constexpr char kTimeKeys[2][8] = {"time_a", "time_b"};
 }
 
 uint32_t AuthorizationStore::crc32(const uint8_t* data, size_t length) {
@@ -33,6 +34,19 @@ bool AuthorizationStore::valid(const UsageRecord& record) {
     return false;
   }
   return crc32(reinterpret_cast<const uint8_t*>(&record), offsetof(UsageRecord, crc32)) ==
+      record.crc32;
+}
+
+bool AuthorizationStore::valid(const TimeRecord& record) {
+  if (record.magic != kTimeMagic || record.version != kRecordVersion ||
+      record.commitMarker != kCommitMarker || record.generation == 0 ||
+      !record.timeAssist.present || record.timeAssist.serverTimeUtc == 0 ||
+      record.timeAssist.responseExpiresAt < record.timeAssist.serverTimeUtc ||
+      record.timeAssist.grantVersion == 0 || record.timeAssist.boardId[0] == '\0' ||
+      record.timeAssist.responseId[0] == '\0') {
+    return false;
+  }
+  return crc32(reinterpret_cast<const uint8_t*>(&record), offsetof(TimeRecord, crc32)) ==
       record.crc32;
 }
 
@@ -66,6 +80,17 @@ bool AuthorizationStore::readUsageSlot(uint8_t slot, UsageRecord& record) const 
   return ok && valid(record);
 }
 
+bool AuthorizationStore::readTimeSlot(uint8_t slot, TimeRecord& record) const {
+  if (!opened || slot > 1) return false;
+  Preferences preferences;
+  if (!preferences.begin(kNamespace, true)) return false;
+  const size_t length = preferences.getBytesLength(kTimeKeys[slot]);
+  const bool ok = length == sizeof(TimeRecord) &&
+      preferences.getBytes(kTimeKeys[slot], &record, sizeof(record)) == sizeof(record);
+  preferences.end();
+  return ok && valid(record);
+}
+
 bool AuthorizationStore::writeAuthSlot(uint8_t slot, const AuthRecord& record) {
   if (!opened || slot > 1) return false;
   Preferences preferences;
@@ -80,6 +105,15 @@ bool AuthorizationStore::writeUsageSlot(uint8_t slot, const UsageRecord& record)
   Preferences preferences;
   if (!preferences.begin(kNamespace, false)) return false;
   const size_t written = preferences.putBytes(kUsageKeys[slot], &record, sizeof(record));
+  preferences.end();
+  return written == sizeof(record);
+}
+
+bool AuthorizationStore::writeTimeSlot(uint8_t slot, const TimeRecord& record) {
+  if (!opened || slot > 1) return false;
+  Preferences preferences;
+  if (!preferences.begin(kNamespace, false)) return false;
+  const size_t written = preferences.putBytes(kTimeKeys[slot], &record, sizeof(record));
   preferences.end();
   return written == sizeof(record);
 }
@@ -107,6 +141,20 @@ bool AuthorizationStore::load(AuthorizationSnapshot& snapshot, AuthorizationUsag
     usage = AuthorizationUsage{};
   }
   return authA || authB || usageA || usageB;
+}
+
+bool AuthorizationStore::loadTimeAssist(AuthorizationTimeAssist& timeAssist) const {
+  TimeRecord records[2]{};
+  const bool a = readTimeSlot(0, records[0]);
+  const bool b = readTimeSlot(1, records[1]);
+  if (!a && !b) {
+    timeAssist = AuthorizationTimeAssist{};
+    return false;
+  }
+  const TimeRecord& selected = !b || (a && records[0].generation >= records[1].generation)
+      ? records[0] : records[1];
+  timeAssist = selected.timeAssist;
+  return true;
 }
 
 bool AuthorizationStore::saveSnapshot(const AuthorizationSnapshot& snapshot) {
@@ -143,4 +191,29 @@ bool AuthorizationStore::saveUsage(const AuthorizationUsage& usage) {
   if (!writeUsageSlot(slot, next)) return false;
   UsageRecord verify{};
   return readUsageSlot(slot, verify) && verify.generation == next.generation;
+}
+
+bool AuthorizationStore::saveTimeAssist(const AuthorizationTimeAssist& timeAssist) {
+  if (!timeAssist.present || timeAssist.serverTimeUtc == 0 ||
+      timeAssist.responseExpiresAt < timeAssist.serverTimeUtc ||
+      timeAssist.grantVersion == 0 || timeAssist.boardId[0] == '\0' ||
+      timeAssist.responseId[0] == '\0') {
+    return false;
+  }
+  TimeRecord current[2]{};
+  const bool a = readTimeSlot(0, current[0]);
+  const bool b = readTimeSlot(1, current[1]);
+  const uint32_t currentGeneration = a && b
+      ? max(current[0].generation, current[1].generation)
+      : (a ? current[0].generation : (b ? current[1].generation : 0));
+  const uint32_t nextGeneration = currentGeneration + 1;
+  const uint8_t slot = !a ? 0 : (!b ? 1 : (current[0].generation <= current[1].generation ? 0 : 1));
+  TimeRecord next{};
+  next.generation = nextGeneration;
+  next.timeAssist = timeAssist;
+  next.crc32 = crc32(reinterpret_cast<const uint8_t*>(&next), offsetof(TimeRecord, crc32));
+  if (!writeTimeSlot(slot, next)) return false;
+  TimeRecord verify{};
+  return readTimeSlot(slot, verify) && verify.generation == next.generation &&
+      strcmp(verify.timeAssist.responseId, timeAssist.responseId) == 0;
 }

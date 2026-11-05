@@ -336,6 +336,7 @@ bool AuthorizationVerifier::parsePayload(const uint8_t* payload,
       return false;
     }
     out.purpose = parsedPurpose;
+    out.grantVersion = grantVersion;
     out.snapshot = AuthorizationSnapshot{};
     reasonCode = "NONE";
     return true;
@@ -379,6 +380,7 @@ bool AuthorizationVerifier::parsePayload(const uint8_t* payload,
     return false;
   }
   out.purpose = parsedPurpose;
+  out.grantVersion = grantVersion;
   out.snapshot.present = true;
   out.authorizationRequiredPresent = authorizationRequiredPresent;
   out.snapshot.authorizationRequired = authorizationRequired;

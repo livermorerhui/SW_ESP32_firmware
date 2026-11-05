@@ -499,11 +499,11 @@ algorithm, nonce, signature
 
 尚未施工：
 
-- `ONLINE_CHECK` 的 `TimeAssistSlot` 写入和可信时间辅助逻辑；
+- `ONLINE_CHECK` 的 `TimeAssistSlot` 写入和可信时间辅助逻辑；✅（2026-11-05，独立双槽、generation/提交标记/CRC/读回校验；只接受当前授权版本或更高版本，重复 response_id 幂等，回退拒绝；不改变权益、额度或授权版本）
 - 在线鉴权、进入/恢复离线计量、五分钟检查点和运行中锁定的受控停机；
 - Backend、APP、ESP32 三端真实闭环和目标板验证。
 
-因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。上述安全稳定修正已通过静态不变量检查，并重新通过 `esp32s3_auth_test` 与 `esp32s3_unified` 构建。
+因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。上述安全稳定修正已通过静态不变量检查，并重新通过 `esp32s3_auth_test` 构建；`esp32s3_unified` 需在本轮收口前复跑。
 - ACK 只有在持久化成功并读回一致后才能表示“授权生效”。
 
 授权拒绝建议通过独立的 `StartAdmissionDecision` 返回“商业资格不足”，不新增安全 `FaultCode`，不进入 `FAULT_STOP`，不触发安全停波事件。

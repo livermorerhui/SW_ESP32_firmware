@@ -18,6 +18,7 @@ public:
 
   const AuthorizationSnapshot& snapshot() const { return snapshot_; }
   const AuthorizationUsage& usage() const { return usage_; }
+  const AuthorizationTimeAssist& timeAssist() const { return timeAssist_; }
   const AuthorizationDecision& decision() const { return decision_; }
   const char* boardId() const { return boardId_.c_str(); }
 
@@ -49,6 +50,7 @@ private:
   AuthorizationStore store_;
   AuthorizationSnapshot snapshot_{};
   AuthorizationUsage usage_{};
+  AuthorizationTimeAssist timeAssist_{};
   AuthorizationDecision decision_{};
   String boardId_;
   bool storageAvailable_ = false;

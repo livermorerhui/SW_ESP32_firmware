@@ -81,6 +81,18 @@ struct AuthorizationUsage {
   char quotaPeriodId[16]{};
 };
 
+// Signed server time is an auxiliary fact. It is deliberately stored in its
+// own record so a failed time write can never replace the authorization or
+// usage baseline. It does not grant entitlement and it does not reset quota.
+struct AuthorizationTimeAssist {
+  bool present = false;
+  uint64_t serverTimeUtc = 0;
+  uint64_t responseExpiresAt = 0;
+  uint64_t grantVersion = 0;
+  char boardId[40]{};
+  char responseId[48]{};
+};
+
 struct AuthorizationDecision {
   bool startupAllowed = true;
   bool resumeAllowed = true;
