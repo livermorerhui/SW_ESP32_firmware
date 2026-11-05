@@ -42,10 +42,10 @@
 
 ## 4. 构建资源证据
 
-`python3 -m platformio run -e esp32s3_unified` 已成功：
+`python3 -m platformio run -e esp32s3_unified` 已成功（2026-11-05，本轮授权观察边界施工后）：
 
-- RAM：49,780 / 327,680，约 15.2%。
-- Flash：1,037,241 / 6,553,600，约 15.8%。
+- RAM：52,508 / 327,680，约 16.0%。
+- Flash：1,055,649 / 6,553,600，约 16.1%。
 - 标准依赖警告仍来自 `ModbusMaster` 的未使用函数和旧 PlatformIO Core，不是本轮重构引入的编译错误。
 
 ## 5. 目标板待采集项
