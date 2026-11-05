@@ -3,7 +3,6 @@
 #include <stdint.h>
 
 #include "auth/AuthorizationTransferContracts.h"
-#include "transport/ble/BleTransport.h"
 
 class AuthorizationTransferManager final : public AuthorizationTransferSink {
 public:

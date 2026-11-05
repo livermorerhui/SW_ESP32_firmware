@@ -14,6 +14,16 @@ enum class AuthorizationAckType : uint8_t {
   NACK = 0x81,
 };
 
+class AuthorizationTransferSink {
+public:
+  virtual void onAuthorizationFrame(const uint8_t* payload,
+                                    size_t length,
+                                    uint32_t sessionId,
+                                    uint16_t connectionId,
+                                    bool connectionIdKnown) = 0;
+  virtual ~AuthorizationTransferSink() = default;
+};
+
 struct AuthorizationTransferResult {
   bool accepted = false;
   bool persisted = false;

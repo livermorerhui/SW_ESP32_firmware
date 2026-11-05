@@ -26,16 +26,6 @@ public:
   virtual ~BleDisconnectSink() = default;
 };
 
-class AuthorizationTransferSink {
-public:
-  virtual void onAuthorizationFrame(const uint8_t* payload,
-                                    size_t length,
-                                    uint32_t sessionId,
-                                    uint16_t connectionId,
-                                    bool connectionIdKnown) = 0;
-  virtual ~AuthorizationTransferSink() = default;
-};
-
 class BleTransport : public EventSink,
                      public FirmwareOtaStatusSink,
                      public AuthorizationResponsePort {
