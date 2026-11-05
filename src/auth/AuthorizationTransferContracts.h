@@ -7,6 +7,7 @@ enum class AuthorizationFrameType : uint8_t {
   BEGIN = 1,
   CHUNK = 2,
   COMMIT = 3,
+  OFFLINE_REQUEST = 4,
 };
 
 enum class AuthorizationAckType : uint8_t {

@@ -31,6 +31,7 @@ private:
   bool handleBegin(const uint8_t* frame, size_t length);
   bool handleChunk(const uint8_t* frame, size_t length);
   bool handleCommit(const uint8_t* frame, size_t length);
+  bool handleOfflineRequest(const uint8_t* frame, size_t length);
   bool sendResult(const AuthorizationTransferResult& result);
   void reset();
   void reject(const char* reasonCode);

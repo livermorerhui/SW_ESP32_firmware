@@ -266,6 +266,9 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
       return false;
     }
     timeAssist_ = next;
+    // A verified ONLINE_CHECK is the only path that restores the online
+    // state. An unsigned APP hint can only enter OFFLINE.
+    connectionState_ = AuthorizationConnectionState::ONLINE;
     reasonCode = "NONE";
     return true;
   }

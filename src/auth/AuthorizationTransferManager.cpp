@@ -24,6 +24,16 @@ void writeU64(uint8_t* value, uint64_t number) {
   }
 }
 
+uint32_t operationIdHash(const char* value) {
+  // FNV-1a is only an in-device correlation token; it is not a security key.
+  uint32_t hash = 2166136261u;
+  for (size_t i = 0; value && value[i] != '\0'; ++i) {
+    hash ^= static_cast<uint8_t>(value[i]);
+    hash *= 16777619u;
+  }
+  return hash;
+}
+
 const char* purposeName(AuthorizationPurpose purpose) {
   switch (purpose) {
     case AuthorizationPurpose::INITIAL_AUTH: return "INITIAL_AUTH";
@@ -218,6 +228,36 @@ bool AuthorizationTransferManager::handleCommit(const uint8_t* frame, size_t len
   return true;
 }
 
+bool AuthorizationTransferManager::handleOfflineRequest(const uint8_t* frame, size_t length) {
+  // version, type, state(OFFLINE=2), operation_id_len, operation_id
+  if (length < 4) {
+    reject("AUTH_OFFLINE_REQUEST_INVALID");
+    return false;
+  }
+  const uint8_t state = frame[2];
+  const uint8_t operationLength = frame[3];
+  if (state != 2 || operationLength == 0 || operationLength > kMaxOperationIdBytes ||
+      length != static_cast<size_t>(4) + operationLength) {
+    reject("AUTH_OFFLINE_REQUEST_INVALID");
+    return false;
+  }
+  memcpy(operationId_, frame + 4, operationLength);
+  operationId_[operationLength] = '\0';
+  grantVersion_ = authorizationService_ ? authorizationService_->snapshot().grantVersion : 0;
+  const bool accepted = authorizationService_ &&
+      authorizationService_->enterOffline(operationIdHash(operationId_));
+  AuthorizationTransferResult result{};
+  result.accepted = accepted;
+  result.persisted = false;
+  result.reasonCode = accepted ? "NONE" : "AUTH_OFFLINE_NOT_ALLOWED";
+  result.actualState = accepted ? "OFFLINE" :
+      (authorizationService_ ? entitlementName(authorizationService_->snapshot().entitlement) : "UNKNOWN");
+  result.grantVersion = grantVersion_;
+  sendResult(result);
+  reset();
+  return accepted;
+}
+
 void AuthorizationTransferManager::onAuthorizationFrame(const uint8_t* payload,
                                                          size_t length,
                                                          uint32_t sessionId,
@@ -253,6 +293,10 @@ void AuthorizationTransferManager::onAuthorizationFrame(const uint8_t* payload,
       break;
     case AuthorizationFrameType::COMMIT:
       handleCommit(payload, length);
+      break;
+    case AuthorizationFrameType::OFFLINE_REQUEST:
+      if (active_) reject("AUTH_OFFLINE_BUSY");
+      else handleOfflineRequest(payload, length);
       break;
     default:
       reject("AUTH_FRAME_TYPE_UNSUPPORTED");
