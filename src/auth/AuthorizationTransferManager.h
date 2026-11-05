@@ -2,12 +2,15 @@
 
 #include <stdint.h>
 
+#include "auth/AuthorizationService.h"
 #include "auth/AuthorizationTransferContracts.h"
+#include "auth/AuthorizationVerifier.h"
 
 class AuthorizationTransferManager final : public AuthorizationTransferSink {
 public:
-  explicit AuthorizationTransferManager(AuthorizationResponsePort* responsePort)
-      : responsePort_(responsePort) {}
+  AuthorizationTransferManager(AuthorizationResponsePort* responsePort,
+                               AuthorizationService* authorizationService)
+      : responsePort_(responsePort), authorizationService_(authorizationService) {}
 
   void onAuthorizationFrame(const uint8_t* payload,
                             size_t length,
@@ -30,6 +33,8 @@ private:
   void reject(const char* reasonCode);
 
   AuthorizationResponsePort* responsePort_ = nullptr;
+  AuthorizationService* authorizationService_ = nullptr;
+  AuthorizationVerifier verifier_{};
   uint8_t package_[kMaxPackageBytes]{};
   uint8_t expectedSha256_[32]{};
   char operationId_[kMaxOperationIdBytes + 1]{};

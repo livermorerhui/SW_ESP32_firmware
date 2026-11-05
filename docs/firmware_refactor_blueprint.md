@@ -490,16 +490,18 @@ algorithm, nonce, signature
 - `AuthorizationService`：恢复授权总量与累计用量；无授权快照时保持历史全款设备的免授权兼容；分期设备在 entitlement、设备绑定和额度均满足时才允许启动。
 - `SystemStateMachine`：保留既有故障、配置、Plus 安全和 start-ready 判断顺序，最后才执行授权启动门禁。
 - `BleTransport`：新增独立 Auth GATT Service、RX 有界队列和 TX 通知入口；BLE 回调只复制并排队，授权业务线程才消费，旧 NUS/WAVE 与 OTA 通道未改。
-- `AuthorizationTransferManager`：已加入 `BEGIN → CHUNK → COMMIT` 的固定长度/顺序/会话围栏/SHA-256 检查；完整包在验签层未接入前明确返回 `AUTH_VERIFIER_UNAVAILABLE`，不会被误当成授权成功。
+- `AuthorizationTransferManager`：已加入 `BEGIN → CHUNK → COMMIT` 的固定长度/顺序/会话围栏/SHA-256 检查；完整包现在会进入验签、设备绑定、用途/版本检查和授权服务，只有 NVS 写入并读回成功才返回 ACK。
+- `AuthorizationVerifier`：已使用 ESP-IDF 自带 TinyCBOR + mbedTLS 建立 COSE_Sign1/ES256 验签和 payload 字段边界；仅 `esp32s3_auth_test` 构建注入 TEST 公钥，默认产品环境无 TEST 信任锚，避免把测试密钥带入生产固件。
+- `AuthorizationService`：已区分 `INITIAL_AUTH/AUTH_UPDATE` 与 `QUOTA_TOPUP`；补额只替换当前周期额度并清零当前周期用量，同一 `quota_update_id` 幂等，不覆盖分期资格。
+- `esp32s3_auth_test` 与正式 `esp32s3_unified` 均已完成编译；TEST 构建只用于主机/静态联调，不是生产或烧录目标。
 
 尚未施工：
 
-- COSE_Sign1/确定性 CBOR 的 ESP32 验签和字段映射；
-- 独立 Auth GATT 的 `BEGIN → CHUNK → COMMIT → ACK/NACK`；
+- `ONLINE_CHECK` 的 `TimeAssistSlot` 写入和可信时间辅助逻辑；
 - 在线鉴权、进入/恢复离线计量、五分钟检查点和运行中锁定的受控停机；
 - Backend、APP、ESP32 三端真实闭环和目标板验证。
 
-因此，第一包只代表“授权状态能够安全地接入现有启动 Owner”，不代表授权业务闭环已完成，也不能单独作为量产固件。
+因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。
 - ACK 只有在持久化成功并读回一致后才能表示“授权生效”。
 
 授权拒绝建议通过独立的 `StartAdmissionDecision` 返回“商业资格不足”，不新增安全 `FaultCode`，不进入 `FAULT_STOP`，不触发安全停波事件。

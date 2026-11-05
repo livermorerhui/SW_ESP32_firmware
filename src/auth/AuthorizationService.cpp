@@ -2,6 +2,7 @@
 
 #include <string.h>
 
+#include "auth/AuthorizationVerifier.h"
 #include "core/FirmwareDeviceIdentityProvider.h"
 
 namespace {
@@ -57,7 +58,8 @@ void AuthorizationService::evaluate() {
     decision_.reason = AuthorizationReason::INVALID_SNAPSHOT;
     return;
   }
-  if (usage_.grantVersion != 0 && usage_.grantVersion != snapshot_.grantVersion) {
+  if (usage_.grantVersion == 0 || usage_.grantVersion != snapshot_.grantVersion ||
+      strcmp(usage_.quotaPeriodId, snapshot_.quotaPeriodId) != 0) {
     decision_.startupAllowed = false;
     decision_.resumeAllowed = false;
     decision_.reason = AuthorizationReason::INVALID_SNAPSHOT;
@@ -76,31 +78,21 @@ void AuthorizationService::evaluate() {
   decision_.reason = AuthorizationReason::NONE;
 }
 
-bool AuthorizationService::applyVerifiedSnapshot(const AuthorizationSnapshot& candidate,
-                                                 const AuthorizationUsage* usageOverride) {
-  if (!storageAvailable_ || !candidate.present || !boardMatches(candidate)) {
-    decision_.reason = !boardMatches(candidate)
-        ? AuthorizationReason::DEVICE_MISMATCH
-        : AuthorizationReason::STORAGE_UNAVAILABLE;
+bool AuthorizationService::saveAppliedSnapshot(const AuthorizationSnapshot& candidate,
+                                               const AuthorizationUsage& nextUsage,
+                                               const char*& reasonCode) {
+  if (!storageAvailable_) {
+    reasonCode = "AUTH_STORAGE_UNAVAILABLE";
+    decision_.reason = AuthorizationReason::STORAGE_UNAVAILABLE;
     decision_.startupAllowed = false;
     decision_.resumeAllowed = false;
     return false;
   }
-  if (snapshot_.present && candidate.grantVersion < snapshot_.grantVersion) {
-    decision_.reason = AuthorizationReason::VERSION_ROLLBACK;
-    return false;
-  }
-  AuthorizationUsage nextUsage = usageOverride ? *usageOverride : usage_;
-  if (candidate.contractMode == AuthorizationContractMode::FULL_PAID ||
-      candidate.entitlement == AuthorizationEntitlement::PAID_OFF ||
-      !candidate.authorizationRequired) {
-    nextUsage = AuthorizationUsage{};
-  } else if (nextUsage.grantVersion == 0) {
-    nextUsage.grantVersion = candidate.grantVersion;
-    strlcpy(nextUsage.quotaPeriodId, candidate.quotaPeriodId,
-            sizeof(nextUsage.quotaPeriodId));
-  }
+  // The two records are committed independently. A failed read-back leaves
+  // the previous valid record available; the in-memory projection is changed
+  // only after both writes succeed.
   if (!store_.saveSnapshot(candidate) || !store_.saveUsage(nextUsage)) {
+    reasonCode = "AUTH_STORAGE_UNAVAILABLE";
     decision_.reason = AuthorizationReason::STORAGE_UNAVAILABLE;
     decision_.startupAllowed = false;
     decision_.resumeAllowed = false;
@@ -109,7 +101,165 @@ bool AuthorizationService::applyVerifiedSnapshot(const AuthorizationSnapshot& ca
   snapshot_ = candidate;
   usage_ = nextUsage;
   evaluate();
+  reasonCode = "NONE";
   return true;
+}
+
+bool AuthorizationService::applyVerifiedSnapshot(const AuthorizationSnapshot& candidate,
+                                                 const AuthorizationUsage* usageOverride) {
+  const char* ignored = "AUTH_APPLY_FAILED";
+  return applyVerifiedSnapshot(candidate, usageOverride, ignored);
+}
+
+bool AuthorizationService::applyVerifiedSnapshot(const AuthorizationSnapshot& candidate,
+                                                 const AuthorizationUsage* usageOverride,
+                                                 const char*& reasonCode) {
+  reasonCode = "AUTH_APPLY_FAILED";
+  if (!candidate.present || !boardMatches(candidate)) {
+    decision_.reason = AuthorizationReason::DEVICE_MISMATCH;
+    decision_.startupAllowed = false;
+    decision_.resumeAllowed = false;
+    reasonCode = "AUTH_DEVICE_MISMATCH";
+    return false;
+  }
+  if (snapshot_.present) {
+    if (candidate.grantVersion < snapshot_.grantVersion) {
+      decision_.reason = AuthorizationReason::VERSION_ROLLBACK;
+      reasonCode = "AUTH_VERSION_ROLLBACK";
+      return false;
+    }
+    if (candidate.grantVersion == snapshot_.grantVersion) {
+      // Retransmitting the same signed grant is idempotent. A same-version
+      // different grant must never overwrite the current authorization.
+      if (strcmp(candidate.grantId, snapshot_.grantId) == 0 &&
+          strcmp(candidate.quotaUpdateId, snapshot_.quotaUpdateId) == 0 &&
+          candidate.authorizationRequired == snapshot_.authorizationRequired) {
+        if (!candidate.authorizationRequired ||
+            (usage_.grantVersion == candidate.grantVersion &&
+             strcmp(usage_.quotaPeriodId, candidate.quotaPeriodId) == 0)) {
+          reasonCode = "NONE";
+          return true;
+        }
+        AuthorizationUsage repaired{};
+        repaired.grantVersion = candidate.grantVersion;
+        strlcpy(repaired.quotaPeriodId, candidate.quotaPeriodId,
+                sizeof(repaired.quotaPeriodId));
+        if (!store_.saveUsage(repaired)) {
+          reasonCode = "AUTH_STORAGE_UNAVAILABLE";
+          return false;
+        }
+        usage_ = repaired;
+        evaluate();
+        reasonCode = "NONE";
+        return true;
+      }
+      reasonCode = "AUTH_VERSION_CONFLICT";
+      return false;
+    }
+  }
+  AuthorizationUsage nextUsage = usageOverride ? *usageOverride : usage_;
+  const bool newPeriod = !snapshot_.present ||
+      strcmp(candidate.quotaPeriodId, snapshot_.quotaPeriodId) != 0;
+  if (candidate.contractMode == AuthorizationContractMode::FULL_PAID ||
+      candidate.entitlement == AuthorizationEntitlement::PAID_OFF ||
+      !candidate.authorizationRequired) {
+    nextUsage = AuthorizationUsage{};
+  } else if (newPeriod || nextUsage.grantVersion == 0 ||
+             nextUsage.grantVersion != candidate.grantVersion) {
+    // AUTH_UPDATE establishes a new usage baseline when the period changes.
+    // For a same-period policy/status update, retain usage rather than using
+    // an authorization update as an implicit quota reset.
+    if (newPeriod || nextUsage.grantVersion == 0) {
+      nextUsage = AuthorizationUsage{};
+    }
+    nextUsage.grantVersion = candidate.grantVersion;
+    strlcpy(nextUsage.quotaPeriodId, candidate.quotaPeriodId,
+            sizeof(nextUsage.quotaPeriodId));
+  }
+  return saveAppliedSnapshot(candidate, nextUsage, reasonCode);
+}
+
+bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessage& message,
+                                                const char*& reasonCode) {
+  reasonCode = "AUTH_APPLY_FAILED";
+  if (!storageAvailable_) {
+    reasonCode = "AUTH_STORAGE_UNAVAILABLE";
+    return false;
+  }
+  if (message.purpose == AuthorizationPurpose::ONLINE_CHECK) {
+    // TimeAssistSlot is intentionally a separate next-stage implementation;
+    // never treat an online time response as an AuthSlot update.
+    reasonCode = "AUTH_ONLINE_CHECK_DEFERRED";
+    return false;
+  }
+  if (message.purpose == AuthorizationPurpose::INITIAL_AUTH ||
+      message.purpose == AuthorizationPurpose::AUTH_UPDATE) {
+    if (!message.authorizationRequiredPresent) {
+      reasonCode = "AUTH_REQUIRED_FIELD_MISSING";
+      return false;
+    }
+    return applyVerifiedSnapshot(message.snapshot, nullptr, reasonCode);
+  }
+  if (message.purpose != AuthorizationPurpose::QUOTA_TOPUP) {
+    reasonCode = "AUTH_PURPOSE_UNSUPPORTED";
+    return false;
+  }
+  if (!snapshot_.present || !snapshot_.authorizationRequired ||
+      snapshot_.contractMode != AuthorizationContractMode::INSTALLMENT ||
+      snapshot_.entitlement != AuthorizationEntitlement::ACTIVE) {
+    reasonCode = "AUTH_QUOTA_NOT_ELIGIBLE";
+    return false;
+  }
+  const AuthorizationSnapshot& candidate = message.snapshot;
+  if (!boardMatches(candidate) ||
+      candidate.contractMode != snapshot_.contractMode ||
+      candidate.entitlement != snapshot_.entitlement ||
+      strcmp(candidate.contractId, snapshot_.contractId) != 0 ||
+      strcmp(candidate.quotaPeriodId, snapshot_.quotaPeriodId) != 0 ||
+      candidate.offlineSessionLimit == 0 || candidate.offlineRuntimeLimitSec == 0 ||
+      candidate.quotaUpdateId[0] == '\0') {
+    reasonCode = "AUTH_QUOTA_PAYLOAD_INVALID";
+    return false;
+  }
+  if (candidate.grantVersion < snapshot_.grantVersion) {
+    reasonCode = "AUTH_VERSION_ROLLBACK";
+    return false;
+  }
+  if (candidate.grantVersion == snapshot_.grantVersion) {
+    if (strcmp(candidate.quotaUpdateId, snapshot_.quotaUpdateId) == 0) {
+      if (usage_.grantVersion != candidate.grantVersion ||
+          strcmp(usage_.quotaPeriodId, candidate.quotaPeriodId) != 0 ||
+          usage_.usedSessionCount != 0 || usage_.usedRuntimeSec != 0) {
+        AuthorizationUsage repaired{};
+        repaired.grantVersion = candidate.grantVersion;
+        strlcpy(repaired.quotaPeriodId, candidate.quotaPeriodId,
+                sizeof(repaired.quotaPeriodId));
+        if (!store_.saveUsage(repaired)) {
+          reasonCode = "AUTH_STORAGE_UNAVAILABLE";
+          return false;
+        }
+        usage_ = repaired;
+        evaluate();
+      }
+      reasonCode = "NONE";
+      return true;
+    }
+    reasonCode = "AUTH_VERSION_CONFLICT";
+    return false;
+  }
+  AuthorizationSnapshot nextSnapshot = snapshot_;
+  nextSnapshot.grantId[0] = '\0';
+  strlcpy(nextSnapshot.grantId, candidate.grantId, sizeof(nextSnapshot.grantId));
+  nextSnapshot.grantVersion = candidate.grantVersion;
+  nextSnapshot.offlineSessionLimit = candidate.offlineSessionLimit;
+  nextSnapshot.offlineRuntimeLimitSec = candidate.offlineRuntimeLimitSec;
+  strlcpy(nextSnapshot.quotaUpdateId, candidate.quotaUpdateId,
+          sizeof(nextSnapshot.quotaUpdateId));
+  AuthorizationUsage nextUsage{};
+  nextUsage.grantVersion = nextSnapshot.grantVersion;
+  strlcpy(nextUsage.quotaPeriodId, nextSnapshot.quotaPeriodId,
+          sizeof(nextUsage.quotaPeriodId));
+  return saveAppliedSnapshot(nextSnapshot, nextUsage, reasonCode);
 }
 
 bool AuthorizationService::recordOfflineSessionStart() {

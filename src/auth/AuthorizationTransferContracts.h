@@ -28,6 +28,7 @@ struct AuthorizationTransferResult {
   bool accepted = false;
   bool persisted = false;
   const char* reasonCode = "AUTH_TRANSFER_INVALID";
+  const char* actualState = "UNKNOWN";
   uint64_t grantVersion = 0;
 };
 

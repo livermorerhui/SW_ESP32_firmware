@@ -15,7 +15,7 @@ private:
   static constexpr const char* kNamespace = "sw_auth";
   static constexpr uint32_t kAuthMagic = 0x53574155; // SWAU
   static constexpr uint32_t kUsageMagic = 0x53575553; // SWUS
-  static constexpr uint16_t kRecordVersion = 1;
+  static constexpr uint16_t kRecordVersion = 2;
   static constexpr uint32_t kCommitMarker = 0xA17C0DED;
 
   struct AuthRecord {

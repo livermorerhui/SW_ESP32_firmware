@@ -63,6 +63,10 @@ struct AuthorizationSnapshot {
   uint64_t validUntilUtc = 0;
   uint32_t offlineSessionLimit = 0;
   uint32_t offlineRuntimeLimitSec = 0;
+  // This is the write checkpoint for offline runtime usage. It is a
+  // configuration fact, not a usage counter; QUOTA_TOPUP keeps the current
+  // value because that purpose deliberately omits the field.
+  uint32_t offlineCheckpointIntervalSec = 300;
   char boardId[40]{};
   char grantId[48]{};
   char contractId[48]{};

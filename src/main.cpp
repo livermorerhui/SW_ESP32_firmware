@@ -36,7 +36,7 @@ static AuthorizationService g_authorization;
 static WaveModule g_wave;
 static LaserModule g_laser;
 static BleTransport g_ble;
-static AuthorizationTransferManager g_authorizationTransfer(&g_ble);
+static AuthorizationTransferManager g_authorizationTransfer(&g_ble, &g_authorization);
 static BleDeviceConfigEffects g_bleConfigEffects(&g_ble);
 
 static void configureHumanSerialLog() {

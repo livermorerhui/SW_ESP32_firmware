@@ -23,6 +23,26 @@ void writeU64(uint8_t* value, uint64_t number) {
     number >>= 8;
   }
 }
+
+const char* purposeName(AuthorizationPurpose purpose) {
+  switch (purpose) {
+    case AuthorizationPurpose::INITIAL_AUTH: return "INITIAL_AUTH";
+    case AuthorizationPurpose::AUTH_UPDATE: return "AUTH_UPDATE";
+    case AuthorizationPurpose::QUOTA_TOPUP: return "QUOTA_TOPUP";
+    case AuthorizationPurpose::ONLINE_CHECK: return "ONLINE_CHECK";
+  }
+  return "UNKNOWN";
+}
+
+const char* entitlementName(AuthorizationEntitlement entitlement) {
+  switch (entitlement) {
+    case AuthorizationEntitlement::ACTIVE: return "ACTIVE";
+    case AuthorizationEntitlement::LOCKED: return "LOCKED";
+    case AuthorizationEntitlement::PAID_OFF: return "PAID_OFF";
+    case AuthorizationEntitlement::REVOKED: return "REVOKED";
+  }
+  return "UNKNOWN";
+}
 }
 
 void AuthorizationTransferManager::reset() {
@@ -44,6 +64,9 @@ void AuthorizationTransferManager::reject(const char* reasonCode) {
   result.accepted = false;
   result.persisted = false;
   result.reasonCode = reasonCode;
+  result.actualState = authorizationService_
+      ? entitlementName(authorizationService_->snapshot().entitlement)
+      : "UNKNOWN";
   result.grantVersion = grantVersion_;
   sendResult(result);
   reset();
@@ -54,7 +77,7 @@ bool AuthorizationTransferManager::sendResult(const AuthorizationTransferResult&
   const size_t operationLength = strnlen(operationId_, kMaxOperationIdBytes);
   const size_t reasonLength = strnlen(result.reasonCode ? result.reasonCode : "UNKNOWN",
                                       63);
-  uint8_t frame[160]{};
+  uint8_t frame[224]{};
   size_t offset = 0;
   frame[offset++] = kProtocolVersion;
   frame[offset++] = static_cast<uint8_t>(result.accepted
@@ -66,6 +89,11 @@ bool AuthorizationTransferManager::sendResult(const AuthorizationTransferResult&
   frame[offset++] = static_cast<uint8_t>(reasonLength);
   memcpy(frame + offset, result.reasonCode, reasonLength);
   offset += reasonLength;
+  const char* actualState = result.actualState ? result.actualState : "UNKNOWN";
+  const size_t actualStateLength = strnlen(actualState, 31);
+  frame[offset++] = static_cast<uint8_t>(actualStateLength);
+  memcpy(frame + offset, actualState, actualStateLength);
+  offset += actualStateLength;
   writeU64(frame + offset, result.grantVersion);
   offset += 8;
   return responsePort_->sendAuthorizationResponse(frame, offset);
@@ -149,16 +177,41 @@ bool AuthorizationTransferManager::handleCommit(const uint8_t* frame, size_t len
     reject("AUTH_PAYLOAD_HASH_INVALID");
     return false;
   }
-  // The verifier is the next boundary. Never treat a complete transfer as an
-  // authorization success before COSE verification and NVS read-back exist.
+  if (!authorizationService_ || !authorizationService_->boardId() ||
+      authorizationService_->boardId()[0] == '\0') {
+    reject("AUTH_DEVICE_ID_UNAVAILABLE");
+    return false;
+  }
+  AuthorizationVerifiedMessage verified{};
+  const char* verifyReason = "AUTH_SIGNATURE_INVALID";
+  if (!verifier_.verify(package_, packageLength_, authorizationService_->boardId(),
+                        verified, verifyReason)) {
+    reject(verifyReason);
+    return false;
+  }
+  if (strcmp(messageType_, purposeName(verified.purpose)) != 0) {
+    reject("AUTH_MESSAGE_TYPE_MISMATCH");
+    return false;
+  }
+  if (verified.purpose != AuthorizationPurpose::ONLINE_CHECK &&
+      verified.snapshot.grantVersion != grantVersion_) {
+    reject("AUTH_GRANT_VERSION_MISMATCH");
+    return false;
+  }
+  const char* applyReason = "AUTH_APPLY_FAILED";
+  if (!authorizationService_->applyVerifiedMessage(verified, applyReason)) {
+    reject(applyReason);
+    return false;
+  }
   AuthorizationTransferResult result{};
-  result.accepted = false;
-  result.persisted = false;
-  result.reasonCode = "AUTH_VERIFIER_UNAVAILABLE";
-  result.grantVersion = grantVersion_;
+  result.accepted = true;
+  result.persisted = true;
+  result.reasonCode = "NONE";
+  result.actualState = entitlementName(authorizationService_->snapshot().entitlement);
+  result.grantVersion = authorizationService_->snapshot().grantVersion;
   sendResult(result);
   reset();
-  return false;
+  return true;
 }
 
 void AuthorizationTransferManager::onAuthorizationFrame(const uint8_t* payload,
