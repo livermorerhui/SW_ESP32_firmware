@@ -500,7 +500,7 @@ algorithm, nonce, signature
 - `EventBus`：已改为固定容量多 sink；授权服务只观察 `WAVE_OUTPUT` 事实并记录轻量内存状态，不从实时回调执行 NVS、BLE 或停波。
 - `AuthorizationUsageMeter`：已接入 `AuthorizationService::tick` 和轻量主循环；离线且实际输出上升沿记一次会话，按单调毫秒累计输出秒数，默认 300 秒检查点，停止/恢复在线时刷新，额度截断，持久化失败保留 pending 供重试；一次检查点合并写入 `UsageSlot`。
 - `AuthorizationStatePort` / `SystemStateMachine`：已增加运行中资格查询和受控停机边界；额度耗尽时沿现有 `stopSoft()` 路径停止，原因保留授权码，来源和安全效果均为 `NONE`，不生成安全故障。
-- `test_firmware/auth_vector_smoke`：新增独立 TEST 向量验证工程；直接编译生产 `AuthorizationVerifier` 与 3 个正向/1 个篡改 COSE 样本，输出验签结果；该工程只用于联调验证，不属于产品或工厂烧录目标。施工检查命令：`cd test_firmware/auth_vector_smoke && python3 -m platformio run -e esp32s3_auth_vector_test`。
+- `test_firmware/auth_vector_smoke`：新增独立 TEST 向量验证工程；直接编译生产 `AuthorizationVerifier` 与 4 个正向/1 个篡改 COSE 样本（含全款长期授权），输出验签结果；该工程只用于联调验证，不属于产品或工厂烧录目标。施工检查命令：`cd test_firmware/auth_vector_smoke && python3 -m platformio run -e esp32s3_auth_vector_test`。
 - `esp32s3_auth_test` 与正式 `esp32s3_unified` 均已完成编译；TEST 构建只用于主机/静态联调，不是生产或烧录目标。
 
 尚未施工：
