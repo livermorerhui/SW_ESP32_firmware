@@ -64,6 +64,7 @@ AuthorizationUsageMeterUpdate AuthorizationUsageMeter::poll(bool offline,
 }
 
 void AuthorizationUsageMeter::acknowledgeSessionStart() {
+  if (!pendingSessionStart_) return;
   pendingSessionStart_ = false;
   if (baseline_.usedSessionCount < budget_.sessionLimit) {
     ++baseline_.usedSessionCount;

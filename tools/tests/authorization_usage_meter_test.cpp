@@ -12,6 +12,8 @@ void testSessionStartAndFiveMinuteCheckpoint() {
   assert(update.sessionStart);
   assert(update.checkpointDue);
   meter.acknowledgeSessionStart();
+  // A retried ACK must be idempotent and cannot consume a second session.
+  meter.acknowledgeSessionStart();
 
   update = meter.poll(true, true, 299000);
   assert(update.runtimeSeconds == 299);
