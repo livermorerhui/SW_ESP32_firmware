@@ -1,7 +1,7 @@
 # ESP32-S3 固件完整重构施工蓝图
 
 版本：2026-11-05
-状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归；授权 MVP 第一包、签名验签、Auth BLE 传输、在线时间辅助和运行事实观察边界已施工，离线计量和三端闭环仍待施工
+状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归；授权 MVP 第一包、签名验签、Auth BLE 传输、在线时间辅助、离线计量和运行事实观察边界已施工，三端真实闭环和目标板验收仍待施工
 适用分支：`codex/authorization-mvp-implementation`（基于 `codex/construct/esp32-architecture`）
 
 ## 1. 目标
@@ -500,13 +500,14 @@ algorithm, nonce, signature
 - `EventBus`：已改为固定容量多 sink；授权服务只观察 `WAVE_OUTPUT` 事实并记录轻量内存状态，不从实时回调执行 NVS、BLE 或停波。
 - `AuthorizationUsageMeter`：已接入 `AuthorizationService::tick` 和轻量主循环；离线且实际输出上升沿记一次会话，按单调毫秒累计输出秒数，默认 300 秒检查点，停止/恢复在线时刷新，额度截断，持久化失败保留 pending 供重试；一次检查点合并写入 `UsageSlot`。
 - `AuthorizationStatePort` / `SystemStateMachine`：已增加运行中资格查询和受控停机边界；额度耗尽时沿现有 `stopSoft()` 路径停止，原因保留授权码，来源和安全效果均为 `NONE`，不生成安全故障。
+- `test_firmware/auth_vector_smoke`：新增独立 TEST 向量验证工程；直接编译生产 `AuthorizationVerifier` 与 3 个正向/1 个篡改 COSE 样本，输出验签结果；该工程只用于联调验证，不属于产品或工厂烧录目标。
 - `esp32s3_auth_test` 与正式 `esp32s3_unified` 均已完成编译；TEST 构建只用于主机/静态联调，不是生产或烧录目标。
 
 尚未施工：
 
-- 运行中额度耗尽后的受控停机源码已接入；Backend/APP/ESP32 三端真实闭环和设备验收仍待施工，真实设备计量和锁定行为仍待验收。
+- Backend/APP/ESP32 三端真实设备闭环和设备验收仍待施工，真实设备计量、额度耗尽停机和 APP 用户可见结果仍待验收。
 
-因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”“Wave 输出事实→授权观察边界”“离线输出→UsageSlot 检查点写回”和“额度耗尽→授权原因软停”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。上述安全稳定修正已通过静态不变量检查，`esp32s3_auth_test`、`esp32s3_unified`、UsageMeter focused test 和评估器单元测试均已复跑通过。
+因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”“Wave 输出事实→授权观察边界”“离线输出→UsageSlot 检查点写回”“额度耗尽→授权原因软停”和“固定 COSE 向量→固件 verifier 编译验证”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。上述安全稳定修正已通过静态不变量检查，`esp32s3_auth_test`、`esp32s3_unified`、独立向量验证工程、UsageMeter focused test 和评估器单元测试均已复跑通过。
 - ACK 只有在持久化成功并读回一致后才能表示“授权生效”。
 
 授权拒绝建议通过独立的 `StartAdmissionDecision` 返回“商业资格不足”，不新增安全 `FaultCode`，不进入 `FAULT_STOP`，不触发安全停波事件。
