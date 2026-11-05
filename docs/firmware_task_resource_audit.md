@@ -45,7 +45,7 @@
 `python3 -m platformio run -e esp32s3_unified` 已成功（2026-11-05，本轮 OFFLINE_REQUEST 状态帧施工后）：
 
 - RAM：52,508 / 327,680，约 16.0%。
-- Flash：1,056,105 / 6,553,600，约 16.1%。
+- Flash：1,056,113 / 6,553,600，约 16.1%。
 - `esp32s3_auth_test`：RAM 52,764 / 327,680，约 16.1%；Flash 1,116,053 / 6,553,600，约 17.0%。
 - 标准依赖警告仍来自 `ModbusMaster` 的未使用函数和旧 PlatformIO Core，不是本轮重构引入的编译错误。
 

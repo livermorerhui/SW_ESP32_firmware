@@ -246,6 +246,9 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
     }
     if (timeAssist_.present && message.grantVersion == timeAssist_.grantVersion &&
         strcmp(message.responseId, timeAssist_.responseId) == 0) {
+      // A replay of the same verified server response is still a successful
+      // online observation and must restore the connection state.
+      connectionState_ = AuthorizationConnectionState::ONLINE;
       reasonCode = "NONE";
       return true;
     }
