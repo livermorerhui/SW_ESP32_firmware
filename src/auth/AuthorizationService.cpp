@@ -35,8 +35,29 @@ bool AuthorizationService::begin() {
     store_.load(snapshot_, usage_);
     store_.loadTimeAssist(timeAssist_);
   }
+  connectionState_ = AuthorizationConnectionState::UNKNOWN;
+  observedWaveOutputActive_ = false;
+  observedWaveOutputAtMs_ = 0;
   evaluate();
   return storageAvailable_;
+}
+
+bool AuthorizationService::enterOffline(uint32_t operationIdHash) {
+  (void)operationIdHash;
+  if (!snapshot_.present || !snapshot_.authorizationRequired ||
+      !decision_.startupAllowed) {
+    return false;
+  }
+  connectionState_ = AuthorizationConnectionState::OFFLINE;
+  return true;
+}
+
+void AuthorizationService::onEvent(const Event& event) {
+  if (event.type != EventType::WAVE_OUTPUT) return;
+  // This callback can run on the I2S task. Keep it bounded and free of NVS,
+  // locks and BLE work; a later runtime tick will consume this observation.
+  observedWaveOutputActive_ = event.waveOutputActive;
+  observedWaveOutputAtMs_ = event.ts_ms;
 }
 
 bool AuthorizationService::boardMatches(const AuthorizationSnapshot& candidate) const {

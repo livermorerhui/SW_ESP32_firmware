@@ -62,8 +62,24 @@ public:
 
 class EventBus {
 public:
-  void setSink(EventSink* s) { sink = s; }
-  void publish(const Event& e) { if (sink) sink->onEvent(e); }
+  void setSink(EventSink* s) {
+    sinkCount = 0;
+    if (s) sinks[sinkCount++] = s;
+  }
+  void addSink(EventSink* s) {
+    if (!s || sinkCount >= kMaxSinks) return;
+    for (uint8_t i = 0; i < sinkCount; ++i) {
+      if (sinks[i] == s) return;
+    }
+    sinks[sinkCount++] = s;
+  }
+  void publish(const Event& e) {
+    for (uint8_t i = 0; i < sinkCount; ++i) {
+      if (sinks[i]) sinks[i]->onEvent(e);
+    }
+  }
 private:
-  EventSink* sink = nullptr;
+  static constexpr uint8_t kMaxSinks = 4;
+  EventSink* sinks[kMaxSinks]{};
+  uint8_t sinkCount = 0;
 };

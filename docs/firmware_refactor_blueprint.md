@@ -1,8 +1,8 @@
 # ESP32-S3 固件完整重构施工蓝图
 
-版本：2026-10-22
-状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归；授权 MVP 第一包已施工（状态、用量双槽持久化与启动门禁），签名验签、Auth BLE 传输和跨端闭环仍待施工
-适用分支：`codex/construct/esp32-architecture`
+版本：2026-11-05
+状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归；授权 MVP 第一包、签名验签、Auth BLE 传输、在线时间辅助和运行事实观察边界已施工，离线计量和三端闭环仍待施工
+适用分支：`codex/authorization-mvp-implementation`（基于 `codex/construct/esp32-architecture`）
 
 ## 1. 目标
 
@@ -56,10 +56,10 @@ LaserModule 持续报告在位、稳定、离位和测量故障事实
 | 状态 | `SystemStateMachine` 管理启停、保护、恢复和快照 | 保留为唯一安全启停 Owner |
 | 波形 | `WaveModule` 独占 I2S/DDS/Cue 任务 | 保留，禁止其他模块直接启动/停止 |
 | 激光 | `LaserModule` 通过测量、稳定、配置、判断和运行零点 runtime 子对象持有职责，门面仍负责编排和兼容字段 | 保留门面作为调用入口，不重复拥有运行零点观察器 |
-| 事件 | `EventBus` 当前单 sink、同步发布 | 明确线程、背压和事件丢失策略 |
+| 事件 | `EventBus` 固定容量多 sink、同步发布；当前接入 BLE 与授权观察者 | 每个 sink 只做有界、非阻塞事实接收；禁止在事件回调中写 NVS、发 BLE 或停止波形 |
 | 授权 | 旧授权原型在归档分支，不在当前重构分支 | 完整重构后重新接入，不原样搬运 |
 
-当前架构裁决：`source-and-build-pass / target-board-pending`。阶段 1–8 的源码施工、主机构建及已有主机测试已通过；阶段 9 仍需用户按既定流程烧录后检查声音、连接、律动、激光、安全和 OTA。目标板证据未回收前，不宣称运行验收完成；阶段 10 授权尚未施工。
+当前架构裁决：`source-and-build-pass / target-board-pending`。阶段 1–8 的源码施工、主机构建及已有主机测试已通过；阶段 9 仍需用户按既定流程烧录后检查声音、连接、律动、激光、安全和 OTA。目标板证据未回收前，不宣称运行验收完成；授权施工已在独立实现分支推进，仍按本节的源码、构建、三端和目标板证据分层放行。
 
 ## 4. 目标分层
 
@@ -495,15 +495,16 @@ algorithm, nonce, signature
 - `AuthorizationService`：已区分 `INITIAL_AUTH/AUTH_UPDATE` 与 `QUOTA_TOPUP`；补额只替换当前周期额度并清零当前周期用量，同一 `quota_update_id` 幂等，不覆盖分期资格。
 - `AuthorizationService`：离线运行累计采用 next-usage 写入成功后再替换内存快照；同一 `grant_version` 重传比较完整快照，避免同版本不同权益或额度被误判为幂等。
 - `AuthorizationTransferManager`：增加单次传输 15 秒空闲、60 秒总时长上限；超时/过期清理临时包并返回独立错误码。
+- `AuthorizationService`：已建立 `AuthorizationConnectionStatePort`，只接收 APP 后续确认的网络状态边界；未引入无签名的在线放行逻辑。
+- `EventBus`：已改为固定容量多 sink；授权服务只观察 `WAVE_OUTPUT` 事实并记录轻量内存状态，不从实时回调执行 NVS、BLE 或停波。
 - `esp32s3_auth_test` 与正式 `esp32s3_unified` 均已完成编译；TEST 构建只用于主机/静态联调，不是生产或烧录目标。
 
 尚未施工：
 
-- `ONLINE_CHECK` 的 `TimeAssistSlot` 写入和可信时间辅助逻辑；✅（2026-11-05，独立双槽、generation/提交标记/CRC/读回校验；只接受当前授权版本或更高版本，重复 response_id 幂等，回退拒绝；不改变权益、额度或授权版本）
-- 在线鉴权、进入/恢复离线计量、五分钟检查点和运行中锁定的受控停机；
+- 在线鉴权后的在线状态生效、进入/恢复离线计量、五分钟检查点和运行中锁定的受控停机；
 - Backend、APP、ESP32 三端真实闭环和目标板验证。
 
-因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。上述安全稳定修正已通过静态不变量检查，并重新通过 `esp32s3_auth_test` 构建；`esp32s3_unified` 需在本轮收口前复跑。
+因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”和“Wave 输出事实→授权观察边界”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。上述安全稳定修正已通过静态不变量检查，`esp32s3_auth_test`、`esp32s3_unified` 和评估器单元测试均已复跑通过。
 - ACK 只有在持久化成功并读回一致后才能表示“授权生效”。
 
 授权拒绝建议通过独立的 `StartAdmissionDecision` 返回“商业资格不足”，不新增安全 `FaultCode`，不进入 `FAULT_STOP`，不触发安全停波事件。

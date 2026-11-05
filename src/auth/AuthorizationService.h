@@ -1,12 +1,16 @@
 #pragma once
 
 #include "auth/AuthorizationStatePort.h"
+#include "auth/AuthorizationConnectionStatePort.h"
 #include "auth/AuthorizationStore.h"
 #include "auth/AuthorizationTypes.h"
+#include "core/EventBus.h"
 
 struct AuthorizationVerifiedMessage;
 
-class AuthorizationService final : public AuthorizationStatePort {
+class AuthorizationService final : public AuthorizationStatePort,
+                                  public AuthorizationConnectionStatePort,
+                                  public EventSink {
 public:
   bool begin();
 
@@ -21,6 +25,15 @@ public:
   const AuthorizationTimeAssist& timeAssist() const { return timeAssist_; }
   const AuthorizationDecision& decision() const { return decision_; }
   const char* boardId() const { return boardId_.c_str(); }
+  AuthorizationConnectionState connectionState() const override { return connectionState_; }
+
+  // Network reachability is reported by APP. It is intentionally not used to
+  // grant service; it only opens the future offline-metering boundary.
+  bool enterOffline(uint32_t operationIdHash) override;
+
+  // EventSink observes the WaveModule's actual output boundary. It only
+  // records a lightweight fact; it never writes NVS or stops the wave task.
+  void onEvent(const Event& event) override;
 
   // Applies a message only after AuthorizationVerifier has checked the
   // signature, canonical payload, device binding and purpose-specific fields.
@@ -51,6 +64,9 @@ private:
   AuthorizationSnapshot snapshot_{};
   AuthorizationUsage usage_{};
   AuthorizationTimeAssist timeAssist_{};
+  AuthorizationConnectionState connectionState_ = AuthorizationConnectionState::UNKNOWN;
+  volatile bool observedWaveOutputActive_ = false;
+  volatile uint32_t observedWaveOutputAtMs_ = 0;
   AuthorizationDecision decision_{};
   String boardId_;
   bool storageAvailable_ = false;

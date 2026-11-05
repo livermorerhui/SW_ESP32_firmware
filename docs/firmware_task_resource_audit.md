@@ -1,7 +1,7 @@
 # ESP32-S3 固件任务与资源审计
 
-版本：2026-10-22
-适用分支：`codex/construct/esp32-architecture`
+版本：2026-11-05
+适用分支：`codex/authorization-mvp-implementation`（基于重构主线）
 
 本文记录重构后源码中的任务、队列、锁和构建资源事实。源码审计结果与目标板运行结果分开记录；没有目标板采集值时，不把源码配置当作运行时高水位。
 
@@ -28,7 +28,7 @@
 | BLE 队列集合 | 65 | 队列句柄 | `BleTx` 按控制优先、流帧次序消费 | 控制优先 |
 | 诊断日志 | 源码有界缓冲 | 诊断帧 | 队满或写失败记录健康状态，不阻塞业务任务 | 诊断可降级 |
 
-`EventBus` 当前是单接收者同步发布；接收者为 `BleTransport`，其 `onEvent` 只进入发送队列。测量、状态机和波形模块不直接操作 BLE 特征。
+`EventBus` 当前是固定容量多接收者同步发布；当前接收者为 `BleTransport` 和 `AuthorizationService`。`BleTransport::onEvent` 只进入发送队列，`AuthorizationService::onEvent` 只记录 `WAVE_OUTPUT` 的轻量内存事实；两者都不在事件回调中写 NVS、执行 BLE notify 或停止波形。测量、状态机和波形模块不直接操作授权服务或 BLE 特征。
 
 ## 3. 阻塞点
 
@@ -38,7 +38,7 @@
 - `I2S_Audio` 的 `i2s_write` 使用 `portMAX_DELAY` 等待硬件 DMA；波形输出 Owner 保持在 `WaveModule` 任务内。
 - `BleTx` 的流发送锁只保护通知发送临界区；控制帧和流帧仍由队列优先级隔离。
 
-本轮重构没有新增任务、队列或新的长时间等待点；命令、协议和激光状态拆分均保留原任务边界。
+本轮重构没有新增任务、队列或新的长时间等待点；命令、协议和激光状态拆分均保留原任务边界。授权观察边界复用现有 `EventBus`，没有把离线计量、NVS 写入或锁定动作放入实时输出回调。
 
 ## 4. 构建资源证据
 

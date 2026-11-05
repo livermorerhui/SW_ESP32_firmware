@@ -172,6 +172,9 @@ void setup() {
           ? platformModelName(g_laser.platformModel())
           : "SERVICE");
   g_eventBus.setSink(&g_ble);
+  // Authorization observes only typed output facts. It does not own Wave/I2S
+  // and does not execute work from the real-time output task.
+  g_eventBus.addSink(&g_authorization);
 
   HumanReadableLog::ready();
 #if defined(SW_ESP32_ROLLBACK_USB_DIAGNOSTICS)
