@@ -483,6 +483,19 @@ algorithm, nonce, signature
 
 ### 16.4 当前授权施工进度（2026-11-05）
 
+#### 16.4.1 施工进度跟踪
+
+| 施工项 | 状态 | 当前证据/边界 |
+|---|---|---|
+| ESP32 授权验签、设备绑定、持久化、离线计量、运行中软停 | ✅ | 当前分支源码已施工；主机 focused tests 与构建证据已归档 |
+| TEST 固定向量固件验证工程 | ✅ | 4 个正向向量、1 个篡改向量；独立 PlatformIO 工程已编译 |
+| ESP32 产品构建 | ✅ | `esp32s3_unified` 与 `esp32s3_auth_test` 已编译；不等于真机验收 |
+| 本轮 ESP32 固件代码改动 | ✅ | 本轮只同步记录进度；未新增固件代码，现有二进制和资源证据不变 |
+| APP 连接 epoch Gate | ⏳ | 属于 SW 分支的 opt-in 边界；固件未自动接入全局连接链 |
+| Backend/APP/ESP32 真实闭环 | ⏳ | 需要页面挂载、测试/生产 Signer、真实设备和用户 Run |
+| 目标板资源高水位与运行行为 | ⏳ | 需用户烧录后采集任务栈、队列、延迟、堆和原有功能回归 |
+| 量产 Secure Boot/Flash Encryption/生产信任锚 | ⏳ | 不属于当前 MVP 证据，另行施工 |
+
 已施工的第一包：
 
 - `AuthorizationStatePort`：只向 `SystemStateMachine` 暴露“是否允许新启动”和原因码；不改写安全故障、不直接控制 Wave。
