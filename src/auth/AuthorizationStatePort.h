@@ -6,7 +6,12 @@
 class AuthorizationStatePort {
 public:
   virtual bool startupAllowed() const = 0;
+  // Runtime permission is checked while output is already running. It is
+  // separate from startupAllowed so an exhausted quota can trigger a
+  // controlled stop without being represented as a safety fault.
+  virtual bool runtimeAllowed() const = 0;
   virtual bool authorizationRequired() const = 0;
   virtual const char* authorizationReasonCode() const = 0;
+  virtual const char* runtimeReasonCode() const = 0;
   virtual ~AuthorizationStatePort() = default;
 };

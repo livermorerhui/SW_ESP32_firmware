@@ -186,5 +186,6 @@ void loop() {
   // Keep loop lightweight so FreeRTOS workers (I2S/Laser/BLE) run predictably.
   // Safety stop is enforced by SystemStateMachine + BLE disconnect callback.
   g_authorization.tick(millis());
+  g_fsm.enforceAuthorizationRuntime();
   delay(20);
 }

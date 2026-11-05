@@ -16,8 +16,12 @@ public:
   bool begin();
 
   bool startupAllowed() const override { return decision_.startupAllowed; }
+  bool runtimeAllowed() const override { return decision_.startupAllowed; }
   bool authorizationRequired() const override { return snapshot_.authorizationRequired; }
   const char* authorizationReasonCode() const override {
+    return authorizationReasonCodeName(decision_.reason);
+  }
+  const char* runtimeReasonCode() const override {
     return authorizationReasonCodeName(decision_.reason);
   }
 

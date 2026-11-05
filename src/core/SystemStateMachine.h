@@ -56,6 +56,9 @@ public:
   void onWeightSample(float weightKg) override;
 
   bool requestStart(FaultCode& reason);
+  // Enforces a runtime authorization loss through the existing soft-stop
+  // owner. It never creates a safety fault or changes the WAVE protocol.
+  void enforceAuthorizationRuntime();
   void requestStop();
   // An internal configuration/NVS fault must stop output without being
   // reported as a user-initiated stop or as a fall/leave safety event.
@@ -136,6 +139,7 @@ private:
   float last_logged_start_ready_weight_kg = 0.0f;
   const char* pending_stop_reason_text = nullptr;
   VerificationStopSource pending_stop_source = VerificationStopSource::NONE;
+  bool pending_authorization_stop = false;
   const char* last_stop_reason_text = "NONE";
   VerificationStopSource last_stop_source = VerificationStopSource::NONE;
   SafetySignalKind last_stop_safety_effect = SafetySignalKind::NONE;

@@ -76,6 +76,7 @@ void SystemStateMachine::begin(EventBus* eb, WaveControl* waveControl) {
   sensor_state_known = false;
   pending_stop_reason_text = nullptr;
   pending_stop_source = VerificationStopSource::NONE;
+  pending_authorization_stop = false;
   last_stop_reason_text = "NONE";
   last_stop_source = VerificationStopSource::NONE;
   last_stop_safety_effect = SafetySignalKind::NONE;
@@ -295,6 +296,7 @@ void SystemStateMachine::rememberStopContext(
 void SystemStateMachine::clearPendingStopContext() {
   pending_stop_reason_text = nullptr;
   pending_stop_source = VerificationStopSource::NONE;
+  pending_authorization_stop = false;
 }
 
 const char* SystemStateMachine::resolvedStopReasonText(
@@ -1100,6 +1102,25 @@ bool SystemStateMachine::requestStart(FaultCode& reason) {
   return true;
 }
 
+void SystemStateMachine::enforceAuthorizationRuntime() {
+  if (st != TopState::RUNNING || !authorizationState ||
+      !authorizationState->authorizationRequired() ||
+      authorizationState->runtimeAllowed()) {
+    return;
+  }
+
+  const char* reason = authorizationState->runtimeReasonCode();
+  pending_stop_reason_text = reason && reason[0] != '\0'
+      ? reason : "AUTHORIZATION_RUNTIME_NOT_ALLOWED";
+  pending_stop_source = VerificationStopSource::NONE;
+  pending_authorization_stop = true;
+  SW_VERBOSE_SERIAL_PRINTF(
+      "%s [FSM] AUTHORIZATION RUNTIME STOP reason=%s source=NONE safety=NONE\n",
+      LogMarker::kFsm,
+      pending_stop_reason_text);
+  requestStop();
+}
+
 void SystemStateMachine::stopForConfigurationFault() {
   // Keep the existing EVT:STOP field set and numeric code. The textual reason
   // distinguishes this device-initiated maintenance stop from MANUAL_STOP;
@@ -1134,23 +1155,28 @@ void SystemStateMachine::requestStop() {
   if (wasRunning) {
     const bool configFaultStop = pending_stop_reason_text &&
         strcmp(pending_stop_reason_text, "CONFIG_ERROR") == 0;
+    const bool explicitNonSafetyStop = pending_authorization_stop;
     const FaultCode stopCode = configFaultStop
         ? FaultCode::NONE
-        : ((pause_reason_code != FaultCode::NONE) ? pause_reason_code : FaultCode::NONE);
+        : (explicitNonSafetyStop
+            ? FaultCode::NONE
+            : ((pause_reason_code != FaultCode::NONE) ? pause_reason_code : FaultCode::NONE));
     const char* stopReasonText = resolvedStopReasonText(
         stopCode,
-        (pause_reason_code != FaultCode::NONE) ? faultCodeName(pause_reason_code) : "MANUAL_STOP");
+        (configFaultStop || explicitNonSafetyStop)
+            ? pending_stop_reason_text
+            : ((pause_reason_code != FaultCode::NONE) ? faultCodeName(pause_reason_code) : "MANUAL_STOP"));
     // Existing clients classify FORMAL_SAFETY_OTHER as a real safety stop and
     // USER_MANUAL_OTHER as a user action. A storage/configuration failure is
     // neither, so keep its explicit reason and leave the source unclassified.
-    const VerificationStopSource stopSource = configFaultStop
+    const VerificationStopSource stopSource = configFaultStop || explicitNonSafetyStop
         ? VerificationStopSource::NONE
         : resolvedStopSource(
               (pause_reason_code != FaultCode::NONE)
                   ? VerificationStopSource::FORMAL_SAFETY_OTHER
                   : VerificationStopSource::USER_MANUAL_OTHER);
     const SafetySignalKind stopEffect =
-        (!configFaultStop && pause_reason_code != FaultCode::NONE)
+        (!configFaultStop && !explicitNonSafetyStop && pause_reason_code != FaultCode::NONE)
             ? SafetySignalKind::RECOVERABLE_PAUSE : SafetySignalKind::NONE;
     rememberStopContext(stopReasonText, stopSource, stopEffect);
     emitStopEvent(stopCode, stopEffect, target, stopReasonText, stopSource);
