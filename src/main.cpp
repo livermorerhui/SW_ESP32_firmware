@@ -12,6 +12,7 @@
 #include "core/BleLifecycleCoordinator.h"
 #include "core/VerboseSerial.h"
 #include "core/SystemStateMachine.h"
+#include "auth/AuthorizationService.h"
 #include "HubAckBuilder.h"
 #include "modules/wave/WaveModule.h"
 #include "modules/laser/LaserModule.h"
@@ -29,6 +30,7 @@
 static EventBus g_eventBus;
 static CommandBus g_cmdBus;
 static SystemStateMachine g_fsm;
+static AuthorizationService g_authorization;
 
 static WaveModule g_wave;
 static LaserModule g_laser;
@@ -144,6 +146,8 @@ void setup() {
   // Init order: state machine -> rollback confirmation -> modules -> startup measurement gate -> BLE transport.
   // EventBus is connected to BLE only after BLE queues are initialized; startup samples are recovered by SNAPSHOT.
   g_fsm.begin(&g_eventBus, &g_wave);
+  g_authorization.begin();
+  g_fsm.attachAuthorizationState(&g_authorization);
   FirmwareRollbackConfirmation::confirmIfPending();
 
   g_wave.begin(&g_eventBus);

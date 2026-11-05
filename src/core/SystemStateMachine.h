@@ -5,6 +5,7 @@
 #include "MeasurementFacts.h"
 #include "WaveControl.h"
 #include "LaserStatePort.h"
+#include "auth/AuthorizationStatePort.h"
 #include "RuntimeProtectionPolicy.h"
 #include "SafetyActionContractEvaluator.h"
 #include "config/GlobalConfig.h"
@@ -13,6 +14,7 @@ class SystemStateMachine : public PlatformSnapshotOwner, public LaserStatePort {
 public:
   void begin(EventBus* eb, WaveControl* waveControl);
   void attachMeasurementFacts(const MeasurementFacts* measurementFacts);
+  void attachAuthorizationState(const AuthorizationStatePort* authorizationState);
   static const SystemStateMachine* activeInstance();
 
   TopState state() const override;
@@ -103,6 +105,7 @@ private:
   EventBus* bus = nullptr;
   WaveControl* wave = nullptr;
   const MeasurementFacts* measurement = nullptr;
+  const AuthorizationStatePort* authorizationState = nullptr;
   TopState st = TopState::IDLE;
   FaultCode blocking_fault_code = FaultCode::NONE;
   FaultCode pause_reason_code = FaultCode::NONE;

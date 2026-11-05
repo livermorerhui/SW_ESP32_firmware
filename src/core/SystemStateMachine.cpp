@@ -88,6 +88,11 @@ void SystemStateMachine::attachMeasurementFacts(
   measurement = measurementFacts;
 }
 
+void SystemStateMachine::attachAuthorizationState(
+    const AuthorizationStatePort* state) {
+  authorizationState = state;
+}
+
 const SystemStateMachine* SystemStateMachine::activeInstance() {
   return active_instance;
 }
@@ -1056,6 +1061,16 @@ bool SystemStateMachine::requestStart(FaultCode& reason) {
         leaveDetectionEnabled() ? 1 : 0,
         faultCodeName(warning_fault_code));
     HumanReadableLog::startDecision(false, "：测量或安全条件尚未满足");
+    return false;
+  }
+
+  if (authorizationState && !authorizationState->startupAllowed()) {
+    reason = FaultCode::NOT_ARMED;
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[LAYER:START_GATE] decision=reject reason=AUTHORIZATION code=%s required=%d\n",
+        authorizationState->authorizationReasonCode(),
+        authorizationState->authorizationRequired() ? 1 : 0);
+    HumanReadableLog::startDecision(false, "：设备授权或离线额度不可用");
     return false;
   }
 

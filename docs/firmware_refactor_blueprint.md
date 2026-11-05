@@ -1,7 +1,7 @@
 # ESP32-S3 固件完整重构施工蓝图
 
 版本：2026-10-22
-状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归；授权核心范围已固化，施工未开始
+状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归；授权 MVP 第一包已施工（状态、用量双槽持久化与启动门禁），签名验签、Auth BLE 传输和跨端闭环仍待施工
 适用分支：`codex/construct/esp32-architecture`
 
 ## 1. 目标
@@ -480,6 +480,24 @@ algorithm, nonce, signature
 - `CHUNK` 有固定最大长度、顺序/幂等规则和总大小上限，禁止无限 `String` 拼接。
 - `COMMIT` 先验证长度、哈希、签名、设备 ID 和版本，再执行原子写入和读回校验。
 - 支持 `ABORT`、超时清理、断连清理和旧 session 拒绝；半包不得落盘为有效授权。
+
+### 16.4 当前授权施工进度（2026-11-05）
+
+已施工的第一包：
+
+- `AuthorizationStatePort`：只向 `SystemStateMachine` 暴露“是否允许新启动”和原因码；不改写安全故障、不直接控制 Wave。
+- `AuthorizationStore`：独立 `sw_auth` NVS 命名空间，授权快照和用量快照分别双槽保存，带 generation、提交标记、CRC 和写后读回。
+- `AuthorizationService`：恢复授权总量与累计用量；无授权快照时保持历史全款设备的免授权兼容；分期设备在 entitlement、设备绑定和额度均满足时才允许启动。
+- `SystemStateMachine`：保留既有故障、配置、Plus 安全和 start-ready 判断顺序，最后才执行授权启动门禁。
+
+尚未施工：
+
+- COSE_Sign1/确定性 CBOR 的 ESP32 验签和字段映射；
+- 独立 Auth GATT 的 `BEGIN → CHUNK → COMMIT → ACK/NACK`；
+- 在线鉴权、进入/恢复离线计量、五分钟检查点和运行中锁定的受控停机；
+- Backend、APP、ESP32 三端真实闭环和目标板验证。
+
+因此，第一包只代表“授权状态能够安全地接入现有启动 Owner”，不代表授权业务闭环已完成，也不能单独作为量产固件。
 - ACK 只有在持久化成功并读回一致后才能表示“授权生效”。
 
 授权拒绝建议通过独立的 `StartAdmissionDecision` 返回“商业资格不足”，不新增安全 `FaultCode`，不进入 `FAULT_STOP`，不触发安全停波事件。
