@@ -17,6 +17,7 @@ public:
                             uint32_t sessionId,
                             uint16_t connectionId,
                             bool connectionIdKnown) override;
+  void onAuthorizationTick(uint32_t nowMs) override;
 
 private:
   static constexpr uint8_t kProtocolVersion = 1;
@@ -24,6 +25,8 @@ private:
   static constexpr size_t kMaxSignedPayloadBytes = 1536;
   static constexpr size_t kMaxOperationIdBytes = 64;
   static constexpr size_t kMaxMessageTypeBytes = 32;
+  static constexpr uint32_t kTransferIdleTimeoutMs = 15000;
+  static constexpr uint32_t kTransferMaxDurationMs = 60000;
 
   bool handleBegin(const uint8_t* frame, size_t length);
   bool handleChunk(const uint8_t* frame, size_t length);
@@ -31,6 +34,7 @@ private:
   bool sendResult(const AuthorizationTransferResult& result);
   void reset();
   void reject(const char* reasonCode);
+  void expireIfNeeded(uint32_t nowMs);
 
   AuthorizationResponsePort* responsePort_ = nullptr;
   AuthorizationService* authorizationService_ = nullptr;
@@ -46,5 +50,7 @@ private:
   uint32_t sessionId_ = 0;
   uint16_t connectionId_ = 0;
   bool connectionIdKnown_ = false;
+  uint32_t transferStartedAtMs_ = 0;
+  uint32_t lastFrameAtMs_ = 0;
   bool active_ = false;
 };

@@ -1659,6 +1659,9 @@ void BleTransport::controlTaskLoop() {
   ControlMsg msg{};
 
   while (true) {
+    if (authorizationTransferSink) {
+      authorizationTransferSink->onAuthorizationTick(millis());
+    }
     if (processAuthorizationFrame()) continue;
     if (xQueueReceive(controlQueue, &msg, controlTaskIdleWaitTicks()) != pdTRUE) {
       const uint32_t nowMs = millis();

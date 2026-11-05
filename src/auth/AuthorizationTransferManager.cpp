@@ -54,6 +54,8 @@ void AuthorizationTransferManager::reset() {
   sessionId_ = 0;
   connectionId_ = 0;
   connectionIdKnown_ = false;
+  transferStartedAtMs_ = 0;
+  lastFrameAtMs_ = 0;
   memset(expectedSha256_, 0, sizeof(expectedSha256_));
   memset(operationId_, 0, sizeof(operationId_));
   memset(messageType_, 0, sizeof(messageType_));
@@ -135,6 +137,8 @@ bool AuthorizationTransferManager::handleBegin(const uint8_t* frame, size_t leng
   }
   packageLength_ = 0;
   expectedSequence_ = 0;
+  transferStartedAtMs_ = millis();
+  lastFrameAtMs_ = transferStartedAtMs_;
   active_ = true;
   return true;
 }
@@ -219,6 +223,7 @@ void AuthorizationTransferManager::onAuthorizationFrame(const uint8_t* payload,
                                                          uint32_t sessionId,
                                                          uint16_t connectionId,
                                                          bool connectionIdKnown) {
+  expireIfNeeded(millis());
   if (!payload || length < 2 || length > 240) {
     reject("AUTH_FRAME_INVALID");
     return;
@@ -233,6 +238,7 @@ void AuthorizationTransferManager::onAuthorizationFrame(const uint8_t* payload,
     connectionId_ = connectionId;
     connectionIdKnown_ = connectionIdKnown;
   }
+  lastFrameAtMs_ = millis();
   if (payload[0] != kProtocolVersion) {
     reject("AUTH_VERSION_UNSUPPORTED");
     return;
@@ -252,4 +258,17 @@ void AuthorizationTransferManager::onAuthorizationFrame(const uint8_t* payload,
       reject("AUTH_FRAME_TYPE_UNSUPPORTED");
       break;
   }
+}
+
+void AuthorizationTransferManager::expireIfNeeded(uint32_t nowMs) {
+  if (!active_) return;
+  const bool idleExpired = nowMs - lastFrameAtMs_ > kTransferIdleTimeoutMs;
+  const bool totalExpired = nowMs - transferStartedAtMs_ > kTransferMaxDurationMs;
+  if (idleExpired || totalExpired) {
+    reject(totalExpired ? "AUTH_TRANSFER_EXPIRED" : "AUTH_TRANSFER_TIMEOUT");
+  }
+}
+
+void AuthorizationTransferManager::onAuthorizationTick(uint32_t nowMs) {
+  expireIfNeeded(nowMs);
 }

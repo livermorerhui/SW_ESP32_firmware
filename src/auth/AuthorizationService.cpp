@@ -7,6 +7,25 @@
 
 namespace {
 constexpr size_t kBoardIdMax = sizeof(AuthorizationSnapshot::boardId);
+
+bool sameSnapshot(const AuthorizationSnapshot& left,
+                  const AuthorizationSnapshot& right) {
+  return left.present == right.present &&
+      left.authorizationRequired == right.authorizationRequired &&
+      left.contractMode == right.contractMode &&
+      left.entitlement == right.entitlement &&
+      left.grantVersion == right.grantVersion &&
+      left.validFromUtc == right.validFromUtc &&
+      left.validUntilUtc == right.validUntilUtc &&
+      left.offlineSessionLimit == right.offlineSessionLimit &&
+      left.offlineRuntimeLimitSec == right.offlineRuntimeLimitSec &&
+      left.offlineCheckpointIntervalSec == right.offlineCheckpointIntervalSec &&
+      strcmp(left.boardId, right.boardId) == 0 &&
+      strcmp(left.grantId, right.grantId) == 0 &&
+      strcmp(left.contractId, right.contractId) == 0 &&
+      strcmp(left.quotaPeriodId, right.quotaPeriodId) == 0 &&
+      strcmp(left.quotaUpdateId, right.quotaUpdateId) == 0;
+}
 }
 
 bool AuthorizationService::begin() {
@@ -131,9 +150,7 @@ bool AuthorizationService::applyVerifiedSnapshot(const AuthorizationSnapshot& ca
     if (candidate.grantVersion == snapshot_.grantVersion) {
       // Retransmitting the same signed grant is idempotent. A same-version
       // different grant must never overwrite the current authorization.
-      if (strcmp(candidate.grantId, snapshot_.grantId) == 0 &&
-          strcmp(candidate.quotaUpdateId, snapshot_.quotaUpdateId) == 0 &&
-          candidate.authorizationRequired == snapshot_.authorizationRequired) {
+      if (sameSnapshot(candidate, snapshot_)) {
         if (!candidate.authorizationRequired ||
             (usage_.grantVersion == candidate.grantVersion &&
              strcmp(usage_.quotaPeriodId, candidate.quotaPeriodId) == 0)) {
@@ -227,20 +244,10 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
   }
   if (candidate.grantVersion == snapshot_.grantVersion) {
     if (strcmp(candidate.quotaUpdateId, snapshot_.quotaUpdateId) == 0) {
-      if (usage_.grantVersion != candidate.grantVersion ||
-          strcmp(usage_.quotaPeriodId, candidate.quotaPeriodId) != 0 ||
-          usage_.usedSessionCount != 0 || usage_.usedRuntimeSec != 0) {
-        AuthorizationUsage repaired{};
-        repaired.grantVersion = candidate.grantVersion;
-        strlcpy(repaired.quotaPeriodId, candidate.quotaPeriodId,
-                sizeof(repaired.quotaPeriodId));
-        if (!store_.saveUsage(repaired)) {
-          reasonCode = "AUTH_STORAGE_UNAVAILABLE";
-          return false;
-        }
-        usage_ = repaired;
-        evaluate();
-      }
+      // A duplicate quota_update_id is an idempotent replay. It must never
+      // reset usage again, even when the device has consumed quota since the
+      // original top-up. A mismatched usage slot is a recovery problem, not a
+      // reason to grant another reset from the same signed message.
       reasonCode = "NONE";
       return true;
     }
@@ -279,9 +286,11 @@ bool AuthorizationService::recordOfflineSessionStart() {
 bool AuthorizationService::recordOfflineRuntimeSeconds(uint32_t seconds) {
   if (!decision_.offlineMeteringAllowed || seconds == 0) return false;
   const uint64_t nextTotal = static_cast<uint64_t>(usage_.usedRuntimeSec) + seconds;
-  usage_.usedRuntimeSec = nextTotal > snapshot_.offlineRuntimeLimitSec
+  AuthorizationUsage nextUsage = usage_;
+  nextUsage.usedRuntimeSec = nextTotal > snapshot_.offlineRuntimeLimitSec
       ? snapshot_.offlineRuntimeLimitSec : static_cast<uint32_t>(nextTotal);
-  if (!store_.saveUsage(usage_)) return false;
+  if (!store_.saveUsage(nextUsage)) return false;
+  usage_ = nextUsage;
   evaluate();
   return true;
 }
