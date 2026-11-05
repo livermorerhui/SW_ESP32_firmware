@@ -65,13 +65,17 @@ AuthorizationUsageMeterUpdate AuthorizationUsageMeter::poll(bool offline,
 
 void AuthorizationUsageMeter::acknowledgeSessionStart() {
   pendingSessionStart_ = false;
+  if (baseline_.usedSessionCount < budget_.sessionLimit) {
+    ++baseline_.usedSessionCount;
+  }
 }
 
 void AuthorizationUsageMeter::acknowledgeRuntimeSeconds(uint32_t seconds) {
   if (seconds == 0) return;
-  if (seconds >= pendingRuntimeSeconds_) {
-    pendingRuntimeSeconds_ = 0;
-    return;
-  }
-  pendingRuntimeSeconds_ -= seconds;
+  const uint32_t remaining = baseline_.usedRuntimeSec >= budget_.runtimeLimitSec
+      ? 0 : budget_.runtimeLimitSec - baseline_.usedRuntimeSec;
+  const uint32_t applied = seconds > remaining ? remaining : seconds;
+  baseline_.usedRuntimeSec += applied;
+  if (applied >= pendingRuntimeSeconds_) pendingRuntimeSeconds_ = 0;
+  else pendingRuntimeSeconds_ -= applied;
 }

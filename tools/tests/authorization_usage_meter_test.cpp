@@ -6,7 +6,7 @@
 namespace {
 void testSessionStartAndFiveMinuteCheckpoint() {
   AuthorizationUsageMeter meter;
-  meter.reset({200, 180000, 300}, {0, 0}, 0);
+  meter.reset({200, 600, 300}, {0, 0}, 0);
 
   auto update = meter.poll(true, true, 0);
   assert(update.sessionStart);
@@ -21,6 +21,11 @@ void testSessionStartAndFiveMinuteCheckpoint() {
   assert(update.checkpointDue);
   meter.acknowledgeRuntimeSeconds(300);
   assert(meter.pendingRuntimeSeconds() == 0);
+  update = meter.poll(true, true, 600000);
+  assert(update.runtimeSeconds == 300);
+  meter.acknowledgeRuntimeSeconds(300);
+  update = meter.poll(true, true, 900000);
+  assert(update.runtimeSeconds == 0);
 }
 
 void testStopFlushesPartialCheckpointAndRetryPreservesPending() {
