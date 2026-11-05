@@ -48,6 +48,19 @@ void testStopFlushesPartialCheckpointAndRetryPreservesPending() {
   assert(meter.pendingRuntimeSeconds() == 0);
 }
 
+void testOnlineTransitionFlushesPendingRuntime() {
+  AuthorizationUsageMeter meter;
+  meter.reset({200, 180000, 300}, {0, 0}, 0);
+  (void)meter.poll(true, true, 0);
+  meter.acknowledgeSessionStart();
+  (void)meter.poll(true, true, 61000);
+  auto update = meter.poll(false, true, 61001);
+  assert(update.runtimeSeconds == 61);
+  assert(update.checkpointDue);
+  meter.acknowledgeRuntimeSeconds(update.runtimeSeconds);
+  assert(meter.pendingRuntimeSeconds() == 0);
+}
+
 void testQuotaClampAndMillisWrap() {
   AuthorizationUsageMeter meter;
   meter.reset({200, 100, 300}, {0, 95}, 0xfffffff0U);
@@ -61,6 +74,7 @@ void testQuotaClampAndMillisWrap() {
 int main() {
   testSessionStartAndFiveMinuteCheckpoint();
   testStopFlushesPartialCheckpointAndRetryPreservesPending();
+  testOnlineTransitionFlushesPendingRuntime();
   testQuotaClampAndMillisWrap();
   std::puts("authorization usage meter tests passed");
   return 0;

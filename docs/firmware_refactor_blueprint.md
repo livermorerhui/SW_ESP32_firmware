@@ -498,15 +498,15 @@ algorithm, nonce, signature
 - `AuthorizationService`：已建立 `AuthorizationConnectionStatePort`，只接收 APP 后续确认的网络状态边界；未引入无签名的在线放行逻辑。
 - `AuthorizationTransferManager`：已加入独立 `OFFLINE_REQUEST` 状态帧；只允许把已有有效分期授权降为离线状态，重复请求只回报状态，不写授权或用量；在线恢复仍只接受签名 `ONLINE_CHECK`。
 - `EventBus`：已改为固定容量多 sink；授权服务只观察 `WAVE_OUTPUT` 事实并记录轻量内存状态，不从实时回调执行 NVS、BLE 或停波。
-- `AuthorizationUsageMeter`：已完成纯逻辑计量边界；离线且实际输出上升沿记一次会话，按单调毫秒累计输出秒数，默认 300 秒检查点，停止时刷新，额度截断，持久化失败保留 pending 供重试。
+- `AuthorizationUsageMeter`：已接入 `AuthorizationService::tick` 和轻量主循环；离线且实际输出上升沿记一次会话，按单调毫秒累计输出秒数，默认 300 秒检查点，停止/恢复在线时刷新，额度截断，持久化失败保留 pending 供重试；一次检查点合并写入 `UsageSlot`。
 - `esp32s3_auth_test` 与正式 `esp32s3_unified` 均已完成编译；TEST 构建只用于主机/静态联调，不是生产或烧录目标。
 
 尚未施工：
 
-- `AuthorizationUsageMeter` 尚未接入 `AuthorizationService`、主循环/授权工作任务和 `UsageSlot` 写回；在线鉴权后的在线状态生效、进入/恢复离线计量、五分钟检查点的真实写回和运行中锁定的受控停机仍待施工；
+- 在线鉴权后的在线状态生效、进入/恢复离线计量和五分钟检查点已接入源码；运行中锁定的受控停机、三端真实闭环和设备验收仍待施工；
 - Backend、APP、ESP32 三端真实闭环和目标板验证；当前 OFFLINE_REQUEST 仅完成状态传输边界，离线用量累计尚未接入。
 
-因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”和“Wave 输出事实→授权观察边界”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。上述安全稳定修正已通过静态不变量检查，`esp32s3_auth_test`、`esp32s3_unified` 和评估器单元测试均已复跑通过。
+因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”“Wave 输出事实→授权观察边界”和“离线输出→UsageSlot 检查点写回”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。上述安全稳定修正已通过静态不变量检查，`esp32s3_auth_test`、`esp32s3_unified`、UsageMeter focused test 和评估器单元测试均已复跑通过。
 - ACK 只有在持久化成功并读回一致后才能表示“授权生效”。
 
 授权拒绝建议通过独立的 `StartAdmissionDecision` 返回“商业资格不足”，不新增安全 `FaultCode`，不进入 `FAULT_STOP`，不触发安全停波事件。

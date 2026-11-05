@@ -4,6 +4,7 @@
 #include "auth/AuthorizationConnectionStatePort.h"
 #include "auth/AuthorizationStore.h"
 #include "auth/AuthorizationTypes.h"
+#include "auth/AuthorizationUsageMeter.h"
 #include "core/EventBus.h"
 
 struct AuthorizationVerifiedMessage;
@@ -35,6 +36,10 @@ public:
   // records a lightweight fact; it never writes NVS or stops the wave task.
   void onEvent(const Event& event) override;
 
+  // Bounded non-real-time poll. The main loop or a future authorization worker
+  // calls this; only checkpointDue causes a UsageSlot write.
+  void tick(uint32_t nowMs, bool forceCheckpoint = false);
+
   // Applies a message only after AuthorizationVerifier has checked the
   // signature, canonical payload, device binding and purpose-specific fields.
   // The reason is returned separately so the BLE transport can report a
@@ -59,10 +64,12 @@ private:
   bool saveAppliedSnapshot(const AuthorizationSnapshot& candidate,
                            const AuthorizationUsage& nextUsage,
                            const char*& reasonCode);
+  void resetUsageMeter(uint32_t nowMs);
 
   AuthorizationStore store_;
   AuthorizationSnapshot snapshot_{};
   AuthorizationUsage usage_{};
+  AuthorizationUsageMeter usageMeter_{};
   AuthorizationTimeAssist timeAssist_{};
   AuthorizationConnectionState connectionState_ = AuthorizationConnectionState::UNKNOWN;
   volatile bool observedWaveOutputActive_ = false;

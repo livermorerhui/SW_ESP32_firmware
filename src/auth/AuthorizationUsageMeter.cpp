@@ -32,6 +32,7 @@ AuthorizationUsageMeterUpdate AuthorizationUsageMeter::poll(bool offline,
 
   const uint32_t deltaMs = elapsedMs(nowMs, lastPollMs_);
   lastPollMs_ = nowMs;
+  const bool wasOffline = previousOffline_;
 
   const bool sessionBegan = offline && outputActive &&
       (!previousOffline_ || !previousOutputActive_);
@@ -59,7 +60,8 @@ AuthorizationUsageMeterUpdate AuthorizationUsageMeter::poll(bool offline,
   update.runtimeSeconds = pendingRuntimeSeconds_;
   update.checkpointDue = pendingSessionStart_ ||
       pendingRuntimeSeconds_ >= budget_.checkpointIntervalSec ||
-      (!outputActive && pendingRuntimeSeconds_ > 0);
+      (!outputActive && pendingRuntimeSeconds_ > 0) ||
+      (wasOffline && !offline && pendingRuntimeSeconds_ > 0);
   return update;
 }
 

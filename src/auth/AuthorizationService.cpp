@@ -39,6 +39,7 @@ bool AuthorizationService::begin() {
   observedWaveOutputActive_ = false;
   observedWaveOutputAtMs_ = 0;
   evaluate();
+  resetUsageMeter(millis());
   return storageAvailable_;
 }
 
@@ -58,6 +59,59 @@ void AuthorizationService::onEvent(const Event& event) {
   // locks and BLE work; a later runtime tick will consume this observation.
   observedWaveOutputActive_ = event.waveOutputActive;
   observedWaveOutputAtMs_ = event.ts_ms;
+}
+
+void AuthorizationService::resetUsageMeter(uint32_t nowMs) {
+  AuthorizationUsageMeterBudget budget{};
+  budget.sessionLimit = snapshot_.authorizationRequired
+      ? snapshot_.offlineSessionLimit : 0;
+  budget.runtimeLimitSec = snapshot_.authorizationRequired
+      ? snapshot_.offlineRuntimeLimitSec : 0;
+  budget.checkpointIntervalSec = snapshot_.authorizationRequired
+      ? snapshot_.offlineCheckpointIntervalSec : 300;
+  AuthorizationUsageMeterBaseline baseline{};
+  baseline.usedSessionCount = usage_.usedSessionCount;
+  baseline.usedRuntimeSec = usage_.usedRuntimeSec;
+  usageMeter_.reset(budget, baseline, nowMs);
+}
+
+void AuthorizationService::tick(uint32_t nowMs, bool forceCheckpoint) {
+  if (!snapshot_.present || !snapshot_.authorizationRequired) return;
+
+  const bool offline = connectionState_ == AuthorizationConnectionState::OFFLINE;
+  const bool outputActive = observedWaveOutputActive_;
+  AuthorizationUsageMeterUpdate update = usageMeter_.poll(
+      offline, outputActive, nowMs);
+  // A transition back to ONLINE must flush a partial checkpoint even when it
+  // has not reached the normal 300-second interval. This is still bounded and
+  // runs outside the Wave event callback.
+  if (!offline && (update.sessionStart || update.runtimeSeconds > 0)) {
+    update.checkpointDue = true;
+  }
+  if (forceCheckpoint && (update.sessionStart || update.runtimeSeconds > 0)) {
+    update.checkpointDue = true;
+  }
+  if (!update.checkpointDue) return;
+
+  AuthorizationUsage nextUsage = usage_;
+  bool sessionApplied = false;
+  if (update.sessionStart && nextUsage.usedSessionCount < snapshot_.offlineSessionLimit) {
+    ++nextUsage.usedSessionCount;
+    sessionApplied = true;
+  }
+  const uint32_t beforeRuntime = nextUsage.usedRuntimeSec;
+  const uint32_t remainingRuntime = beforeRuntime >= snapshot_.offlineRuntimeLimitSec
+      ? 0 : snapshot_.offlineRuntimeLimitSec - beforeRuntime;
+  const uint32_t appliedRuntime = update.runtimeSeconds > remainingRuntime
+      ? remainingRuntime : update.runtimeSeconds;
+  nextUsage.usedRuntimeSec += appliedRuntime;
+  if (!sessionApplied && appliedRuntime == 0) return;
+  if (!storageAvailable_ || !store_.saveUsage(nextUsage)) return;
+
+  usage_ = nextUsage;
+  evaluate();
+  if (sessionApplied) usageMeter_.acknowledgeSessionStart();
+  if (appliedRuntime > 0) usageMeter_.acknowledgeRuntimeSeconds(appliedRuntime);
 }
 
 bool AuthorizationService::boardMatches(const AuthorizationSnapshot& candidate) const {
@@ -144,6 +198,7 @@ bool AuthorizationService::saveAppliedSnapshot(const AuthorizationSnapshot& cand
   snapshot_ = candidate;
   usage_ = nextUsage;
   evaluate();
+  resetUsageMeter(millis());
   reasonCode = "NONE";
   return true;
 }
@@ -227,6 +282,10 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
     reasonCode = "AUTH_STORAGE_UNAVAILABLE";
     return false;
   }
+  // Flush any partial offline usage before a signed update can replace the
+  // UsageSlot baseline. This runs in the bounded authorization worker path,
+  // never from the Wave event callback.
+  tick(millis(), true);
   if (message.purpose == AuthorizationPurpose::ONLINE_CHECK) {
     if (!storageAvailable_ || message.serverTimeUtc == 0 ||
         message.responseId[0] == '\0' ||
@@ -249,6 +308,7 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
       // A replay of the same verified server response is still a successful
       // online observation and must restore the connection state.
       connectionState_ = AuthorizationConnectionState::ONLINE;
+      tick(millis());
       reasonCode = "NONE";
       return true;
     }
@@ -272,6 +332,7 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
     // A verified ONLINE_CHECK is the only path that restores the online
     // state. An unsigned APP hint can only enter OFFLINE.
     connectionState_ = AuthorizationConnectionState::ONLINE;
+    tick(millis());
     reasonCode = "NONE";
     return true;
   }
