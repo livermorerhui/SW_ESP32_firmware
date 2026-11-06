@@ -496,6 +496,8 @@ algorithm, nonce, signature
 | APP 连接 epoch Gate | ⏳ | 属于 SW 分支的 opt-in 边界；固件未自动接入全局连接链 |
 | Backend/APP/ESP32 真实闭环 | ⏳ | 需要页面挂载、测试/生产 Signer、真实设备和用户 Run |
 | 目标板资源高水位与运行行为 | ⏳ | 需用户烧录后采集任务栈、队列、延迟、堆和原有功能回归 |
+| 受管设备的 NVS 不可用策略 | ⏳ | 当前 `AuthorizationService::begin()` 在无快照时按历史全款兼容放行；若 NVS 打不开，受管设备存在 fail-open 风险。量产前必须增加可区分的受管标记/安全启动策略，或明确并验证 fail-closed 边界 |
+| 生产信任锚 | ⏳ | `esp32s3_auth_test` 仅注入 TEST 公钥；默认 `esp32s3_unified` 未注入生产公钥，验签会返回 `AUTH_TRUST_ANCHOR_UNAVAILABLE`。生产公钥注入、轮换和防测试密钥混入仍未完成 |
 | 量产 Secure Boot/Flash Encryption/生产信任锚 | ⏳ | 不属于当前 MVP 证据，另行施工 |
 
 已施工的第一包：
@@ -507,6 +509,7 @@ algorithm, nonce, signature
 - `BleTransport`：新增独立 Auth GATT Service、RX 有界队列和 TX 通知入口；BLE 回调只复制并排队，授权业务线程才消费，旧 NUS/WAVE 与 OTA 通道未改。
 - `AuthorizationTransferManager`：已加入 `BEGIN → CHUNK → COMMIT` 的固定长度/顺序/会话围栏/SHA-256 检查；完整包现在会进入验签、设备绑定、用途/版本检查和授权服务，只有 NVS 写入并读回成功才返回 ACK。
 - `AuthorizationVerifier`：已使用 ESP-IDF 自带 TinyCBOR + mbedTLS 建立 COSE_Sign1/ES256 验签和 payload 字段边界；仅 `esp32s3_auth_test` 构建注入 TEST 公钥，默认产品环境无 TEST 信任锚，避免把测试密钥带入生产固件。
+- `AuthorizationService` 存储故障边界：当前无授权快照会保持历史全款免授权兼容；这能保护已售旧全款设备，但在 NVS 不可用且设备本应受管时无法区分两者，量产前必须补充受管标记或明确的 fail-closed 策略。
 - `AuthorizationService`：已区分 `INITIAL_AUTH/AUTH_UPDATE` 与 `QUOTA_TOPUP`；补额只替换当前周期额度并清零当前周期用量，同一 `quota_update_id` 幂等，不覆盖分期资格。
 - `AuthorizationService`：离线运行累计采用 next-usage 写入成功后再替换内存快照；同一 `grant_version` 重传比较完整快照，避免同版本不同权益或额度被误判为幂等。
 - `AuthorizationTransferManager`：增加单次传输 15 秒空闲、60 秒总时长上限；超时/过期清理临时包并返回独立错误码。
@@ -522,7 +525,7 @@ algorithm, nonce, signature
 
 - Backend/APP/ESP32 三端真实设备闭环和设备验收仍待施工，真实设备计量、额度耗尽停机和 APP 用户可见结果仍待验收。
 
-因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”“Wave 输出事实→授权观察边界”“离线输出→UsageSlot 检查点写回”“额度耗尽→授权原因软停”和“固定 COSE 向量→固件 verifier 编译验证”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。上述安全稳定修正已通过静态不变量检查，`esp32s3_auth_test`、`esp32s3_unified`、独立向量验证工程、UsageMeter focused test 和评估器单元测试均已复跑通过。
+因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”“Wave 输出事实→授权观察边界”“离线输出→UsageSlot 检查点写回”“额度耗尽→授权原因软停”和“固定 COSE 向量→固件 verifier 编译验证”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。特别是 NVS 不可用时受管设备的 fail-open 边界和生产 trust anchor 尚未收口。上述安全稳定修正已通过静态不变量检查，`esp32s3_auth_test`、`esp32s3_unified`、独立向量验证工程、UsageMeter focused test 和评估器单元测试均已复跑通过。
 - ACK 只有在持久化成功并读回一致后才能表示“授权生效”。
 
 授权拒绝建议通过独立的 `StartAdmissionDecision` 返回“商业资格不足”，不新增安全 `FaultCode`，不进入 `FAULT_STOP`，不触发安全停波事件。
