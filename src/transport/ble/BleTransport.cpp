@@ -1693,6 +1693,10 @@ void BleTransport::controlTaskLoop() {
         continue;
       }
       lastHandledConnectSessionId = msg.sessionId;
+      if (authorizationTransferSink) {
+        authorizationTransferSink->onAuthorizationSessionStarted(
+            msg.sessionId, msg.connId, msg.connIdKnown);
+      }
       if (disconnectSink) {
         disconnectSink->onBleConnected();
       }

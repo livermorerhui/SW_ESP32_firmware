@@ -1,7 +1,10 @@
 #include "auth/AuthorizationTransferManager.h"
 
+#include <esp_system.h>
 #include <mbedtls/sha256.h>
 #include <string.h>
+
+#include "core/VerboseSerial.h"
 
 namespace {
 uint32_t readU32(const uint8_t* value) {
@@ -15,13 +18,6 @@ uint64_t readU64(const uint8_t* value) {
   uint64_t result = 0;
   for (uint8_t i = 0; i < 8; ++i) result = (result << 8) | value[i];
   return result;
-}
-
-void writeU64(uint8_t* value, uint64_t number) {
-  for (int i = 7; i >= 0; --i) {
-    value[i] = static_cast<uint8_t>(number & 0xffu);
-    number >>= 8;
-  }
 }
 
 uint32_t operationIdHash(const char* value) {
@@ -71,9 +67,51 @@ void AuthorizationTransferManager::reset() {
   memset(messageType_, 0, sizeof(messageType_));
 }
 
+void AuthorizationTransferManager::onAuthorizationSessionStarted(
+    uint32_t sessionId, uint16_t connectionId, bool connectionIdKnown) {
+  (void)connectionId;
+  (void)connectionIdKnown;
+  reset();
+  onlineCheckReplay_.clear();
+  sessionId_ = sessionId;
+  connectionId_ = connectionId;
+  connectionIdKnown_ = connectionIdKnown;
+  challengeSessionId_ = sessionId;
+  issueChallenge();
+}
+
+void AuthorizationTransferManager::issueChallenge() {
+  uint8_t challenge[AuthorizationChallengeFrameCodec::kChallengeBytes]{};
+  esp_fill_random(challenge, sizeof(challenge));
+  pendingChallenge_.begin(challenge, sizeof(challenge), sessionId_);
+  if (!sendChallenge()) {
+    // Keep the challenge pending. A later auth frame can still be rejected
+    // with a stable reason, and the next BLE session gets a fresh challenge.
+    SW_VERBOSE_SERIAL_PRINTLN("[AUTH] event=challenge_notify_failed");
+  }
+}
+
+bool AuthorizationTransferManager::sendChallenge() {
+  if (!responsePort_ || !pendingChallenge_.pending()) return false;
+  uint8_t frame[64]{};
+  const size_t length = AuthorizationChallengeFrameCodec::encode(
+      pendingChallenge_.bytes(), AuthorizationPendingChallenge::kBytes, challengeSessionId_,
+      frame, sizeof(frame));
+  return length > 0 && responsePort_->sendAuthorizationResponse(frame, length);
+}
+
+bool AuthorizationTransferManager::consumePendingChallenge(
+    const AuthorizationVerifiedMessage& message) {
+  return pendingChallenge_.consume(message.requestNonce, message.requestNonceLength, sessionId_);
+}
+
 void AuthorizationTransferManager::reject(const char* reasonCode) {
+  const uint32_t sessionId = sessionId_;
+  const uint16_t connectionId = connectionId_;
+  const bool connectionIdKnown = connectionIdKnown_;
   AuthorizationTransferResult result{};
   result.accepted = false;
+  result.applied = false;
   result.persisted = false;
   result.reasonCode = reasonCode;
   result.actualState = authorizationService_
@@ -82,33 +120,30 @@ void AuthorizationTransferManager::reject(const char* reasonCode) {
   result.grantVersion = grantVersion_;
   sendResult(result);
   reset();
+  // Keep the BLE session usable for an explicit retry. A rejected transfer
+  // must not leave the APP holding a challenge whose session binding was
+  // cleared; issue a fresh challenge after the NACK and before the next BEGIN.
+  if (sessionId != 0) {
+    sessionId_ = sessionId;
+    connectionId_ = connectionId;
+    connectionIdKnown_ = connectionIdKnown;
+    challengeSessionId_ = sessionId;
+    issueChallenge();
+  }
 }
 
 bool AuthorizationTransferManager::sendResult(const AuthorizationTransferResult& result) {
   if (!responsePort_) return false;
-  const size_t operationLength = strnlen(operationId_, kMaxOperationIdBytes);
-  const size_t reasonLength = strnlen(result.reasonCode ? result.reasonCode : "UNKNOWN",
-                                      63);
   uint8_t frame[224]{};
-  size_t offset = 0;
-  frame[offset++] = kProtocolVersion;
-  frame[offset++] = static_cast<uint8_t>(result.accepted
-      ? AuthorizationAckType::ACK : AuthorizationAckType::NACK);
-  frame[offset++] = result.persisted ? 1 : 0;
-  frame[offset++] = static_cast<uint8_t>(operationLength);
-  memcpy(frame + offset, operationId_, operationLength);
-  offset += operationLength;
-  frame[offset++] = static_cast<uint8_t>(reasonLength);
-  memcpy(frame + offset, result.reasonCode, reasonLength);
-  offset += reasonLength;
-  const char* actualState = result.actualState ? result.actualState : "UNKNOWN";
-  const size_t actualStateLength = strnlen(actualState, 31);
-  frame[offset++] = static_cast<uint8_t>(actualStateLength);
-  memcpy(frame + offset, actualState, actualStateLength);
-  offset += actualStateLength;
-  writeU64(frame + offset, result.grantVersion);
-  offset += 8;
-  return responsePort_->sendAuthorizationResponse(frame, offset);
+  const size_t frameLength = AuthorizationAckFrameCodec::encode(
+      operationId_, result, frame, sizeof(frame));
+  return frameLength > 0 && responsePort_->sendAuthorizationResponse(frame, frameLength);
+}
+
+bool AuthorizationTransferManager::sendReplayedOnlineCheck(const uint8_t payloadDigest[32]) {
+  if (!onlineCheckReplay_.matches(sessionId_, operationId_, payloadDigest)) return false;
+  const AuthorizationTransferResult result = onlineCheckReplay_.result();
+  return sendResult(result);
 }
 
 bool AuthorizationTransferManager::handleBegin(const uint8_t* frame, size_t length) {
@@ -150,6 +185,9 @@ bool AuthorizationTransferManager::handleBegin(const uint8_t* frame, size_t leng
   transferStartedAtMs_ = millis();
   lastFrameAtMs_ = transferStartedAtMs_;
   active_ = true;
+  // Re-notify once on BEGIN so a client that enabled notifications just
+  // after BLE_CONNECTED still receives the session challenge.
+  sendChallenge();
   return true;
 }
 
@@ -207,6 +245,20 @@ bool AuthorizationTransferManager::handleCommit(const uint8_t* frame, size_t len
     reject("AUTH_MESSAGE_TYPE_MISMATCH");
     return false;
   }
+  // A lost ACK can cause the APP to retransmit the exact signed ONLINE_CHECK
+  // package.  Return the original result before consuming the freshly issued
+  // challenge.  A different operation or payload still has to prove the
+  // current challenge below.
+  const bool wasOnlineCheck = verified.purpose == AuthorizationPurpose::ONLINE_CHECK;
+  if (wasOnlineCheck && sendReplayedOnlineCheck(digest)) {
+    reset();
+    return true;
+  }
+  if (wasOnlineCheck &&
+      !consumePendingChallenge(verified)) {
+    reject("AUTH_ONLINE_CHECK_CHALLENGE_INVALID");
+    return false;
+  }
   if (verified.purpose != AuthorizationPurpose::ONLINE_CHECK &&
       verified.snapshot.grantVersion != grantVersion_) {
     reject("AUTH_GRANT_VERSION_MISMATCH");
@@ -219,11 +271,16 @@ bool AuthorizationTransferManager::handleCommit(const uint8_t* frame, size_t len
   }
   AuthorizationTransferResult result{};
   result.accepted = true;
+  result.applied = true;
   result.persisted = true;
   result.reasonCode = "NONE";
   result.actualState = entitlementName(authorizationService_->snapshot().entitlement);
   result.grantVersion = authorizationService_->snapshot().grantVersion;
   sendResult(result);
+  if (wasOnlineCheck) {
+    onlineCheckReplay_.remember(sessionId_, operationId_, digest, result);
+    issueChallenge();
+  }
   reset();
   return true;
 }
@@ -248,6 +305,7 @@ bool AuthorizationTransferManager::handleOfflineRequest(const uint8_t* frame, si
       authorizationService_->enterOffline(operationIdHash(operationId_));
   AuthorizationTransferResult result{};
   result.accepted = accepted;
+  result.applied = accepted;
   result.persisted = false;
   result.reasonCode = accepted ? "NONE" : "AUTH_OFFLINE_NOT_ALLOWED";
   result.actualState = accepted ? "OFFLINE" :

@@ -374,6 +374,7 @@ TEST_MAIN = r"""
 #include "modules/laser/StopOutcomeSummaryEvaluator.h"
 #include "core/RuntimeProtectionPolicy.h"
 #include "core/SafetyActionContractEvaluator.h"
+#include "auth/AuthorizationTransferContracts.h"
 
 namespace {
 
@@ -392,6 +393,114 @@ void expect_not_contains(const String& actual, const char* unexpected) {
 
 void expect_float_close(float actual, float expected) {
   assert(std::fabs(actual - expected) < 0.0001f);
+}
+
+void test_authorization_ack_applied_persisted_contract() {
+  AuthorizationTransferResult result{};
+  result.accepted = true;
+  result.applied = true;
+  result.persisted = false;
+  result.reasonCode = "NONE";
+  result.actualState = "OFFLINE";
+  result.grantVersion = 42;
+
+  uint8_t frame[128]{};
+  const size_t length = AuthorizationAckFrameCodec::encode(
+      "offline-op", result, frame, sizeof(frame));
+  assert(length > 0);
+  size_t offset = 0;
+  assert(frame[offset++] == 1);  // protocol version
+  assert(frame[offset++] == static_cast<uint8_t>(AuthorizationAckType::ACK));
+  assert(frame[offset++] == 1);  // applied
+  assert(frame[offset++] == 0);  // persisted
+  const uint8_t operationLength = frame[offset++];
+  assert(operationLength == 10);
+  assert(std::memcmp(frame + offset, "offline-op", operationLength) == 0);
+  offset += operationLength;
+  const uint8_t reasonLength = frame[offset++];
+  assert(reasonLength == 4);
+  assert(std::memcmp(frame + offset, "NONE", reasonLength) == 0);
+  offset += reasonLength;
+  const uint8_t stateLength = frame[offset++];
+  assert(stateLength == 7);
+  assert(std::memcmp(frame + offset, "OFFLINE", stateLength) == 0);
+  offset += stateLength;
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 42);
+  assert(offset == length);
+
+  result.applied = false;
+  result.persisted = false;
+  result.accepted = false;
+  assert(AuthorizationAckFrameCodec::encode("op", result, frame, 3) == 0);
+  const size_t nackLength = AuthorizationAckFrameCodec::encode(
+      "op", result, frame, sizeof(frame));
+  assert(nackLength > 0);
+  assert(frame[1] == static_cast<uint8_t>(AuthorizationAckType::NACK));
+  assert(frame[2] == 0);
+  assert(frame[3] == 0);
+}
+
+void test_authorization_pending_challenge_contract() {
+  uint8_t challenge[AuthorizationPendingChallenge::kBytes]{};
+  uint8_t response[AuthorizationPendingChallenge::kBytes]{};
+  for (size_t i = 0; i < sizeof(challenge); ++i) challenge[i] = static_cast<uint8_t>(i + 1);
+  std::memcpy(response, challenge, sizeof(response));
+  AuthorizationPendingChallenge pending;
+  assert(pending.begin(challenge, sizeof(challenge), 77));
+  assert(pending.pending());
+  assert(!pending.consume(response, sizeof(response), 78));
+  response[0] ^= 0x01;
+  assert(!pending.consume(response, sizeof(response), 77));
+  response[0] ^= 0x01;
+  assert(pending.consume(response, sizeof(response), 77));
+  assert(!pending.pending());
+  assert(!pending.consume(response, sizeof(response), 77));
+  uint8_t frame[64]{};
+  const size_t length = AuthorizationChallengeFrameCodec::encode(
+      challenge, sizeof(challenge), 77, frame, sizeof(frame));
+  assert(length == 39);
+  assert(frame[0] == 1);
+  assert(frame[1] == static_cast<uint8_t>(AuthorizationAckType::CHALLENGE));
+  assert(frame[2] == sizeof(challenge));
+  assert(std::memcmp(frame + 3, challenge, sizeof(challenge)) == 0);
+  assert(frame[38] == 77);
+}
+
+void test_authorization_online_check_replay_contract() {
+  uint8_t digest[32]{};
+  for (size_t i = 0; i < sizeof(digest); ++i) digest[i] = static_cast<uint8_t>(0xA0 + i);
+  AuthorizationTransferResult original{};
+  original.accepted = true;
+  original.applied = true;
+  original.persisted = true;
+  original.reasonCode = "NONE";
+  original.actualState = "ACTIVE";
+  original.grantVersion = 42;
+
+  AuthorizationOnlineCheckReplay replay;
+  replay.remember(77, "online-op", digest, original);
+  assert(replay.matches(77, "online-op", digest));
+  assert(!replay.matches(78, "online-op", digest));
+  assert(!replay.matches(77, "other-op", digest));
+  digest[0] ^= 0x01;
+  assert(!replay.matches(77, "online-op", digest));
+  digest[0] ^= 0x01;
+  const AuthorizationTransferResult cached = replay.result();
+  assert(cached.accepted);
+  assert(cached.applied);
+  assert(cached.persisted);
+  assert(std::strcmp(cached.reasonCode, "NONE") == 0);
+  assert(std::strcmp(cached.actualState, "ACTIVE") == 0);
+  assert(cached.grantVersion == 42);
+  replay.clear();
+  assert(!replay.matches(77, "online-op", digest));
 }
 
 void expect_no_laser_sensor_profile_fields(const String& actual) {
@@ -1963,6 +2072,9 @@ int main() {
   test_hub_ack_builder_safety_contracts();
   test_firmware_ota_begin_parser_and_data_frame();
   test_firmware_ota_runtime_status_frames_fit_att_budget();
+  test_authorization_ack_applied_persisted_contract();
+  test_authorization_pending_challenge_contract();
+  test_authorization_online_check_replay_contract();
   std::cout << "evaluator unit tests passed\n";
   return 0;
 }

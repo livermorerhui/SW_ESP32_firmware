@@ -32,13 +32,28 @@ bool AuthorizationService::begin() {
   FirmwareDeviceIdentityProvider::readFromEfuse(boardId_);
   storageAvailable_ = store_.begin();
   if (storageAvailable_) {
-    store_.load(snapshot_, usage_);
+    const bool loaded = store_.load(snapshot_, usage_);
+    if (store_.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH) {
+      decision_.reason = AuthorizationReason::STORAGE_GENERATION_MISMATCH;
+      decision_.startupAllowed = false;
+      decision_.resumeAllowed = false;
+    } else if (!loaded) {
+      snapshot_ = AuthorizationSnapshot{};
+      usage_ = AuthorizationUsage{};
+    }
     store_.loadTimeAssist(timeAssist_);
   }
   connectionState_ = AuthorizationConnectionState::UNKNOWN;
   observedWaveOutputActive_ = false;
   observedWaveOutputAtMs_ = 0;
   evaluate();
+  if (storageAvailable_ &&
+      store_.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH) {
+    decision_.startupAllowed = false;
+    decision_.resumeAllowed = false;
+    decision_.offlineMeteringAllowed = false;
+    decision_.reason = AuthorizationReason::STORAGE_GENERATION_MISMATCH;
+  }
   resetUsageMeter(millis());
   return storageAvailable_;
 }
@@ -185,12 +200,17 @@ bool AuthorizationService::saveAppliedSnapshot(const AuthorizationSnapshot& cand
     decision_.resumeAllowed = false;
     return false;
   }
-  // The two records are committed independently. A failed read-back leaves
-  // the previous valid record available; the in-memory projection is changed
-  // only after both writes succeed.
-  if (!store_.saveSnapshot(candidate) || !store_.saveUsage(nextUsage)) {
-    reasonCode = "AUTH_STORAGE_UNAVAILABLE";
-    decision_.reason = AuthorizationReason::STORAGE_UNAVAILABLE;
+  // Authorization and usage are committed as one pair. A failed or
+  // interrupted second-key write leaves the previous committed pair selected
+  // on reboot and is surfaced as a generation mismatch.
+  if (!store_.saveSnapshotAndUsage(candidate, nextUsage)) {
+    if (store_.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH) {
+      reasonCode = "STORAGE_GENERATION_MISMATCH";
+      decision_.reason = AuthorizationReason::STORAGE_GENERATION_MISMATCH;
+    } else {
+      reasonCode = "AUTH_STORAGE_UNAVAILABLE";
+      decision_.reason = AuthorizationReason::STORAGE_UNAVAILABLE;
+    }
     decision_.startupAllowed = false;
     decision_.resumeAllowed = false;
     return false;
@@ -241,7 +261,8 @@ bool AuthorizationService::applyVerifiedSnapshot(const AuthorizationSnapshot& ca
         strlcpy(repaired.quotaPeriodId, candidate.quotaPeriodId,
                 sizeof(repaired.quotaPeriodId));
         if (!store_.saveUsage(repaired)) {
-          reasonCode = "AUTH_STORAGE_UNAVAILABLE";
+          reasonCode = store_.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH
+              ? "STORAGE_GENERATION_MISMATCH" : "AUTH_STORAGE_UNAVAILABLE";
           return false;
         }
         usage_ = repaired;

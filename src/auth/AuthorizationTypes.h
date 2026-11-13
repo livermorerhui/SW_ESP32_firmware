@@ -33,6 +33,7 @@ enum class AuthorizationReason : uint8_t {
   DEVICE_MISMATCH,
   VERSION_ROLLBACK,
   STORAGE_UNAVAILABLE,
+  STORAGE_GENERATION_MISMATCH,
 };
 
 inline const char* authorizationReasonCodeName(AuthorizationReason reason) {
@@ -47,6 +48,8 @@ inline const char* authorizationReasonCodeName(AuthorizationReason reason) {
     case AuthorizationReason::DEVICE_MISMATCH: return "DEVICE_MISMATCH";
     case AuthorizationReason::VERSION_ROLLBACK: return "VERSION_ROLLBACK";
     case AuthorizationReason::STORAGE_UNAVAILABLE: return "STORAGE_UNAVAILABLE";
+    case AuthorizationReason::STORAGE_GENERATION_MISMATCH:
+      return "STORAGE_GENERATION_MISMATCH";
   }
   return "UNKNOWN";
 }

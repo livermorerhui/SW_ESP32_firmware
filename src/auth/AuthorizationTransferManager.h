@@ -17,6 +17,9 @@ public:
                             uint32_t sessionId,
                             uint16_t connectionId,
                             bool connectionIdKnown) override;
+  void onAuthorizationSessionStarted(uint32_t sessionId,
+                                     uint16_t connectionId,
+                                     bool connectionIdKnown) override;
   void onAuthorizationTick(uint32_t nowMs) override;
 
 private:
@@ -33,6 +36,10 @@ private:
   bool handleCommit(const uint8_t* frame, size_t length);
   bool handleOfflineRequest(const uint8_t* frame, size_t length);
   bool sendResult(const AuthorizationTransferResult& result);
+  bool sendChallenge();
+  void issueChallenge();
+  bool consumePendingChallenge(const AuthorizationVerifiedMessage& message);
+  bool sendReplayedOnlineCheck(const uint8_t payloadDigest[32]);
   void reset();
   void reject(const char* reasonCode);
   void expireIfNeeded(uint32_t nowMs);
@@ -54,4 +61,7 @@ private:
   uint32_t transferStartedAtMs_ = 0;
   uint32_t lastFrameAtMs_ = 0;
   bool active_ = false;
+  AuthorizationPendingChallenge pendingChallenge_{};
+  AuthorizationOnlineCheckReplay onlineCheckReplay_{};
+  uint32_t challengeSessionId_ = 0;
 };

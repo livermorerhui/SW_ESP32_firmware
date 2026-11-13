@@ -330,7 +330,8 @@ bool AuthorizationVerifier::parsePayload(const uint8_t* payload,
   }
   const AuthorizationPurpose parsedPurpose = static_cast<AuthorizationPurpose>(purpose);
   if (parsedPurpose == AuthorizationPurpose::ONLINE_CHECK) {
-    if (!seen[21] || !seen[22] || !seen[23] || !seen[24] || out.requestNonceLength < 16 ||
+    if (!seen[21] || !seen[22] || !seen[23] || !seen[24] ||
+        out.requestNonceLength != sizeof(out.requestNonce) ||
         out.responseId[0] == '\0' || out.responseExpiresAt < out.serverTimeUtc) {
       reasonCode = "AUTH_ONLINE_CHECK_INVALID";
       return false;
