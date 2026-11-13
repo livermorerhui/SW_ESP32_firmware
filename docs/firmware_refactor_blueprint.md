@@ -1,7 +1,7 @@
 # ESP32-S3 固件完整重构施工蓝图
 
 版本：2026-11-05
-状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归；授权 MVP 第一包、签名验签、Auth BLE 传输、在线时间辅助、离线计量和运行事实观察边界已施工，三端真实闭环和目标板验收仍待施工
+状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归。授权 MVP 第一包、签名验签、Auth BLE 传输、在线时间辅助、离线计量和运行事实观察边界已施工；2026-11-07 三端审计发现 `ONLINE_CHECK` 重传幂等仍未闭合，生产信任锚仍待施工，三端真实闭环和目标板验收仍待施工。
 适用分支：`codex/authorization-mvp-implementation`（基于 `codex/construct/esp32-architecture`）
 
 ## 1. 目标
@@ -492,13 +492,30 @@ algorithm, nonce, signature
 | ESP32 授权验签、设备绑定、持久化、离线计量、运行中软停 | ✅ | 当前分支源码已施工；主机 focused tests 与构建证据已归档 |
 | TEST 固定向量固件验证工程 | ✅ | 4 个正向向量、1 个篡改向量；独立 PlatformIO 工程已编译 |
 | ESP32 产品构建 | ✅ | `esp32s3_unified` 与 `esp32s3_auth_test` 已编译；不等于真机验收 |
-| 本轮 ESP32 固件代码改动 | ✅ | 本轮只同步记录进度；未新增固件代码，现有二进制和资源证据不变 |
+| 本轮 ESP32 固件代码改动 | ✅ | 新增连接会话内 `ONLINE_CHECK` 重放缓存与主机契约测试；两套固件及向量工程已复编译 |
 | APP 连接 epoch Gate | ⏳ | 属于 SW 分支的 opt-in 边界；固件未自动接入全局连接链 |
 | Backend/APP/ESP32 真实闭环 | ⏳ | 需要页面挂载、测试/生产 Signer、真实设备和用户 Run |
 | 目标板资源高水位与运行行为 | ⏳ | 需用户烧录后采集任务栈、队列、延迟、堆和原有功能回归 |
 | 受管设备的 NVS 不可用策略 | ⏳ | 当前 `AuthorizationService::begin()` 在无快照时按历史全款兼容放行；若 NVS 打不开，受管设备存在 fail-open 风险。量产前必须增加可区分的受管标记/安全启动策略，或明确并验证 fail-closed 边界 |
 | 生产信任锚 | ⏳ | `esp32s3_auth_test` 仅注入 TEST 公钥；默认 `esp32s3_unified` 未注入生产公钥，验签会返回 `AUTH_TRUST_ANCHOR_UNAVAILABLE`。生产公钥注入、轮换和防测试密钥混入仍未完成 |
 | 量产 Secure Boot/Flash Encryption/生产信任锚 | ⏳ | 不属于当前 MVP 证据，另行施工 |
+
+#### 16.4.2 2026-11-07 三端审计新增固件问题
+
+| 优先级 | 问题 | 影响 | 跟踪状态 |
+|---|---|---|---|
+| P0 | `AuthorizationTransferManager` 在 `ONLINE_CHECK` 应用前先消费 challenge；同一签名包因 ACK 丢失重传时，第二次没有可消费 challenge，服务层的重复 `response_id` 分支无法到达 | 在线恢复重试不能满足三端幂等合同 | ✅ 已增加连接会话内的有界 `AuthorizationOnlineCheckReplay`：同一 `session_id + operation_id + payload_digest` 返回原 ACK，不重复消费 challenge、不重复写 `TimeAssistSlot`；断开重连清空缓存并要求新 challenge/新 operation |
+| P1 | `ONLINE_CHECK` 目前只检查 `expires_at >= server_time_utc`，没有使用设备可信时间判断回包是否已过期 | 过期时间字段不能独立形成有效期限门禁 | ⏳ 作为量产前时间安全审计项；MVP 需明确只作辅助信息还是增加可信时间比较 |
+| P1 | `esp32s3_unified` 不包含正式授权信任锚，`esp32s3_auth_test` 只能用于 TEST | 当前只能验证测试镜像，不能作为生产授权固件 | ⏳ 保持为发布门禁；本轮不把 TEST 公钥混入产品镜像。生产公钥注入、key rotation、构建门禁和 Secure Boot/Flash Encryption 待施工 |
+
+本节与 SW 主项目的[三端全面审计记录](../../../../SW_worktrees/authorization-mvp-implementation/docs/system/SW律动仪授权三端交互复核与修复方案-20261106.md#13-2026-11-07-三端全面审计结果)保持一致。目标板未烧录前，不把上述问题写成运行失败；它们属于源码合同和发布门禁缺口。
+
+### 16.4.3 2026-11-07 固件闭环复核结果
+
+- `AuthorizationOnlineCheckReplay` 只保留当前 BLE 会话的最后一次成功 `ONLINE_CHECK` 结果，绑定 `session_id`、`operation_id` 和完整包 SHA-256；相同请求在 ACK 丢失后可重放，其他请求仍必须通过当前 challenge。
+- 该缓存不落 NVS。断开/重连由 `onAuthorizationSessionStarted()` 清除，重连必须重新获取 challenge 并由 Backend 生成新的 `operation_id`。这样避免增加写放大，也不把传输重放缓存伪装成长期授权状态。
+- 已补充主机契约测试，覆盖同会话同请求命中、错会话、错 operation、错包摘要和清除后拒绝。
+- 仍需在三端合同中保持同一规则：ACK 丢失时 APP 在同一 BLE 连接复用原 `operation_id` 和原签名包；若连接已断开，必须重新走 challenge/ONLINE_CHECK，不得复用旧包。
 
 已施工的第一包：
 
