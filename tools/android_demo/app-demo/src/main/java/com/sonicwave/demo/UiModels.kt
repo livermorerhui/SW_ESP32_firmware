@@ -466,20 +466,47 @@ fun UiState.waveStartAvailability(): WaveStartAvailabilityUi {
 
 fun UiState.canStartWave(): Boolean = waveStartAvailability() == WaveStartAvailabilityUi.READY
 
-/**
- * A protection switch is editable only after the ESP32 has confirmed Plus and reported
- * a usable laser.  Null is intentionally treated as unavailable while runtime truth is
- * being read back.
- */
+private fun UiState.hasWritableModelReadback(): Boolean =
+    isConnected && protocolMode == ProtocolMode.PRIMARY && !modelReadRetryAvailable &&
+        (legacyModelConfirmed || (deviceConfigVerified && deviceIdentity != null))
+
+private fun UiState.canChangeDeviceConfiguration(): Boolean =
+    hasWritableModelReadback() && (deviceState == DeviceState.IDLE || deviceState == DeviceState.ARMED) &&
+        !waveOutputActive && !isWaveStartPending && !isWaveStopPending &&
+        !isFallStopSyncInProgress && !isLeaveProtectionSyncInProgress && !calibrationModelMutationBlocked()
+
+internal fun UiState.needsDeviceRuntimeRead(): Boolean =
+    confirmedPlatformModel != null && (profileRuntimeRefreshPending || deviceState == DeviceState.UNKNOWN ||
+        (confirmedPlatformModel == PlatformModel.PLUS && deviceLaserAvailable == null))
+
+internal fun UiState.canRetryDeviceModelRead(): Boolean =
+    isConnected && !isDeviceConfigWritePending &&
+        (modelReadRetryAvailable || (!profileRuntimeRefreshPending && needsDeviceRuntimeRead()))
+
+internal fun UiState.canWriteSelectedPlatformModel(): Boolean =
+    canChangeDeviceConfiguration() &&
+        (confirmedPlatformModel == PlatformModel.BASE || confirmedPlatformModel == PlatformModel.PLUS) &&
+        (selectedPlatformModel == PlatformModel.BASE || selectedPlatformModel == PlatformModel.PLUS) &&
+        selectedPlatformModel != confirmedPlatformModel
+
+internal fun UiState.canWriteSelectedSensorProfile(): Boolean =
+    canChangeDeviceConfiguration() && deviceConfigVerified && deviceIdentity != null &&
+        confirmedPlatformModel == PlatformModel.PLUS && selectedPlatformModel == PlatformModel.PLUS &&
+        deviceSensorProfile != null && selectedSensorProfile != deviceSensorProfile
+
+internal val UiState.knownFallStopEnabled: Boolean?
+    get() = fallStopEnabled.takeIf { fallStopStateKnown }
+
+internal val UiState.knownLeaveProtectionEnabled: Boolean?
+    get() = leaveProtectionEnabled.takeIf { leaveProtectionStateKnown }
+
 internal fun UiState.canEditProtectionControls(): Boolean =
-    isConnected &&
-        protocolMode == ProtocolMode.PRIMARY &&
-        devicePlatformModel == PlatformModel.PLUS &&
-        deviceConfigVerified &&
-        deviceLaserAvailable == true
+    hasWritableModelReadback() && confirmedPlatformModel == PlatformModel.PLUS &&
+        deviceLaserAvailable == true && !calibrationModelMutationBlocked() &&
+        !isFallStopSyncInProgress && !isLeaveProtectionSyncInProgress
 
 internal fun UiState.shouldShowPlusConfigurationCards(): Boolean =
-    devicePlatformModel == PlatformModel.PLUS && deviceConfigVerified
+    isConnected && confirmedPlatformModel == PlatformModel.PLUS
 
 /** Notify once when a confirmed Plus device enters the laser-unavailable state. */
 internal fun shouldNotifyPlusLaserUnavailable(

@@ -27,6 +27,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.sonicwave.demo.R
 import com.sonicwave.demo.EmptyDistanceStatusUi
+import com.sonicwave.demo.needsDeviceRuntimeRead
+import com.sonicwave.demo.canRetryDeviceModelRead
+import com.sonicwave.demo.canWriteSelectedPlatformModel
+import com.sonicwave.demo.canWriteSelectedSensorProfile
 import com.sonicwave.demo.UiState
 import com.sonicwave.demo.WriteModelFeedbackKind
 import com.sonicwave.demo.WeightModelStatusUi
@@ -41,11 +45,11 @@ fun DeviceProfileSection(
     uiState: UiState,
     onPlatformModelSelected: (PlatformModel) -> Unit,
     onWriteDeviceConfig: () -> Unit,
+    onRetryDeviceModelRead: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val notAvailable = stringResource(R.string.common_not_available)
-    val currentDeviceLabel = uiState.devicePlatformModel?.let(::modelLabel) ?: notAvailable
-    val confirmedDevice = uiState.deviceIdentity != null && uiState.deviceConfigVerified
+    val currentDeviceLabel = uiState.confirmedPlatformModel?.let(::modelLabel) ?: notAvailable
     val selectedChipColors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = MaterialTheme.colorScheme.primary,
         selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
@@ -87,7 +91,8 @@ fun DeviceProfileSection(
                     FilterChip(
                         selected = uiState.selectedPlatformModel == model,
                         onClick = { onPlatformModelSelected(model) },
-                        enabled = selectable,
+                        enabled = selectable && uiState.confirmedPlatformModel != null &&
+                            !uiState.isDeviceConfigWritePending && !uiState.modelReadRetryAvailable,
                         colors = selectedChipColors,
                         label = { Text(modelLabel(model)) },
                     )
@@ -96,17 +101,7 @@ fun DeviceProfileSection(
 
             Button(
                 onClick = onWriteDeviceConfig,
-                enabled = uiState.isConnected &&
-                    uiState.protocolMode == ProtocolMode.PRIMARY &&
-                    confirmedDevice &&
-                    !uiState.waveOutputActive &&
-                    !uiState.isDeviceConfigWritePending &&
-                    !uiState.profileRuntimeRefreshPending &&
-                    uiState.emptyDistance.status != EmptyDistanceStatusUi.PENDING &&
-                    uiState.weightModel.status != WeightModelStatusUi.PENDING &&
-                    !uiState.emptyModelReadbackPending &&
-                    uiState.writeModelStatus?.kind != WriteModelFeedbackKind.PENDING &&
-                    uiState.selectedPlatformModel != uiState.devicePlatformModel,
+                enabled = uiState.canWriteSelectedPlatformModel(),
             ) {
                 Text(
                     if (uiState.isDeviceConfigWritePending) {
@@ -117,22 +112,41 @@ fun DeviceProfileSection(
                 )
             }
 
-            uiState.deviceConfigStatus?.let { status ->
+            val canRetry = uiState.canRetryDeviceModelRead()
+            val hint = uiState.modelSettingsHintResource()
+            val status = if (hint != null) stringResource(hint) else uiState.deviceConfigStatus
+            status?.let {
                 Text(
-                    text = status,
+                    text = it,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-
-            if (uiState.isConnected && !confirmedDevice) {
-                Text(
-                    text = stringResource(R.string.device_profile_waiting_for_device),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            if (canRetry) {
+                TextButton(onClick = onRetryDeviceModelRead) {
+                    val label = if (uiState.needsDeviceRuntimeRead()) R.string.device_model_retry_state
+                        else R.string.device_model_retry_read
+                    Text(stringResource(label))
+                }
             }
         }
+    }
+}
+
+/** Exactly one status line is shown. Device errors take precedence over waiting text. */
+internal fun UiState.modelSettingsHintResource(): Int? {
+    if (!isConnected || modelReadRetryAvailable || isDeviceConfigWritePending) return null
+    if (confirmedPlatformModel == null) {
+        return if (deviceConfigStatus == null) R.string.device_model_reading else null
+    }
+    if (deviceState == DeviceState.UNKNOWN && !profileRuntimeRefreshPending) {
+        return R.string.device_model_state_unknown
+    }
+    if (selectedPlatformModel == confirmedPlatformModel) return null
+    return when {
+        deviceState == DeviceState.FAULT_STOP -> R.string.device_model_fault
+        waveOutputActive || deviceState == DeviceState.RUNNING -> R.string.device_model_running
+        else -> null
     }
 }
 
@@ -144,7 +158,6 @@ fun SensorProfileSection(
     modifier: Modifier = Modifier,
 ) {
     val current = uiState.deviceSensorProfile
-    val confirmedDevice = uiState.deviceIdentity != null && uiState.deviceConfigVerified
     val selectedChipColors = FilterChipDefaults.filterChipColors(
         selectedContainerColor = MaterialTheme.colorScheme.primary,
         selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
@@ -170,6 +183,8 @@ fun SensorProfileSection(
                         FilterChip(
                             selected = uiState.selectedSensorProfile == profile,
                             onClick = { onSensorProfileSelected(profile) },
+                            enabled = uiState.deviceConfigVerified && uiState.selectedPlatformModel == PlatformModel.PLUS &&
+                                !uiState.isDeviceConfigWritePending && !uiState.modelReadRetryAvailable,
                             colors = selectedChipColors,
                             label = { Text(sensorProfileLabel(profile)) },
                         )
@@ -177,18 +192,7 @@ fun SensorProfileSection(
             }
             Button(
                 onClick = onWriteSensorProfile,
-                enabled = uiState.isConnected &&
-                    uiState.protocolMode == ProtocolMode.PRIMARY &&
-                    confirmedDevice &&
-                    uiState.selectedPlatformModel == PlatformModel.PLUS &&
-                    !uiState.waveOutputActive &&
-                    !uiState.isDeviceConfigWritePending &&
-                    !uiState.profileRuntimeRefreshPending &&
-                    uiState.emptyDistance.status != EmptyDistanceStatusUi.PENDING &&
-                    uiState.weightModel.status != WeightModelStatusUi.PENDING &&
-                    !uiState.emptyModelReadbackPending &&
-                    uiState.writeModelStatus?.kind != WriteModelFeedbackKind.PENDING &&
-                    uiState.selectedSensorProfile != current,
+                enabled = uiState.canWriteSelectedSensorProfile(),
             ) {
                 Text(
                     if (uiState.isDeviceConfigWritePending) {
@@ -225,7 +229,7 @@ fun EmptyDistanceSection(
     val verifiedDistance = emptyState.confirmedDistanceMm.takeIf { uiState.deviceConfigVerified }
     val liveDistance = uiState.distance?.takeIf {
         uiState.profileDistanceReady && uiState.streamSubscriptionConfirmed &&
-            uiState.distanceValid && it.isFinite()
+            uiState.distanceValid && it.isFinite() && it > 0f
     }
     val hasDeviceCommand = onSetEmptyDistance != null && onClearEmptyDistance != null
     val canEdit = hasDeviceCommand && uiState.isConnected &&
@@ -295,13 +299,13 @@ fun EmptyDistanceSection(
                     Text(stringResource(R.string.empty_distance_clear))
                 }
             }
-            if (!uiState.deviceConfigVerified) {
+            if (!uiState.deviceConfigVerified && !uiState.modelReadRetryAvailable) {
                 Text(
                     text = stringResource(R.string.device_profile_waiting_for_device),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-            } else if (uiState.deviceEmptyRevision == null) {
+            } else if (uiState.deviceConfigVerified && uiState.deviceEmptyRevision == null) {
                 Text(
                     text = stringResource(R.string.empty_distance_waiting_for_readback),
                     style = MaterialTheme.typography.bodySmall,

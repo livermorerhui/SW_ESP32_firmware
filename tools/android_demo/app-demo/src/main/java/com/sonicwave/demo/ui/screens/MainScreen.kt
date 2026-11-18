@@ -113,10 +113,11 @@ fun MainScreen(viewModel: DemoViewModel = viewModel()) {
         viewModel.refreshPermissionState()
     }
 
-    LaunchedEffect(uiState.devicePlatformModel, uiState.deviceConfigVerified) {
+    LaunchedEffect(uiState.confirmedPlatformModel, uiState.deviceConfigVerified, uiState.legacyModelConfirmed) {
         DemoAcceptanceDiagnostics.event(
             "MODEL_CARDS_PROJECTION",
-            "model" to uiState.devicePlatformModel?.name,
+            "model" to uiState.confirmedPlatformModel?.name,
+            "legacy_model_confirmed" to uiState.legacyModelConfirmed,
             "config_verified" to uiState.deviceConfigVerified,
             "plus_cards" to uiState.shouldShowPlusConfigurationCards(),
         )
@@ -322,18 +323,23 @@ private fun DeviceToolsContent(
         uiState = uiState,
         onPlatformModelSelected = actions.onPlatformModelSelected,
         onWriteDeviceConfig = actions.onWriteDeviceConfig,
+        onRetryDeviceModelRead = actions.onRetryDeviceModelRead,
     )
     if (uiState.shouldShowPlusConfigurationCards()) {
-        SensorProfileSection(
-            uiState = uiState,
-            onSensorProfileSelected = onSensorProfileSelected,
-            onWriteSensorProfile = onWriteSensorProfile,
-        )
-        EmptyDistanceSection(
-            uiState = uiState,
-            onSetEmptyDistance = actions.onSetEmptyDistance,
-            onClearEmptyDistance = actions.onClearEmptyDistance,
-        )
+        if (uiState.legacyModelConfirmed) {
+            Text(stringResource(R.string.device_plus_legacy_settings), style = MaterialTheme.typography.bodySmall)
+        } else {
+            SensorProfileSection(
+                uiState = uiState,
+                onSensorProfileSelected = onSensorProfileSelected,
+                onWriteSensorProfile = onWriteSensorProfile,
+            )
+            EmptyDistanceSection(
+                uiState = uiState,
+                onSetEmptyDistance = actions.onSetEmptyDistance,
+                onClearEmptyDistance = actions.onClearEmptyDistance,
+            )
+        }
         FallStopProtectionSection(
             uiState = uiState,
             onToggleEnabled = actions.onToggleFallStopEnabled,
@@ -346,6 +352,7 @@ private fun buildDeviceToolsActions(viewModel: DemoViewModel): DeviceToolsAction
     return DeviceToolsActions(
         onPlatformModelSelected = viewModel::updateSelectedPlatformModel,
         onWriteDeviceConfig = viewModel::sendDeviceConfig,
+        onRetryDeviceModelRead = viewModel::retryDeviceModelRead,
         onSetEmptyDistance = viewModel::sendEmptyDistanceSet,
         onClearEmptyDistance = viewModel::sendEmptyDistanceClear,
         onToggleFallStopEnabled = viewModel::setFallStopProtectionEnabled,

@@ -1,5 +1,6 @@
 package com.sonicwave.demo.ui.components
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,6 +25,8 @@ import androidx.compose.ui.unit.dp
 import com.sonicwave.demo.R
 import com.sonicwave.demo.UiState
 import com.sonicwave.demo.DemoAcceptanceDiagnostics
+import com.sonicwave.demo.knownFallStopEnabled
+import com.sonicwave.demo.knownLeaveProtectionEnabled
 import com.sonicwave.demo.canEditProtectionControls
 
 @Composable
@@ -34,15 +37,13 @@ fun FallStopProtectionSection(
     modifier: Modifier = Modifier,
 ) {
     var detailsExpanded by rememberSaveable { mutableStateOf(false) }
-    val fallControlEnabled = uiState.canEditProtectionControls() &&
-        !uiState.isFallStopSyncInProgress
-    val leaveControlEnabled = uiState.canEditProtectionControls() &&
-        uiState.leaveProtectionSupported &&
-        !uiState.isLeaveProtectionSyncInProgress
+    val fallControlEnabled = uiState.canEditProtectionControls()
+    val leaveControlEnabled = fallControlEnabled && uiState.leaveProtectionSupported
     LaunchedEffect(
         fallControlEnabled,
         leaveControlEnabled,
-        uiState.devicePlatformModel,
+        uiState.confirmedPlatformModel,
+        uiState.legacyModelConfirmed,
         uiState.deviceConfigVerified,
         uiState.deviceLaserAvailable,
     ) {
@@ -50,7 +51,8 @@ fun FallStopProtectionSection(
             "PROTECTION_SWITCH_PROJECTION",
             "fall_enabled" to fallControlEnabled,
             "leave_enabled" to leaveControlEnabled,
-            "model" to uiState.devicePlatformModel?.name,
+            "model" to uiState.confirmedPlatformModel?.name,
+            "legacy_model_confirmed" to uiState.legacyModelConfirmed,
             "config_verified" to uiState.deviceConfigVerified,
             "laser_available" to uiState.deviceLaserAvailable,
         )
@@ -70,6 +72,8 @@ fun FallStopProtectionSection(
         else -> stringResource(R.string.value_fall_stop_protection_disabled)
     }
     val leaveStatusText = when {
+        !uiState.leaveProtectionCapabilityVerified && !uiState.leaveProtectionSupported ->
+            stringResource(R.string.value_leave_protection_unknown)
         !uiState.leaveProtectionSupported -> stringResource(R.string.value_leave_protection_unsupported)
         uiState.isLeaveProtectionSyncInProgress && uiState.leaveProtectionAckConfirmed && uiState.leaveProtectionEnabled ->
             stringResource(R.string.value_leave_protection_ack_enabled_verifying)
@@ -96,16 +100,41 @@ fun FallStopProtectionSection(
             )
             ProtectionSwitchRow(
                 label = stringResource(R.string.label_fall_protection),
-                checked = uiState.fallStopEnabled,
+                checked = uiState.knownFallStopEnabled,
+                unknownLabel = if (uiState.isFallStopSyncInProgress) {
+                    R.string.value_fall_stop_protection_syncing
+                } else {
+                    R.string.protection_state_unknown
+                },
                 enabled = fallControlEnabled,
                 onCheckedChange = onToggleEnabled,
             )
             ProtectionSwitchRow(
                 label = stringResource(R.string.label_leave_protection),
-                checked = uiState.leaveProtectionEnabled,
+                checked = uiState.knownLeaveProtectionEnabled,
+                unknownLabel = when {
+                    uiState.isLeaveProtectionSyncInProgress -> R.string.value_leave_protection_syncing
+                    uiState.leaveProtectionCapabilityVerified && !uiState.leaveProtectionSupported ->
+                        R.string.value_leave_protection_unsupported
+                    else -> R.string.protection_state_unknown
+                },
                 enabled = leaveControlEnabled,
                 onCheckedChange = onToggleLeaveEnabled,
             )
+            uiState.protectionWriteFeedback?.let { feedback ->
+                Text(feedback, style = MaterialTheme.typography.bodySmall)
+            }
+            if (!uiState.isDeviceConfigWritePending && !uiState.profileRuntimeRefreshPending &&
+                !uiState.modelReadRetryAvailable && uiState.deviceLaserAvailable != true
+            ) {
+                Text(
+                    stringResource(
+                        if (uiState.deviceLaserAvailable == false) R.string.protection_laser_unavailable
+                        else R.string.protection_laser_unknown,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             TextButton(onClick = { detailsExpanded = !detailsExpanded }) {
                 Text(
                     if (detailsExpanded) {
@@ -144,7 +173,8 @@ fun FallStopProtectionSection(
 @Composable
 private fun ProtectionSwitchRow(
     label: String,
-    checked: Boolean,
+    checked: Boolean?,
+    @StringRes unknownLabel: Int,
     enabled: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -153,15 +183,21 @@ private fun ProtectionSwitchRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            if (checked == null) {
+                Text(stringResource(unknownLabel), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (checked != null) {
+            Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+        } else if (enabled) {
+            TextButton(onClick = { onCheckedChange(true) }) {
+                Text(stringResource(R.string.protection_enable))
+            }
+            TextButton(onClick = { onCheckedChange(false) }) {
+                Text(stringResource(R.string.protection_disable))
+            }
+        }
     }
 }

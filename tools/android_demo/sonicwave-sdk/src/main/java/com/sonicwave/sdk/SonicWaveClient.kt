@@ -4,14 +4,17 @@ import android.content.Context
 import com.sonicwave.protocol.CapabilityResult
 import com.sonicwave.protocol.Command
 import com.sonicwave.protocol.Event
+import com.sonicwave.protocol.PlatformModel
 import com.sonicwave.protocol.ProtocolCodec
 import com.sonicwave.protocol.ProtocolMode
+import com.sonicwave.transport.BleWriteStamp
 import com.sonicwave.transport.BleScanResult
 import com.sonicwave.transport.BleTransportConfig
 import com.sonicwave.transport.BluetoothGattTransport
 import com.sonicwave.transport.ConnectionState
 import kotlinx.coroutines.CoroutineStart
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +29,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 class SonicWaveClient(
@@ -34,6 +39,8 @@ class SonicWaveClient(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val transport = BluetoothGattTransport(context = context, config = transportConfig)
+    // CAP has no request ID. Its probe and legacy write/readback share one owner.
+    private val capabilityRequestMutex = Mutex()
 
     val connection: StateFlow<ConnectionState> = transport.connection
     val scanResults: StateFlow<List<BleScanResult>> = transport.scanResults
@@ -41,6 +48,7 @@ class SonicWaveClient(
     val rawLinesWithEpoch = transport.incomingStampedLines
     val rawChunks: SharedFlow<String> = transport.incomingRawChunks
     val transportLogs: SharedFlow<String> = transport.transportLogs
+    val latestWriteSequence: Long get() = transport.latestWrite?.sequence ?: 0L
     val currentConnectionEpoch: Long?
         get() = transport.activeConnectionEpoch
 
@@ -68,7 +76,7 @@ class SonicWaveClient(
                     ) {
                         _mode.value = ProtocolMode.PRIMARY
                     }
-                    _eventsWithEpoch.emit(StampedEvent(incoming.epoch, event))
+                    _eventsWithEpoch.emit(StampedEvent(incoming.epoch, event, incoming.lastWrite))
                     if (currentConnectionEpoch == incoming.epoch) _events.emit(event)
                 }
             }
@@ -96,14 +104,17 @@ class SonicWaveClient(
         transport.disconnect()
     }
 
-    suspend fun send(command: Command, expectedEpoch: Long? = null) {
+    suspend fun send(command: Command, expectedEpoch: Long? = null) =
+        sendTracked(command, expectedEpoch, onDispatch = null)
+
+    suspend fun sendTracked(command: Command, expectedEpoch: Long?, onDispatch: ((BleWriteStamp) -> Unit)?) {
         val effectiveCommand = when (_mode.value) {
             ProtocolMode.LEGACY -> command.toLegacyFallback()
             else -> command
         }
         val line = ProtocolCodec.encode(effectiveCommand)
         _outgoingLines.tryEmit(line)
-        transport.writeLine(line, expectedEpoch = expectedEpoch)
+        transport.writeLine(line, expectedEpoch = expectedEpoch, onDispatch = onDispatch)
     }
 
     private fun requireCurrentConnection(requestEpoch: Long) {
@@ -112,17 +123,42 @@ class SonicWaveClient(
         }
     }
 
-    suspend fun capabilityProbe(timeoutMs: Long = 1_500): CapabilityResult {
-        val requestEpoch = currentConnectionEpoch
+    suspend fun capabilityProbe(
+        timeoutMs: Long = 1_500,
+        expectedEpoch: Long? = currentConnectionEpoch,
+    ): CapabilityResult {
+        val requestEpoch = expectedEpoch
             ?: throw IllegalStateException("BLE 尚未建立当前连接")
+        return capabilityRequestMutex.withLock {
+            requireCurrentConnection(requestEpoch)
+            probeCapabilitiesOnConnection(requestEpoch, timeoutMs)
+        }
+    }
+
+    suspend fun setLegacyPlatformModelAndReadBack(
+        model: PlatformModel,
+        expectedEpoch: Long,
+    ): Event.Capabilities = capabilityRequestMutex.withLock {
+        writeLegacyPlatformModel(
+            model = model,
+            expectedEpoch = expectedEpoch,
+            incoming = transport.incomingStampedLines,
+            activeEpoch = { currentConnectionEpoch },
+            send = ::sendTracked,
+        )
+    }
+
+    private suspend fun probeCapabilitiesOnConnection(requestEpoch: Long, timeoutMs: Long): CapabilityResult {
         _mode.value = ProtocolMode.UNKNOWN
         return coroutineScope {
+            val requestWrite = AtomicReference<BleWriteStamp?>()
             val rawObserved = AtomicBoolean(false)
             val semanticResult = CompletableDeferred<Event?>()
             val collector = launch(start = CoroutineStart.UNDISPATCHED) {
                 transport.incomingStampedLines.collect { incoming ->
                     if (!incoming.isFromCurrentRequest(requestEpoch, currentConnectionEpoch)) return@collect
                     rawObserved.set(true)
+                    if (!incoming.followsWrite(requestWrite.get())) return@collect
                     val event = ProtocolCodec.decode(incoming.line) ?: return@collect
                     if (!semanticResult.isCompleted &&
                         (event is Event.Capabilities ||
@@ -135,9 +171,7 @@ class SonicWaveClient(
             }
 
             try {
-                val line = ProtocolCodec.encode(Command.CapabilityQuery)
-                _outgoingLines.tryEmit(line)
-                transport.writeLine(line, expectedEpoch = requestEpoch)
+                sendTracked(Command.CapabilityQuery, requestEpoch, requestWrite::set)
 
                 val semanticEvent = withTimeoutOrNull(timeoutMs) { semanticResult.await() }
                 requireCurrentConnection(requestEpoch)

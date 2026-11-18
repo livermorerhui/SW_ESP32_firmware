@@ -44,6 +44,7 @@ data class MotionSamplingActions(
 data class DeviceToolsActions(
     val onPlatformModelSelected: (PlatformModel) -> Unit,
     val onWriteDeviceConfig: () -> Unit,
+    val onRetryDeviceModelRead: () -> Unit,
     val onSetEmptyDistance: () -> Unit,
     val onClearEmptyDistance: () -> Unit,
     val onToggleFallStopEnabled: (Boolean) -> Unit,
