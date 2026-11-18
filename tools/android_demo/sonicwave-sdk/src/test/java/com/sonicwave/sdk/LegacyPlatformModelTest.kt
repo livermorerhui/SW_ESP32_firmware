@@ -27,14 +27,16 @@ class LegacyPlatformModelTest {
 
         suspend fun reply(line: String, epoch: Long = link) = lines.emit(StampedBleLine(epoch, line, write))
 
-        suspend fun set(model: PlatformModel, onSend: suspend (Command) -> Unit): Event.Capabilities =
-            writeLegacyPlatformModel(model, link, lines, { active }, { command, epoch, dispatched ->
+        suspend fun set(model: PlatformModel, onSend: suspend (Command) -> Unit): Event.Capabilities {
+            val replies = TrackedCommandReplies(lines, { active }) { command, epoch, dispatched ->
                 assertEquals(link, epoch)
                 beforeDispatch(command)
                 write = BleWriteStamp((write?.sequence ?: 0L) + 1, ProtocolCodec.encode(command)).also(dispatched)
                 commands.add(command)
                 onSend(command)
-            }, timeoutMs = 80)
+            }
+            return writeLegacyPlatformModel(model, link, replies, timeoutMs = 80)
+        }
     }
 
     @Test

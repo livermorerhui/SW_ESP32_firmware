@@ -2950,7 +2950,24 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (client.currentConnectionEpoch != epoch) return@launch
             runCatching {
-                val ack = client.setFallStopProtectionAndAwaitAck(enabled)
+                val ack = client.setFallStopProtectionAndAwaitAck(enabled, expectedEpoch = epoch)
+                if (client.currentConnectionEpoch != epoch) return@launch
+                _uiState.update {
+                    it.copy(
+                        fallStopEnabled = ack.enabled,
+                        fallStopStateKnown = true,
+                        fallStopAckConfirmed = true,
+                        fallStopCapabilityVerified = false,
+                        protocolMode = mergeProtocolMode(
+                            currentMode = it.protocolMode,
+                            observedMode = ProtocolMode.PRIMARY,
+                        ),
+                        lastAckOrError = ack.raw,
+                    )
+                }
+                appendSystemLog(
+                    "[FALL_STOP_UI] ack enabled=${ack.enabled} mode=${ack.mode ?: "UNKNOWN"}",
+                )
                 val probe = runCatching { client.capabilityProbe(expectedEpoch = epoch) }.getOrNull()
                 ack to probe
             }.onSuccess { (ack, probe) ->
@@ -3045,7 +3062,25 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             if (client.currentConnectionEpoch != epoch) return@launch
             runCatching {
-                val ack = client.setLeaveProtectionAndAwaitAck(enabled)
+                val ack = client.setLeaveProtectionAndAwaitAck(enabled, expectedEpoch = epoch)
+                if (client.currentConnectionEpoch != epoch) return@launch
+                _uiState.update {
+                    it.copy(
+                        leaveProtectionEnabled = ack.enabled,
+                        leaveProtectionSupported = ack.supported,
+                        leaveProtectionStateKnown = true,
+                        leaveProtectionAckConfirmed = true,
+                        leaveProtectionCapabilityVerified = false,
+                        protocolMode = mergeProtocolMode(
+                            currentMode = it.protocolMode,
+                            observedMode = ProtocolMode.PRIMARY,
+                        ),
+                        lastAckOrError = ack.raw,
+                    )
+                }
+                appendSystemLog(
+                    "[LEAVE_PROTECTION_UI] ack enabled=${ack.enabled} supported=${ack.supported} effect=${ack.effect ?: "UNKNOWN"}",
+                )
                 val probe = runCatching { client.capabilityProbe(expectedEpoch = epoch) }.getOrNull()
                 ack to probe
             }.onSuccess { (ack, probe) ->
@@ -4240,44 +4275,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    is Event.FallStopProtection -> {
-                        _uiState.update {
-                            it.copy(
-                                fallStopEnabled = event.enabled,
-                                fallStopStateKnown = true,
-                                fallStopAckConfirmed = true,
-                                fallStopCapabilityVerified = false,
-                                protocolMode = mergeProtocolMode(
-                                    currentMode = it.protocolMode,
-                                    observedMode = ProtocolMode.PRIMARY,
-                                ),
-                                lastAckOrError = event.raw,
-                            )
-                        }
-                        appendSystemLog(
-                            "[FALL_STOP_UI] ack enabled=${event.enabled} mode=${event.mode ?: "UNKNOWN"}",
-                        )
-                    }
-
-                    is Event.LeaveProtection -> {
-                        _uiState.update {
-                            it.copy(
-                                leaveProtectionEnabled = event.enabled,
-                                leaveProtectionSupported = event.supported,
-                                leaveProtectionStateKnown = true,
-                                leaveProtectionAckConfirmed = true,
-                                leaveProtectionCapabilityVerified = false,
-                                protocolMode = mergeProtocolMode(
-                                    currentMode = it.protocolMode,
-                                    observedMode = ProtocolMode.PRIMARY,
-                                ),
-                                lastAckOrError = event.raw,
-                            )
-                        }
-                        appendSystemLog(
-                            "[LEAVE_PROTECTION_UI] ack enabled=${event.enabled} supported=${event.supported} effect=${event.effect ?: "UNKNOWN"}",
-                        )
-                    }
+                    // Only the write coroutine can confirm the reply to its dispatched request.
+                    is Event.FallStopProtection, is Event.LeaveProtection -> Unit
 
                     is Event.CalibrationZeroResult -> {
                         awaitingCalibrationZeroResult = false

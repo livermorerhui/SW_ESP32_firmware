@@ -38,8 +38,8 @@
 
 - 自动检查旧查询被明确拒绝、新查询成功、迟到回复、超时、换机、配置出错与读重试。
 - 型号覆盖 Base → Plus → Base、同型号、选择未提交、普通 ACK、读回相反值、写入失败和断线。保护覆盖激光可用或不可用，验证旧 Plus 与新 Plus 的参数范围。
-- 用户在 Android Studio Run 安装新 Demo，再做真机体验。AI 收集 Demo 蓝牙与 ESP32 串口，对齐实际写入、回读与界面。重启后仍保持型号需单独核验，旧固件存储函数未检查每次写入返回值。
-- 2026-11-18 的 1.0.0 现场记录属于修复前。新实现、自动测试、实际硬件的进度在本文末尾更新。
+- 本轮以 1.0.0 的用户实测和六个目标版本的协议复核收口。旧版存储函数未检查每次写入返回值，断电保存需要单独的证据。
+- 本文末尾记录修复后的用户反馈。下文留存的 1.0.0 双端日志来自修复前。
 
 ## 参考资料
 
@@ -49,13 +49,13 @@
 - [设备版本台账](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-firmware-version-ledger.json)、[1.0.0 两种测试镜像](https://github.com/livermorerhui/SW-Co-development/blob/main/firmware-history/esp32-test-fixtures/README.md)
 - [Android 官方 BLE 数据收发](https://developer.android.com/develop/connectivity/bluetooth/ble/transfer-ble-data)、[Android 官方 UI 状态与单向数据流](https://developer.android.com/topic/architecture/ui-layer)
 
-## 真机验收与日志
+## 真机验收与日志（供后续复用）
 
 **准备**　Android Studio 打开本次工作树的 `tools/android_demo`，选择 `app-demo` 并点 Run 更新手机上的 Demo。首次用当前 1.0.0 设备。无需重新烧录、重启、清 APP 数据、登录、连接服务器或更换网络。验证掉电保存时，再单独重启 ESP32。
 
 **工作人员操作**　若当前是 Plus，先切 Base 并确认，检查 Plus 参数收起。再切 Plus 并确认，检查参数出现。若当前是 Base，反过来。激光可用时，先设一个保护开关，等设备回复后再设另一个。若设备报告激光不可用，记录页面原因。支持激光型号的版本另验激光型号和空载距离。激光状态缺失时可以单独重读运行状态。断开重连后应显示设备保存的值。运行期间禁止改型号。
 
-**采集**　AI 在 Run 更新后、手机重连之前启动项目已有的双端采集。开始、标记、停止命令如下。结果按实际观察填写，核对 Demo 收发、串口执行与屏幕。当串口不包含逐条命令时，记录其能证明的设备状态。六个版本逐个记录，只有实际操作过的版本才能标为真机通过。
+**采集**　AI 在 Run 更新后、手机重连之前启动项目已有的双端采集。结果按实际观察填写，核对 Demo 收发、串口执行与屏幕。当串口不包含逐条命令时，记录其能证明的设备状态。每次只标记实际操作的版本和功能。
 
 ```sh
 cd /Volumes/MACminiSSD/SW
@@ -72,7 +72,9 @@ scripts/esp32_demo_start_ready_acceptance_capture.sh stop --result observe --sum
 - **已完成**　改动位于 Android Demo。用「实际发出的查询 + 同一次蓝牙连接」选择协议。新旧型号写入分别走原有固件命令，页面保留上次确认的型号，收到新读回后才切换。旧 Plus 未报告保护开关值时，工作人员可直接选「开启」或「关闭」。已确认但缺设备状态时可重新读取。
 - **主机测试**　Demo 124 项、协议解析 42 项、SDK 14 项、蓝牙传输 8 项，共 188 项通过，无跳过。六个目标版本按归档协议做模拟回包。覆盖重复确认、设备拒绝、读回不符、断线换机、通知分片和乱序风险，以及先于 Android 写入回调到达的有效设备回复。回归入口见[型号识别](../../tools/android_demo/app-demo/src/test/java/com/sonicwave/demo/DeviceModelDiscoveryTest.kt)、[页面和开关](../../tools/android_demo/app-demo/src/test/java/com/sonicwave/demo/DemoStartReadyRegressionTest.kt)、[配置和运行状态读回](../../tools/android_demo/app-demo/src/test/java/com/sonicwave/demo/ProfileDeviceTransactionsTest.kt)、[旧协议写入](../../tools/android_demo/sonicwave-sdk/src/test/java/com/sonicwave/sdk/LegacyPlatformModelTest.kt)、[蓝牙回包顺序](../../tools/android_demo/sonicwave-transport/src/test/java/com/sonicwave/transport/NotifyLineQueueTest.kt)。
 - **代码质量**　逐项对比施工基线 `8b251f4d` 的 Android Lint。原来有 6 项错误、199 项警告，本次剩 3 项错误、198 项警告，无新增。剩余 3 项均在原有日志或采样导出功能，使用了 Android 10 才有的下载接口，项目最低支持 Android 8。整项目 Lint 仍报错。`git diff --check` 通过。
-- **待真机验证**　六个版本均未用修改后的 Demo 做真机验收。首先验证手头 1.0.0 的 Plus → Base → Plus，并核对保护开关、重连及设备保存结果。施工阶段未构建 APK 或烧录固件。
+- **用户实测**　用户通过 Android Studio Run 更新 Demo，在手头 1.0.0 上确认连接正常，Plus → Base 和 Base → Plus 均成功。实测时工程位于提交 `889e6f5`。当次手机日志和串口未留下可核对的写入回包。Plus 保护参数、重连及断电保存没有本次独立真机结果。
+- **验收范围**　按用户决定，1.1.0、1.1.1、1.1.2、1.1.3、1.1.4 以归档协议和主机回归核对，本轮不安排逐版真机测试。
+- **合并复核**　摔倒停波和离开保护曾只核对当前连接，同一连接中已经收到、延后处理的旧回复可能更新开关。两种开关现在只接收带有本次发包记录的回复，页面在确认后才更新。新增三项自动测试覆盖两种开关的旧回复、当前拒绝和超时，合并候选共 191 项主机测试通过。[保护开关回归](../../tools/android_demo/sonicwave-sdk/src/test/java/com/sonicwave/sdk/ProtectionCommandRepliesTest.kt)
 
 在本工程的 `tools/android_demo` 目录用 JDK 17 可重复主机检查。
 
