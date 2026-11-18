@@ -2,12 +2,14 @@ package com.sonicwave.transport
 
 internal class NotifyLineFramer {
     private val buffer = StringBuilder()
+    private var firstFragmentWrite: BleWriteStamp? = null
 
-    fun append(chunk: String): List<String> {
+    fun append(chunk: String, epoch: Long, write: BleWriteStamp?): List<StampedBleLine> {
         if (chunk.isEmpty()) return emptyList()
 
-        val completeLines = mutableListOf<String>()
+        val completeLines = mutableListOf<StampedBleLine>()
         synchronized(buffer) {
+            if (buffer.isEmpty()) firstFragmentWrite = write
             buffer.append(chunk)
             while (true) {
                 val newlineIndex = buffer.indexOf("\n")
@@ -16,8 +18,9 @@ internal class NotifyLineFramer {
                 val line = buffer.substring(0, newlineIndex).trimEnd('\r')
                 buffer.delete(0, newlineIndex + 1)
                 if (line.isNotEmpty()) {
-                    completeLines += line
+                    completeLines += StampedBleLine(epoch, line, firstFragmentWrite)
                 }
+                firstFragmentWrite = write
             }
         }
         return completeLines
@@ -26,6 +29,7 @@ internal class NotifyLineFramer {
     fun clear() {
         synchronized(buffer) {
             buffer.clear()
+            firstFragmentWrite = null
         }
     }
 }

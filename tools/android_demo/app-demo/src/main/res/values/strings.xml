@@ -81,6 +81,22 @@
     <string name="device_profile_consistency_hint">Consistency rule: Base writes platform_model=BASE and laser_installed=0. Plus writes platform_model=PLUS and laser_installed=1.</string>
     <string name="device_profile_write">Confirm</string>
     <string name="device_profile_write_pending">Confirming…</string>
+    <string name="device_model_write_pending">Setting the model to %1$s. Waiting for the device to confirm.</string>
+    <string name="device_model_readback_failed">Could not confirm the model. Read the model again.</string>
+    <string name="device_model_confirmed">The device confirmed its model is %1$s.</string>
+    <string name="protection_state_unknown">Current state unknown</string>
+    <string name="protection_enable">Enable</string>
+    <string name="protection_disable">Disable</string>
+    <string name="protection_switch_readback_mismatch">The switch state reported by the device differs from the setting you chose.</string>
+    <string name="device_model_reading">Reading the device model…</string>
+    <string name="device_model_retry_state">Read operating state again</string>
+    <string name="device_model_retry_read">Read model again</string>
+    <string name="device_model_running">Stop vibration before changing the model.</string>
+    <string name="device_model_fault">Clear the device fault before changing the model.</string>
+    <string name="device_model_state_unknown">The device has not reported its operating state yet.</string>
+    <string name="protection_laser_unavailable">The laser is unavailable. Protection switches are locked.</string>
+    <string name="protection_laser_unknown">The device has not reported laser status. Protection switches are locked.</string>
+    <string name="device_plus_legacy_settings">This firmware does not support laser selection or empty-platform distance settings.</string>
     <string name="device_profile_waiting_for_device">Waiting for this device’s identity and saved settings. Changes are unavailable until both are confirmed.</string>
     <string name="section_sensor_profile">Laser sensor</string>
     <string name="sensor_profile_current">Device sensor: %1$s</string>
@@ -92,14 +108,6 @@
     <string name="sensor_profile_distance_ready">Distance is updating from the selected sensor.</string>
     <string name="sensor_profile_distance_pending">Waiting for valid live distance from the selected sensor.</string>
     <string name="sensor_profile_distance_fault">No valid live distance is arriving from the selected sensor. Check its connection and setting.</string>
-    <string name="device_config_laser_installed">laser installed</string>
-    <string name="device_config_laser_not_installed">no laser</string>
-    <string name="device_config_status_pending">Writing platform_model=%1$s, %2$s…</string>
-    <string name="device_config_status_success">Write succeeded: platform_model=%1$s, %2$s.</string>
-    <string name="device_config_status_failure">Write failed: %1$s</string>
-    <string name="device_config_status_send_failed">Write failed before ACK: %1$s</string>
-    <string name="device_config_status_ack_fallback">Device returned generic ACK: %1$s</string>
-    <string name="device_config_status_timeout">Timed out waiting for device profile confirmation. Try again.</string>
     <string name="device_config_status_conflict">Unsupported model/laser selection. BASE cannot be laser-installed, and PLUS/PRO/ULTRA require laser_installed=1.</string>
     <string name="device_config_status_requires_primary">Device profile write requires a primary-protocol connection.</string>
     <string name="section_empty_distance">Empty distance</string>
@@ -121,9 +129,9 @@
     <string name="empty_distance_clear_confirm_title">Clear empty distance?</string>
     <string name="empty_distance_set_confirm_message">Confirm the platform is empty. The ESP32 will capture its current distance when you tap Write, and the app will show it after reading it back.</string>
     <string name="empty_distance_clear_confirm_message">Clear the device-confirmed empty distance. The device must confirm the change.</string>
-    <string name="laser_fault_dialog_title">激光故障</string>
-    <string name="laser_fault_dialog_message">Plus 激光未设置或当前不可用。保护开关不可设置；开始按钮是否可用由 ESP32 判断。</string>
-    <string name="laser_fault_dialog_ack">知道了</string>
+    <string name="laser_fault_dialog_title">Laser unavailable</string>
+    <string name="laser_fault_dialog_message">The Plus laser is unset or unavailable. Protection switches are disabled. The ESP32 determines when you can start.</string>
+    <string name="laser_fault_dialog_ack">OK</string>
     <string name="device_truth_refresh_failed">Device truth refresh failed: %1$s</string>
     <string name="notify_status_enabled">Enabled</string>
     <string name="notify_status_disabled">Disabled</string>
@@ -600,12 +608,10 @@
     <string name="capture_status_invalid_reference">Capture failed: the reference weight is invalid. Check the input value.</string>
     <string name="capture_status_generic_failure">Capture failed: %1$s</string>
     <string name="message_sent">Sent: %1$s</string>
-    <string name="message_sent_with_partial_confirmation">Sent and device-confirmed (%1$s), but capability re-check is unavailable: %2$s</string>
+    <string name="message_sent_with_partial_confirmation">The device acknowledged %1$s. A separate readback of the switch value was unavailable.</string>
     <string name="message_sent_wave_start_bundle">Sent: WAVE:SET then WAVE:START</string>
     <string name="message_wave_stop_fallback_success">WAVE:STOP unsupported, fallback sent: E:0</string>
     <string name="message_send_failed">Send failed (%1$s): %2$s</string>
-    <string name="fall_stop_capability_sync_soft_failure">fall stop capability sync unavailable</string>
-    <string name="leave_protection_capability_sync_soft_failure">leave protection capability sync unavailable</string>
     <string name="warning_no_stream_data">No formal measurement plane samples received (check notify/firmware TX)</string>
     <string name="recording_started">Recording to %1$s</string>
     <string name="recording_failed">Recording failed: %1$s</string>
@@ -629,7 +635,6 @@
     <string name="log_notify_failed">Notify setup failed: %1$s</string>
     <string name="log_capability_probe_failed">Capability probe failed: %1$s</string>
     <string name="log_capability_probe_result">Capability probe result: %1$s</string>
-    <string name="log_canonical_protocol_confirmed">canonical protocol confirmed</string>
     <string name="log_recording_started">Recording started: %1$s</string>
     <string name="log_transport_disconnect_safety">Transport disconnect observed: %1$s</string>
     <string name="log_wave_stop_fallback">Device rejected WAVE:STOP with UNSUPPORTED, fallback to E:0.</string>

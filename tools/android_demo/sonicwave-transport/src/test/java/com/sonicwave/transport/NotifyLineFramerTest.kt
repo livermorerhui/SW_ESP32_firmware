@@ -8,10 +8,10 @@ class NotifyLineFramerTest {
     fun retainsHalfLineUntilNextChunk() {
         val framer = NotifyLineFramer()
 
-        assertEquals(emptyList(), framer.append("ACK:CAP fw=SW-HUB"))
+        assertEquals(emptyList(), framer.appendText("ACK:CAP fw=SW-HUB"))
         assertEquals(
             listOf("ACK:CAP fw=SW-HUB-1.0.0 proto=2"),
-            framer.append("-1.0.0 proto=2\n"),
+            framer.appendText("-1.0.0 proto=2\n"),
         )
     }
 
@@ -25,7 +25,7 @@ class NotifyLineFramerTest {
                 "EVT:STREAM:120.35,66.80",
                 "EVT:STABLE:65.20",
             ),
-            framer.append(
+            framer.appendText(
                 "SNAPSHOT: top_state=ARMED runtime_ready=1\r\n" +
                     "EVT:STREAM:120.35,66.80\n" +
                     "EVT:STABLE:65.20\n",
@@ -39,11 +39,14 @@ class NotifyLineFramerTest {
 
         assertEquals(
             listOf("EVT:STATE RUNNING"),
-            framer.append("\nEVT:STATE RUNNING\nSNAPSHOT: top_state=IDLE"),
+            framer.appendText("\nEVT:STATE RUNNING\nSNAPSHOT: top_state=IDLE"),
         )
         assertEquals(
             listOf("SNAPSHOT: top_state=IDLE user_present=0"),
-            framer.append(" user_present=0\n"),
+            framer.appendText(" user_present=0\n"),
         )
     }
 }
+
+private fun NotifyLineFramer.appendText(chunk: String): List<String> =
+    append(chunk, epoch = 1L, write = null).map { it.line }

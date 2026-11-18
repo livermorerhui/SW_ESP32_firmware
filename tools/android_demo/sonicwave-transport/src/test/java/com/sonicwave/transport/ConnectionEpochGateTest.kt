@@ -40,15 +40,16 @@ class ConnectionEpochGateTest {
         val framer = NotifyLineFramer()
         val firstConnection = gate.open()
 
-        gate.withCurrent(firstConnection) { framer.append("ACK:DEVICE_CONFIG op=SET") }
+        gate.withCurrent(firstConnection) { framer.append("ACK:DEVICE_CONFIG op=SET", firstConnection, null) }
         gate.invalidate()
         framer.clear()
         val secondConnection = gate.open()
 
-        assertNull(gate.withCurrent(firstConnection) { framer.append(" generation=1\n") })
+        assertNull(gate.withCurrent(firstConnection) { framer.append(" generation=1\n", firstConnection, null) })
+        val freshLine = "ACK:DEVICE_CONFIG op=GET generation=2"
         assertEquals(
-            listOf("ACK:DEVICE_CONFIG op=GET generation=2"),
-            gate.withCurrent(secondConnection) { framer.append("ACK:DEVICE_CONFIG op=GET generation=2\n") },
+            listOf(StampedBleLine(secondConnection, freshLine)),
+            gate.withCurrent(secondConnection) { framer.append("$freshLine\n", secondConnection, null) },
         )
     }
 }

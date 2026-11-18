@@ -3,6 +3,7 @@ package com.sonicwave.demo
 import com.sonicwave.protocol.Event
 import com.sonicwave.protocol.PlatformModel
 import com.sonicwave.protocol.SensorProfile
+import com.sonicwave.transport.BleWriteStamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -73,31 +74,51 @@ class ProfileDeviceTransactionsTest {
 
     @Test fun profileSnapshotMustBeRequestedAfterWriteBeforeReleasingRuntimeGate() {
         val gate = ProfileSnapshotRefreshGate()
+        val snapshot = BleWriteStamp(12L, "SNAPSHOT?")
         gate.arm(7L)
-        assertFalse(gate.acceptSnapshot(7L)) // queued before the post-GET query
-        assertFalse(gate.beginRequest(8L))
-        assertTrue(gate.needsRequestFor(7L))
-        assertTrue(gate.beginRequest(7L))
-        assertFalse(gate.acceptSnapshot(8L))
-        assertFalse(gate.requestCompleted(7L))
-        assertTrue(gate.acceptSnapshot(7L))
-        assertFalse(gate.acceptSnapshot(7L))
+        assertFalse(gate.acceptSnapshot(7L, snapshot))
+        assertNull(gate.beginRequest(8L))
+        val request = gate.beginRequest(7L)!!
+        gate.onDispatch(7L, request, snapshot)
+        assertFalse(gate.acceptSnapshot(8L, snapshot))
+        assertFalse(gate.acceptSnapshot(7L, snapshot.copy(sequence = 10L)))
+        assertFalse(gate.acceptSnapshot(7L, snapshot.copy(line = "CAP?")))
+        assertTrue(gate.acceptSnapshot(7L, snapshot))
+        assertFalse(gate.acceptSnapshot(7L, snapshot))
+        assertTrue(gate.predatesConfirmedSnapshot(7L, snapshot.copy(sequence = 10L)))
+        assertFalse(gate.predatesConfirmedSnapshot(8L, snapshot.copy(sequence = 10L)))
     }
 
-    @Test fun earlySnapshotDuringGattWriteIsReleasedOnlyAfterWriteSucceeds() {
+    @Test fun deviceReplyDuringGattWriteAppliesRuntimeEvenIfTheWriteCallbackTimesOut() {
         val gate = ProfileSnapshotRefreshGate()
+        val snapshot = BleWriteStamp(20L, "SNAPSHOT?")
         gate.arm(7L)
-        assertTrue(gate.beginRequest(7L))
-        assertFalse(gate.acceptSnapshot(7L))
-        assertTrue(gate.requestCompleted(7L))
-        assertFalse(gate.acceptSnapshot(7L))
+        val request = gate.beginRequest(7L)!!
+        gate.onDispatch(7L, request, snapshot)
+        assertTrue(gate.acceptSnapshot(7L, snapshot))
+        assertFalse(gate.requestFailed(7L, request))
+        assertFalse(gate.acceptSnapshot(7L, snapshot))
+    }
+
+    @Test fun retryAcceptsOnlyItsOwnSnapshotAndIgnoresThePreviousSendFailure() {
+        val gate = ProfileSnapshotRefreshGate()
+        val oldStamp = BleWriteStamp(20L, "SNAPSHOT?")
+        val newStamp = oldStamp.copy(sequence = 22L)
+        gate.arm(7L)
+        val oldRequest = gate.beginRequest(7L)!!
+        gate.onDispatch(7L, oldRequest, oldStamp)
+        gate.arm(7L)
+        val newRequest = gate.beginRequest(7L)!!
+        assertFalse(gate.requestFailed(7L, oldRequest))
+        gate.onDispatch(7L, newRequest, newStamp)
+        assertFalse(gate.acceptSnapshot(7L, oldStamp))
+        assertTrue(gate.acceptSnapshot(7L, newStamp))
 
         gate.arm(8L)
-        assertTrue(gate.beginRequest(8L))
-        assertFalse(gate.acceptSnapshot(8L))
-        gate.requestFailed(8L)
+        val failedRequest = gate.beginRequest(8L)!!
+        assertTrue(gate.requestFailed(8L, failedRequest))
         assertTrue(gate.needsRequestFor(8L))
-        assertFalse(gate.acceptSnapshot(8L))
+        assertFalse(gate.acceptSnapshot(8L, newStamp))
     }
 
     @Test fun emptySetCurrentNeedsExactRevisionAndValueReadback() {

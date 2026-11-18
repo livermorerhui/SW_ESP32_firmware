@@ -21,11 +21,13 @@ import com.sonicwave.protocol.SafetyEffect
 import com.sonicwave.protocol.SensorProfile
 import com.sonicwave.protocol.WaveState
 import com.sonicwave.sdk.SonicWaveClient
+import com.sonicwave.transport.BleWriteStamp
 import com.sonicwave.transport.BleScanResult
 import com.sonicwave.transport.ConnectionState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +67,9 @@ data class UiState(
     val deviceSensorProfile: SensorProfile? = null,
     val deviceConfigGeneration: Long? = null,
     val deviceConfigVerified: Boolean = false,
+    val legacyModelConfirmed: Boolean = false,
+    val confirmedPlatformModel: PlatformModel? = null,
+    val modelReadRetryAvailable: Boolean = false,
     /** A profile write cannot reuse the previous profile's start readiness. */
     val profileRuntimeRefreshPending: Boolean = false,
     /** Do not deploy a new model until the post-EMPTY model readback is resolved. */
@@ -172,6 +177,7 @@ data class UiState(
     val fallStopAckConfirmed: Boolean = false,
     val fallStopCapabilityVerified: Boolean = false,
     val isFallStopSyncInProgress: Boolean = false,
+    val protectionWriteFeedback: String? = null,
     val leaveProtectionEnabled: Boolean = true,
     val leaveProtectionSupported: Boolean = false,
     val leaveProtectionStateKnown: Boolean = false,
@@ -206,7 +212,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         timeProvider = { System.currentTimeMillis() },
     )
     private val motionSamplingStore = MotionSamplingSessionStore()
-    private val deviceConfigWriteTracker = DeviceConfigWriteTracker()
     private val profileConfigTransaction = ProfileConfigTransaction()
     private val profileEmptyTransaction = ProfileEmptyTransaction()
     private val wavePendingLifecycleStore = WavePendingLifecycleStore(
@@ -225,6 +230,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
     private var selectedDeviceName: String? = null
     private var connectWorkflowJob: Job? = null
     private var connectRequestSerial: Long = 0L
+    private val modelDiscovery = DeviceModelDiscovery()
     private var lastConnectionCapabilities: Event.Capabilities? = null
     private var profileRecoveryReadPending: Boolean = false
     private var profileConfigReadExpiredEpoch: Long? = null
@@ -259,7 +265,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
     private var awaitingCalibrationZeroResult: Boolean = false
     private var awaitingModelWriteResult: Boolean = false
     private var awaitingModelReadback: Boolean = false
-    private var pendingDeviceConfigWatchdogJob: Job? = null
+    private var legacyModelWriteJob: Job? = null
     private var calibrationCaptureTimeoutJob: Job? = null
     private var calibrationZeroTimeoutJob: Job? = null
     private var modelWriteTimeoutJob: Job? = null
@@ -552,6 +558,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         consecutiveProfileSamples = 0
         profileEpoch = null
         lastConnectionCapabilities = null
+        modelDiscovery.retire()
         profileRecoveryReadPending = false
         profileConfigReadExpiredEpoch = null
         profileEmptyReadFailedEpoch = null
@@ -583,7 +590,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         emptyModelReadbackTimeoutJob = null
         weightModelClearTimeoutJob?.cancel()
         weightModelClearTimeoutJob = null
-        clearPendingDeviceConfigWriteState()
+        legacyModelWriteJob?.cancel()
         pendingWriteModelType = null
         pendingModelReadback = null
         wavePendingLifecycleStore.clearAll()
@@ -613,6 +620,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         deviceSensorProfile = null,
                         deviceConfigGeneration = null,
                         deviceConfigVerified = false,
+                        legacyModelConfirmed = false,
+                        confirmedPlatformModel = null,
+                        modelReadRetryAvailable = false,
                         profileRuntimeRefreshPending = false,
                         emptyModelReadbackPending = false,
                         emptyModelReadbackNeedsReconnect = false,
@@ -660,6 +670,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         isWaveStartPending = false,
                         isWaveStopPending = false,
                         showLaserFaultDialog = false,
+                        protectionWriteFeedback = null,
                         fallStopEnabled = true,
                         fallStopStateKnown = false,
                         fallStopAckConfirmed = false,
@@ -691,6 +702,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess {
                 if (requestSerial != connectRequestSerial) return@onSuccess
                 val connectedEpoch = client.currentConnectionEpoch ?: return@onSuccess
+                modelDiscovery.begin(connectedEpoch, client.latestWriteSequence)
+                scheduleProfileConfigReadTimeout(connectedEpoch)
                 DemoAcceptanceDiagnostics.event(
                     "CONNECT_SUCCESS",
                     "epoch" to connectedEpoch,
@@ -710,36 +723,16 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 telemetrySessionStartMs = connectAtMs
                 startStreamWatchdog(connectAtMs)
 
-                val probe = probeCapabilitiesWithRetry(source = "connect")
+                val probe = probeCapabilitiesWithRetry(source = "connect", expectedEpoch = connectedEpoch)
                 if (requestSerial != connectRequestSerial ||
                     client.currentConnectionEpoch != connectedEpoch
                 ) return@onSuccess
 
                 _uiState.update {
-                    val probeCapabilities = probe?.capabilities
-                    val probedFallStopEnabled = probeCapabilities?.let(::isFallStopEnabled)
-                    val probedLeaveProtectionSupported = probeCapabilities?.let(::isLeaveProtectionSupported)
-                    val probedLeaveProtectionEnabled = probeCapabilities?.let(::isLeaveProtectionEnabled)
                     calibrationSessionStore.withCaptureAvailability(
                         it.copy(
                             isDeviceSheetVisible = false,
-                            capabilityInfo = probe?.let(::formatCapabilityInfo) ?: it.capabilityInfo,
-                            devicePlatformModel = probeCapabilities?.let(::platformModelFromCapabilities) ?: it.devicePlatformModel,
-                            deviceLaserInstalled = probeCapabilities?.let(::laserInstalledFromCapabilities) ?: it.deviceLaserInstalled,
-                            motionSamplingModeEnabled = probeCapabilities?.let(::isMotionSamplingModeEnabled)
-                                ?: it.motionSamplingModeEnabled,
-                            fallStopEnabled = probedFallStopEnabled ?: it.fallStopEnabled,
-                            fallStopStateKnown = probedFallStopEnabled != null || it.fallStopStateKnown,
-                            fallStopAckConfirmed = false,
-                            fallStopCapabilityVerified = probedFallStopEnabled != null,
-                            isFallStopSyncInProgress = false,
-                            leaveProtectionSupported = probedLeaveProtectionSupported ?: it.leaveProtectionSupported,
-                            leaveProtectionEnabled = probedLeaveProtectionEnabled ?: it.leaveProtectionEnabled,
-                            leaveProtectionStateKnown = probedLeaveProtectionEnabled != null || it.leaveProtectionStateKnown,
-                            leaveProtectionAckConfirmed = false,
-                            leaveProtectionCapabilityVerified = probedLeaveProtectionSupported != null ||
-                                probedLeaveProtectionEnabled != null,
-                            isLeaveProtectionSyncInProgress = false,
+                            capabilityInfo = it.capabilityInfo ?: probe?.let(::formatCapabilityInfo),
                             protocolMode = mergeProtocolMode(
                                 currentMode = it.protocolMode,
                                 observedMode = probe?.mode,
@@ -751,26 +744,10 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 probe?.reason?.let { reason ->
                     appendSystemLog(text(R.string.log_capability_probe_result, reason))
                 }
-                lastConnectionCapabilities = probe?.capabilities
-                val nextProtocolMode = mergeProtocolMode(
-                    currentMode = _uiState.value.protocolMode,
-                    observedMode = probe?.mode,
-                )
-                if (nextProtocolMode == ProtocolMode.PRIMARY) {
-                    appendSystemLog(text(R.string.log_canonical_protocol_confirmed))
-                    val epoch = client.currentConnectionEpoch
-                    if (epoch != null) {
-                        scheduleProfileConfigReadTimeout(epoch)
-                        runCatching { client.send(Command.DeviceIdentityQuery, expectedEpoch = epoch) }
-                            .onFailure { appendSystemLog("[DEVICE_CONFIG] identity_query_failed reason=${it.message ?: "UNKNOWN"}") }
-                    }
-                    sendCalibrationGetModel()
-                }
-                if (shouldAttemptPrimarySnapshotRefresh(nextProtocolMode)) {
-                    requestSnapshotRefresh()
-                } else if (_uiState.value.isConnected) {
-                    appendSystemLog("[DEVICE_TRUTH] capability probe incomplete after connect, requesting snapshot fallback")
-                    requestSnapshotRefresh(force = true)
+                // The stamped CAP event, including one received after this timeout,
+                // starts discovery. All other startup reads wait for that decision.
+                if (probe?.capabilities == null && modelDiscovery.stage == DeviceModelDiscovery.Stage.CAP) {
+                    failModelRead("未读到设备信息，请重新读取")
                 }
             }.onFailure { error ->
                 if (error is CancellationException || requestSerial != connectRequestSerial) return@onFailure
@@ -814,6 +791,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         consecutiveProfileSamples = 0
         profileEpoch = null
         lastConnectionCapabilities = null
+        modelDiscovery.retire()
         profileRecoveryReadPending = false
         profileConfigReadExpiredEpoch = null
         profileEmptyReadFailedEpoch = null
@@ -843,7 +821,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         emptyModelReadbackTimeoutJob = null
         weightModelClearTimeoutJob?.cancel()
         weightModelClearTimeoutJob = null
-        clearPendingDeviceConfigWriteState()
+        legacyModelWriteJob?.cancel()
         pendingWriteModelType = null
         pendingModelReadback = null
         wavePendingLifecycleStore.clearAll()
@@ -876,6 +854,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         deviceSensorProfile = null,
                         deviceConfigGeneration = null,
                         deviceConfigVerified = false,
+                        legacyModelConfirmed = false,
+                        confirmedPlatformModel = null,
+                        modelReadRetryAvailable = false,
                         profileRuntimeRefreshPending = false,
                         emptyModelReadbackPending = false,
                         emptyModelReadbackNeedsReconnect = false,
@@ -908,6 +889,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         isWaveStartPending = false,
                         isWaveStopPending = false,
                         showLaserFaultDialog = false,
+                        protectionWriteFeedback = null,
                         fallStopEnabled = true,
                         fallStopStateKnown = false,
                         fallStopAckConfirmed = false,
@@ -2020,22 +2002,94 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendDeviceConfig() {
         val state = _uiState.value
+        if (!state.canWriteSelectedPlatformModel()) return
         val model = state.selectedPlatformModel
-        if (model != PlatformModel.BASE && model != PlatformModel.PLUS) return
-        val profile = if (model == PlatformModel.BASE) SensorProfile.NONE
-            else state.selectedSensorProfile
-        if (model == state.devicePlatformModel && profile == state.deviceSensorProfile) {
-            _uiState.update {
-                it.copy(lastAckOrError = "当前设备已经是 ${model.name}，没有新的设置需要写入")
-            }
-            return
+        if (state.legacyModelConfirmed) {
+            sendLegacyPlatformModel(model)
+        } else {
+            // Changing the basic model never selects a laser profile implicitly.
+            sendProfileConfig(model, SensorProfile.NONE)
         }
-        sendProfileConfig(model, profile)
+    }
+
+    private fun sendLegacyPlatformModel(model: PlatformModel) {
+        val epoch = client.currentConnectionEpoch ?: return
+        val laserInstalled = model == PlatformModel.PLUS
+        _uiState.update {
+            it.copy(
+                isDeviceConfigWritePending = true,
+                protectionWriteFeedback = null,
+                deviceConfigStatus = text(R.string.device_model_write_pending, model.name),
+            )
+        }
+        DemoAcceptanceDiagnostics.event(
+            "DEVICE_CONFIG_SET_REQUESTED",
+            "model" to model.name,
+            "protocol" to "legacy",
+            "epoch" to epoch,
+        )
+        legacyModelWriteJob = viewModelScope.launch {
+            try {
+                client.setLegacyPlatformModelAndReadBack(model, epoch)
+                if (client.currentConnectionEpoch != epoch || !_uiState.value.isConnected) return@launch
+                profileSnapshotRefreshGate.arm(epoch)
+                _uiState.update {
+                    it.copy(
+                        confirmedPlatformModel = model,
+                        profileRuntimeRefreshPending = true,
+                        deviceState = DeviceState.UNKNOWN,
+                        devicePlatformModel = model,
+                        selectedPlatformModel = model,
+                        deviceLaserInstalled = laserInstalled,
+                        selectedLaserInstalled = laserInstalled,
+                        deviceLaserAvailable = null,
+                        deviceStartReady = null,
+                        deviceBaselineReady = null,
+                        showLaserFaultDialog = false,
+                        isDeviceConfigWritePending = false,
+                        deviceConfigStatus = text(R.string.device_model_confirmed, model.name),
+                    ).syncWaveControlFlags()
+                }
+                DemoAcceptanceDiagnostics.event(
+                    "DEVICE_CONFIG_VERIFIED",
+                    "model" to model.name,
+                    "protocol" to "legacy",
+                    "epoch" to epoch,
+                )
+                scheduleProfileRuntimeRefreshTimeout(epoch)
+                requestProfileSnapshotRefresh(epoch)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (client.currentConnectionEpoch != epoch || !_uiState.value.isConnected) return@launch
+                DemoAcceptanceDiagnostics.event(
+                    "DEVICE_CONFIG_UNCONFIRMED",
+                    "model" to model.name,
+                    "epoch" to epoch,
+                    "reason" to error.message,
+                )
+                // A lost reply can follow a successful write. Read again before allowing another SET.
+                _uiState.update {
+                    it.copy(
+                        confirmedPlatformModel = null,
+                        deviceState = DeviceState.UNKNOWN,
+                        deviceStartReady = null,
+                        deviceBaselineReady = null,
+                        devicePlatformModel = null,
+                        deviceLaserAvailable = null,
+                        legacyModelConfirmed = false,
+                        isDeviceConfigWritePending = false,
+                        modelReadRetryAvailable = true,
+                        deviceConfigStatus = text(R.string.device_model_readback_failed),
+                    ).syncWaveControlFlags()
+                }
+            }
+        }
     }
 
     fun sendSensorProfileConfig() {
         val state = _uiState.value
-        if (state.selectedPlatformModel != PlatformModel.PLUS) return
+        if (!state.canWriteSelectedSensorProfile()) return
         sendProfileConfig(PlatformModel.PLUS, state.selectedSensorProfile)
     }
 
@@ -2077,48 +2131,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             "profile" to sensorProfile.name,
             "epoch" to epoch,
         )
-        val capabilityProto = lastConnectionCapabilities?.values?.get("proto")?.toIntOrNull()
-        if (capabilityProto != null && capabilityProto < 2) {
-            if (platformModel == PlatformModel.PLUS && sensorProfile != SensorProfile.NONE) {
-                _uiState.update {
-                    it.copy(
-                        deviceConfigStatus = "当前旧固件只支持设置 Base/Plus，不支持激光型号设置",
-                        lastAckOrError = "当前旧固件不支持激光型号设置",
-                    )
-                }
-                return
-            }
-            val legacyRequest = deviceConfigWriteTracker.start(
-                platformModel = platformModel,
-                laserInstalled = platformModel == PlatformModel.PLUS,
-                requestedAtMs = System.currentTimeMillis(),
-            )
-            _uiState.update {
-                it.copy(
-                    isDeviceConfigWritePending = true,
-                    deviceConfigStatus = "正在使用旧固件协议设置 ${platformModel.name}，等待设备确认",
-                )
-            }
-            scheduleDeviceConfigWriteWatchdog()
-            viewModelScope.launch {
-                runCatching {
-                    client.send(
-                        Command.DeviceSetConfig(platformModel, legacyRequest.laserInstalled),
-                        expectedEpoch = epoch,
-                    )
-                }.onFailure { error ->
-                    deviceConfigWriteTracker.failure()
-                    clearPendingDeviceConfigWatchdog()
-                    _uiState.update {
-                        it.copy(
-                            isDeviceConfigWritePending = false,
-                            deviceConfigStatus = "旧固件设置失败：${error.message ?: "未知错误"}",
-                        )
-                    }
-                }
-            }
-            return
-        }
         if (profileStreamSubscriptionGate.isPendingFor(epoch)) {
             _uiState.update { it.copy(deviceConfigStatus = "实时距离订阅尚未完成，请稍后再写入") }
             return
@@ -2152,6 +2164,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isDeviceConfigWritePending = true,
+                protectionWriteFeedback = null,
                 deviceConfigVerified = false,
                 profileRuntimeRefreshPending = true,
                 profileHistoryReady = false,
@@ -2222,6 +2235,98 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun retryDeviceModelRead() {
+        val state = _uiState.value
+        val epoch = client.currentConnectionEpoch ?: return
+        if (!state.canRetryDeviceModelRead()) return
+        if ((state.deviceConfigVerified || state.legacyModelConfirmed) && state.profileRuntimeRefreshPending) {
+            profileSnapshotRefreshGate.arm(epoch)
+            _uiState.update { it.copy(modelReadRetryAvailable = false, deviceConfigStatus = "正在读取设备状态") }
+            scheduleProfileRuntimeRefreshTimeout(epoch)
+            if (state.legacyModelConfirmed) requestProfileSnapshotRefresh(epoch)
+            else refreshRuntimeAfterProfileWrite()
+            return
+        }
+        if (!state.modelReadRetryAvailable) {
+            requestSnapshotRefresh()
+            return
+        }
+        modelDiscovery.begin(epoch, client.latestWriteSequence)
+        profileConfigReadExpiredEpoch = null
+        profileRecoveryReadPending = false
+        if (state.profileRuntimeRefreshPending) profileSnapshotRefreshGate.arm(epoch)
+        _uiState.update { it.copy(
+            modelReadRetryAvailable = false, legacyModelConfirmed = false,
+            deviceConfigStatus = "正在读取设备型号",
+        ) }
+        sendModelDiscoveryQuery(Command.CapabilityQuery, epoch)
+    }
+
+    private fun sendModelDiscoveryQuery(command: Command, epoch: Long) {
+        val requestedStage = modelDiscovery.stage
+        val attempt = modelDiscovery.attempt
+        scheduleProfileConfigReadTimeout(epoch)
+        viewModelScope.launch {
+            try {
+                client.send(command, expectedEpoch = epoch)
+            } catch (error: Exception) {
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                if (client.currentConnectionEpoch == epoch && modelDiscovery.attempt == attempt &&
+                    modelDiscovery.stage == requestedStage
+                ) {
+                    failModelRead("型号查询未发出，请重新读取")
+                }
+            }
+        }
+    }
+
+    private fun failModelRead(message: String) {
+        profileConfigTimeoutJob?.cancel()
+        modelDiscovery.fail()
+        profileRecoveryReadPending = false
+        _uiState.update { it.copy(
+            legacyModelConfirmed = false, deviceConfigVerified = false, isDeviceConfigWritePending = false,
+            modelReadRetryAvailable = true, deviceConfigStatus = message,
+        ) }
+        appendSystemLog("[DEVICE_CONFIG] read_failed reason=$message")
+    }
+
+    private fun handleModelCapabilities(cap: Event.Capabilities, epoch: Long, write: BleWriteStamp?) {
+        lastConnectionCapabilities = cap
+        if (!modelDiscovery.onCapabilities(epoch, cap, write)) return
+        _uiState.update { it.copy(modelReadRetryAvailable = false, deviceConfigStatus = "正在读取设备型号") }
+        sendModelDiscoveryQuery(Command.DeviceGetConfig, epoch)
+    }
+
+    private fun handleModelReadNack(reason: String, epoch: Long, write: BleWriteStamp?): Boolean {
+        if (!modelDiscovery.isConfigReply(epoch, write)) return false
+        val model = modelDiscovery.onUnsupported(epoch, reason, write)
+        if (model == null) {
+            failModelRead("设备未能确认型号（$reason），请重新读取")
+            return true
+        }
+        val laser = model == PlatformModel.PLUS
+        profileConfigTimeoutJob?.cancel()
+        _uiState.update { it.copy(
+            confirmedPlatformModel = model, devicePlatformModel = model, selectedPlatformModel = model,
+            deviceLaserInstalled = laser, selectedLaserInstalled = laser, legacyModelConfirmed = true,
+            modelReadRetryAvailable = false, isDeviceConfigWritePending = false,
+            deviceConfigStatus = text(R.string.device_model_confirmed, model.name),
+        ) }
+        appendSystemLog("[DEVICE_CONFIG] legacy_model_verified model=${model.name} epoch=$epoch")
+        DemoAcceptanceDiagnostics.event(
+            "DEVICE_CONFIG_VERIFIED",
+            "model" to model.name,
+            "protocol" to "legacy",
+            "operation" to "READ",
+            "epoch" to epoch,
+        )
+        requestSnapshotRefresh()
+        enableDemoRealtimeStreamIfSupported(lastConnectionCapabilities)
+        sendCalibrationGetModel()
+        return true
+    }
+
     private fun scheduleProfileConfigReadTimeout(epoch: Long) {
         profileConfigTimeoutJob?.cancel()
         profileConfigReadExpiredEpoch = null
@@ -2230,9 +2335,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             if (client.currentConnectionEpoch == epoch && !_uiState.value.deviceConfigVerified) {
                 profileConfigReadExpiredEpoch = epoch
                 profileRecoveryReadPending = false
-                _uiState.update {
-                    it.copy(deviceConfigStatus = "设备身份或配置回读超时；请重新连接", isDeviceConfigWritePending = false)
-                }
+                failModelRead("型号读取超时，请重新读取")
                 appendSystemLog("[DEVICE_CONFIG] initial_read_timeout epoch=$epoch")
             }
         }
@@ -2256,7 +2359,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         profileConfigTimeoutJob = viewModelScope.launch {
             delay(CALIBRATION_REQUEST_TIMEOUT_MS)
             if (client.currentConnectionEpoch == epoch && _uiState.value.profileRuntimeRefreshPending) {
-                _uiState.update { it.copy(deviceConfigStatus = "设备状态回读超时；请重新连接确认") }
+                _uiState.update { it.copy(modelReadRetryAvailable = true, deviceConfigStatus = "设备状态回读超时，请重新读取") }
                 appendSystemLog("[DEVICE_CONFIG] post_write_snapshot_timeout epoch=$epoch")
             }
         }
@@ -2287,8 +2390,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    private fun handleDeviceIdentity(event: Event.DeviceIdentity, epoch: Long) {
-        if (profileConfigReadExpiredEpoch == epoch) return
+    private fun handleDeviceIdentity(event: Event.DeviceIdentity, epoch: Long, write: BleWriteStamp?) {
+        val config = modelDiscovery.onIdentity(epoch, write) ?: return
         _uiState.update { it.copy(deviceIdentity = event.id, deviceConfigStatus = "正在读取设备型号与传感器") }
         appendSystemLog("[DEVICE_CONFIG] identity id=${event.id} version=${event.version} epoch=$epoch")
         DemoAcceptanceDiagnostics.event(
@@ -2296,11 +2399,27 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             "version" to event.version,
             "epoch" to epoch,
         )
-        sendProfileConfigGet(epoch)
+        applyProfileConfigResult(config, epoch)
     }
 
-    private fun handleProfileConfigResult(event: Event.ProfileConfigResult, epoch: Long) {
-        if (profileConfigReadExpiredEpoch == epoch) return
+    private fun handleProfileConfigResult(event: Event.ProfileConfigResult, epoch: Long, write: BleWriteStamp?) {
+        modelDiscovery.onProfileEvidence(epoch)
+        if (event.operation == "GET" && modelDiscovery.isConfigReply(epoch, write)) {
+            if (!event.success) {
+                failModelRead("设备配置读取失败（${event.reason ?: "UNKNOWN"}），请重新读取")
+                return
+            }
+            modelDiscovery.awaitIdentity(event)
+            sendModelDiscoveryQuery(Command.DeviceIdentityQuery, epoch)
+            return
+        }
+        if (profileConfigReadExpiredEpoch == epoch ||
+            (!profileConfigTransaction.isPending && !profileRecoveryReadPending)
+        ) return
+        applyProfileConfigResult(event, epoch)
+    }
+
+    private fun applyProfileConfigResult(event: Event.ProfileConfigResult, epoch: Long) {
         val identity = _uiState.value.deviceIdentity ?: return
         if (!event.success) {
             if (event.operation == "SET") {
@@ -2313,7 +2432,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(
                     deviceConfigVerified = false,
                     isDeviceConfigWritePending = false,
-                    deviceConfigStatus = "设备配置不可读取：${event.reason ?: "UNKNOWN"}；请重新连接",
+                    modelReadRetryAvailable = true,
+                    deviceConfigStatus = "设备配置读取失败（${event.reason ?: "UNKNOWN"}），请重新读取",
                 ) }
             }
             appendSystemLog("[DEVICE_CONFIG] nack op=${event.operation} reason=${event.reason ?: "UNKNOWN"}")
@@ -2355,7 +2475,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             appendSystemLog("[DEVICE_CONFIG] rejected_inconsistent_get raw=${event.raw}")
             return
         }
-        val recoveredWrite = profileRecoveryReadPending
+        val recoveredWrite = profileRecoveryReadPending || (!confirmedWrite && _uiState.value.profileRuntimeRefreshPending)
         profileRecoveryReadPending = false
         profileConfigTimeoutJob?.cancel()
         val previousConfig = _uiState.value
@@ -2390,6 +2510,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 deviceSensorProfile = profile,
                 deviceConfigGeneration = generation,
                 deviceConfigVerified = true,
+                confirmedPlatformModel = model,
+                legacyModelConfirmed = false,
+                modelReadRetryAvailable = false,
                 emptyModelReadbackPending = if (verifiedProfileChanged) false else state.emptyModelReadbackPending,
                 emptyModelReadbackNeedsReconnect = if (verifiedProfileChanged) false else state.emptyModelReadbackNeedsReconnect,
                 deviceEmptyRevision = null,
@@ -2427,8 +2550,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             // The GATT link remains valid; refresh runtime truth and restore
             // STREAM without hiding and rebuilding the whole page.
             scheduleProfileRuntimeRefreshTimeout(epoch)
-            refreshCapabilityAndSnapshot(resubscribeStream = true)
+            refreshRuntimeAfterProfileWrite()
         } else {
+            sendCalibrationGetModel()
             enableDemoRealtimeStreamIfSupported(lastConnectionCapabilities)
             // The connection-time snapshot can arrive before DEVICE:GET_CONFIG.
             // Request a fresh runtime snapshot after the model is confirmed so Plus
@@ -2805,14 +2929,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFallStopProtectionEnabled(enabled: Boolean) {
         val state = _uiState.value
-        if (!state.isConnected ||
-            state.protocolMode == ProtocolMode.LEGACY ||
-            state.deviceLaserAvailable != true ||
-            state.isFallStopSyncInProgress
-        ) {
-            return
-        }
+        if (!state.canEditProtectionControls()) return
 
+        val epoch = client.currentConnectionEpoch ?: return
         val actionLabel = if (enabled) {
             text(R.string.action_enable_fall_stop_protection)
         } else {
@@ -2822,19 +2941,41 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isFallStopSyncInProgress = true,
+                protectionWriteFeedback = null,
                 fallStopAckConfirmed = false,
                 fallStopCapabilityVerified = false,
             )
         }
 
         viewModelScope.launch {
+            if (client.currentConnectionEpoch != epoch) return@launch
             runCatching {
-                val ack = client.setFallStopProtectionAndAwaitAck(enabled)
-                val probe = runCatching { client.capabilityProbe() }.getOrNull()
+                val ack = client.setFallStopProtectionAndAwaitAck(enabled, expectedEpoch = epoch)
+                if (client.currentConnectionEpoch != epoch) return@launch
+                _uiState.update {
+                    it.copy(
+                        fallStopEnabled = ack.enabled,
+                        fallStopStateKnown = true,
+                        fallStopAckConfirmed = true,
+                        fallStopCapabilityVerified = false,
+                        protocolMode = mergeProtocolMode(
+                            currentMode = it.protocolMode,
+                            observedMode = ProtocolMode.PRIMARY,
+                        ),
+                        lastAckOrError = ack.raw,
+                    )
+                }
+                appendSystemLog(
+                    "[FALL_STOP_UI] ack enabled=${ack.enabled} mode=${ack.mode ?: "UNKNOWN"}",
+                )
+                val probe = runCatching { client.capabilityProbe(expectedEpoch = epoch) }.getOrNull()
                 ack to probe
             }.onSuccess { (ack, probe) ->
+                if (client.currentConnectionEpoch != epoch) return@onSuccess
                 val actualEnabled = probe?.capabilities?.let(::isFallStopEnabled)
                 if (probe?.mode == ProtocolMode.PRIMARY && actualEnabled != null) {
+                    val feedback = if (actualEnabled == enabled) text(R.string.message_sent, actionLabel)
+                        else text(R.string.protection_switch_readback_mismatch)
                     _uiState.update {
                         it.copy(
                             fallStopEnabled = actualEnabled,
@@ -2844,7 +2985,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                             isFallStopSyncInProgress = false,
                             capabilityInfo = probe.capabilities?.let(::formatCapabilities) ?: it.capabilityInfo,
                             protocolMode = probe.mode,
-                            lastAckOrError = text(R.string.message_sent, actionLabel),
+                            lastAckOrError = feedback,
+                            protectionWriteFeedback = feedback,
                         )
                     }
                     appendSystemLog(
@@ -2853,6 +2995,10 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     return@onSuccess
                 }
 
+                val feedback = text(
+                    R.string.message_sent_with_partial_confirmation,
+                    actionLabel,
+                )
                 _uiState.update {
                     it.copy(
                         fallStopEnabled = ack.enabled,
@@ -2865,27 +3011,28 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                             currentMode = it.protocolMode,
                             observedMode = probe?.mode ?: ProtocolMode.PRIMARY,
                         ),
-                        lastAckOrError = text(
-                            R.string.message_sent_with_partial_confirmation,
-                            actionLabel,
-                            probe?.reason ?: text(R.string.fall_stop_capability_sync_soft_failure),
-                        ),
+                        lastAckOrError = feedback,
+                        protectionWriteFeedback = feedback,
                     )
                 }
                 appendSystemLog(
                     "[FALL_STOP_UI] ack_confirmed requested=$enabled applied=${ack.enabled} capability_verify=unavailable mode=${probe?.mode?.name ?: "PRIMARY"} reason=${probe?.reason ?: "UNKNOWN"}",
                 )
             }.onFailure { error ->
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                if (client.currentConnectionEpoch != epoch) return@onFailure
+                val feedback = text(
+                    R.string.message_send_failed,
+                    actionLabel,
+                    error.message ?: text(R.string.common_not_available),
+                )
                 _uiState.update {
                     it.copy(
                         isFallStopSyncInProgress = false,
                         fallStopAckConfirmed = false,
                         fallStopCapabilityVerified = false,
-                        lastAckOrError = text(
-                            R.string.message_send_failed,
-                            actionLabel,
-                            error.message ?: text(R.string.common_not_available),
-                        ),
+                        lastAckOrError = feedback,
+                        protectionWriteFeedback = feedback,
                     )
                 }
             }
@@ -2894,15 +3041,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setLeaveProtectionEnabled(enabled: Boolean) {
         val state = _uiState.value
-        if (!state.isConnected ||
-            state.protocolMode == ProtocolMode.LEGACY ||
-            state.deviceLaserAvailable != true ||
-            !state.leaveProtectionSupported ||
-            state.isLeaveProtectionSyncInProgress
-        ) {
-            return
-        }
+        if (!state.canEditProtectionControls() || !state.leaveProtectionSupported) return
 
+        val epoch = client.currentConnectionEpoch ?: return
         val actionLabel = if (enabled) {
             text(R.string.action_enable_leave_protection)
         } else {
@@ -2912,20 +3053,43 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 isLeaveProtectionSyncInProgress = true,
+                protectionWriteFeedback = null,
                 leaveProtectionAckConfirmed = false,
                 leaveProtectionCapabilityVerified = false,
             )
         }
 
         viewModelScope.launch {
+            if (client.currentConnectionEpoch != epoch) return@launch
             runCatching {
-                val ack = client.setLeaveProtectionAndAwaitAck(enabled)
-                val probe = runCatching { client.capabilityProbe() }.getOrNull()
+                val ack = client.setLeaveProtectionAndAwaitAck(enabled, expectedEpoch = epoch)
+                if (client.currentConnectionEpoch != epoch) return@launch
+                _uiState.update {
+                    it.copy(
+                        leaveProtectionEnabled = ack.enabled,
+                        leaveProtectionSupported = ack.supported,
+                        leaveProtectionStateKnown = true,
+                        leaveProtectionAckConfirmed = true,
+                        leaveProtectionCapabilityVerified = false,
+                        protocolMode = mergeProtocolMode(
+                            currentMode = it.protocolMode,
+                            observedMode = ProtocolMode.PRIMARY,
+                        ),
+                        lastAckOrError = ack.raw,
+                    )
+                }
+                appendSystemLog(
+                    "[LEAVE_PROTECTION_UI] ack enabled=${ack.enabled} supported=${ack.supported} effect=${ack.effect ?: "UNKNOWN"}",
+                )
+                val probe = runCatching { client.capabilityProbe(expectedEpoch = epoch) }.getOrNull()
                 ack to probe
             }.onSuccess { (ack, probe) ->
+                if (client.currentConnectionEpoch != epoch) return@onSuccess
                 val probeCapabilities = probe?.capabilities
                 val actualEnabled = probeCapabilities?.let(::isLeaveProtectionEnabled)
                 if (probe?.mode == ProtocolMode.PRIMARY && actualEnabled != null) {
+                    val feedback = if (actualEnabled == enabled) text(R.string.message_sent, actionLabel)
+                        else text(R.string.protection_switch_readback_mismatch)
                     _uiState.update {
                         it.copy(
                             leaveProtectionEnabled = actualEnabled,
@@ -2937,7 +3101,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                             isLeaveProtectionSyncInProgress = false,
                             capabilityInfo = formatCapabilities(probeCapabilities),
                             protocolMode = probe.mode,
-                            lastAckOrError = text(R.string.message_sent, actionLabel),
+                            lastAckOrError = feedback,
+                            protectionWriteFeedback = feedback,
                         )
                     }
                     appendSystemLog(
@@ -2946,6 +3111,10 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     return@onSuccess
                 }
 
+                val feedback = text(
+                    R.string.message_sent_with_partial_confirmation,
+                    actionLabel,
+                )
                 _uiState.update {
                     it.copy(
                         leaveProtectionEnabled = ack.enabled,
@@ -2959,27 +3128,28 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                             currentMode = it.protocolMode,
                             observedMode = probe?.mode ?: ProtocolMode.PRIMARY,
                         ),
-                        lastAckOrError = text(
-                            R.string.message_sent_with_partial_confirmation,
-                            actionLabel,
-                            probe?.reason ?: text(R.string.leave_protection_capability_sync_soft_failure),
-                        ),
+                        lastAckOrError = feedback,
+                        protectionWriteFeedback = feedback,
                     )
                 }
                 appendSystemLog(
                     "[LEAVE_PROTECTION_UI] ack_confirmed requested=$enabled applied=${ack.enabled} supported=${ack.supported} capability_verify=unavailable effect=${ack.effect ?: "UNKNOWN"} mode=${probe?.mode?.name ?: "PRIMARY"} reason=${probe?.reason ?: "UNKNOWN"}",
                 )
             }.onFailure { error ->
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                if (client.currentConnectionEpoch != epoch) return@onFailure
+                val feedback = text(
+                    R.string.message_send_failed,
+                    actionLabel,
+                    error.message ?: text(R.string.common_not_available),
+                )
                 _uiState.update {
                     it.copy(
                         isLeaveProtectionSyncInProgress = false,
                         leaveProtectionAckConfirmed = false,
                         leaveProtectionCapabilityVerified = false,
-                        lastAckOrError = text(
-                            R.string.message_send_failed,
-                            actionLabel,
-                            error.message ?: text(R.string.common_not_available),
-                        ),
+                        lastAckOrError = feedback,
+                        protectionWriteFeedback = feedback,
                     )
                 }
             }
@@ -3161,6 +3331,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     profileDistanceLastAcceptedAtMs = 0L
                     consecutiveProfileSamples = 0
                     profileEpoch = null
+                    modelDiscovery.retire()
+                    lastConnectionCapabilities = null
                     profileEmptyReadFailedEpoch = null
                     emptyModelRefreshEpoch = null
                     emptyModelQuerySent = false
@@ -3172,7 +3344,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     awaitingCalibrationZeroResult = false
                     awaitingModelWriteResult = false
                     awaitingModelReadback = false
-                    clearPendingDeviceConfigWriteState()
+                    legacyModelWriteJob?.cancel()
                     pendingWriteModelType = null
                     pendingModelReadback = null
                     wavePendingLifecycleStore.clearAll()
@@ -3198,6 +3370,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                                     deviceSensorProfile = null,
                                     deviceConfigGeneration = null,
                                     deviceConfigVerified = false,
+                                    legacyModelConfirmed = false,
+                                    confirmedPlatformModel = null,
+                                    modelReadRetryAvailable = false,
                                     profileRuntimeRefreshPending = false,
                                     emptyModelReadbackPending = false,
                                     emptyModelReadbackNeedsReconnect = false,
@@ -3238,6 +3413,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                                     weightModelClearSupported = null,
                                     deviceConfigStatus = null,
                                     isDeviceConfigWritePending = false,
+                                    protectionWriteFeedback = null,
                                     fallStopEnabled = true,
                                     fallStopStateKnown = false,
                                     fallStopAckConfirmed = false,
@@ -3292,8 +3468,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 if (stamped.epoch != client.currentConnectionEpoch) return@collect
                 val event = stamped.event
                 when (event) {
-                    is Event.DeviceIdentity -> handleDeviceIdentity(event, stamped.epoch)
-                    is Event.ProfileConfigResult -> handleProfileConfigResult(event, stamped.epoch)
+                    is Event.DeviceIdentity -> handleDeviceIdentity(event, stamped.epoch, stamped.lastWrite)
+                    is Event.ProfileConfigResult -> handleProfileConfigResult(event, stamped.epoch, stamped.lastWrite)
                     is Event.ProfileEmptyDistanceResult -> handleProfileEmptyDistanceResult(event, stamped.epoch)
                     is Event.StreamSample -> {
                         if (_uiState.value.deviceConfigVerified &&
@@ -3535,18 +3711,16 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     is Event.Snapshot -> {
+                        if (profileSnapshotRefreshGate.predatesConfirmedSnapshot(stamped.epoch, stamped.lastWrite)) return@collect
                         val previousLaserFaultDialogVisible = _uiState.value.showLaserFaultDialog
-                        val postWriteSnapshot = profileSnapshotRefreshGate.acceptSnapshot(stamped.epoch)
+                        val postWriteSnapshot = profileSnapshotRefreshGate.acceptSnapshot(stamped.epoch, stamped.lastWrite)
                         _uiState.update {
-                            val pendingDeviceConfigStatus = pendingDeviceConfigConfirmationStatus(
-                                observedPlatformModel = event.platformModel,
-                                observedLaserInstalled = event.laserInstalled,
-                            )
                             // During a profile SET/GET transaction, snapshots already in
                             // flight can still describe the previous reader.  Do not let
                             // them overwrite runtime truth until the explicitly requested
                             // post-write snapshot crosses the refresh gate.
-                            val runtimeSnapshotAccepted = !it.profileRuntimeRefreshPending || postWriteSnapshot
+                            val runtimeSnapshotAccepted = (!it.profileRuntimeRefreshPending || postWriteSnapshot) &&
+                                !(it.legacyModelConfirmed && it.isDeviceConfigWritePending)
                             val nextDeviceState = if (runtimeSnapshotAccepted && event.topState != DeviceState.UNKNOWN) {
                                 event.topState
                             } else {
@@ -3571,8 +3745,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                             // its model only during the explicit post-write refresh; a
                             // queued snapshot from before SET must not change the page.
                             val confirmedModel = when {
-                                runtimeSnapshotAccepted && it.deviceConfigVerified && !it.isDeviceConfigWritePending ->
-                                    it.devicePlatformModel
+                                runtimeSnapshotAccepted && !it.isDeviceConfigWritePending -> it.confirmedPlatformModel
                                 postWriteSnapshot -> event.platformModel ?: it.devicePlatformModel
                                 else -> null
                             }
@@ -3605,9 +3778,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                                 deviceState = nextDeviceState,
                                 // Formal DEVICE:GET_CONFIG owns the confirmed model.
                                 // A queued pre-switch SNAPSHOT must not replace it.
-                                devicePlatformModel = if (it.deviceConfigVerified || it.isDeviceConfigWritePending) it.devicePlatformModel
+                                devicePlatformModel = if (it.confirmedPlatformModel != null || it.isDeviceConfigWritePending) it.devicePlatformModel
                                     else event.platformModel ?: it.devicePlatformModel,
-                                deviceLaserInstalled = if (it.deviceConfigVerified || it.isDeviceConfigWritePending) it.deviceLaserInstalled
+                                deviceLaserInstalled = if (it.confirmedPlatformModel != null || it.isDeviceConfigWritePending) it.deviceLaserInstalled
                                     else event.laserInstalled ?: it.deviceLaserInstalled,
                                 deviceLaserAvailable = if (runtimeSnapshotAccepted) event.laserAvailable else it.deviceLaserAvailable,
                                 deviceProtectionDegraded = if (runtimeSnapshotAccepted) event.protectionDegraded else it.deviceProtectionDegraded,
@@ -3637,11 +3810,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                                     runtimeState = nextDeviceState,
                                     waveOutputActive = nextWaveOutputActive,
                                 ),
-                                deviceConfigStatus = pendingDeviceConfigStatus ?: it.deviceConfigStatus,
                                 stableWeight = if (runtimeSnapshotAccepted) event.stableWeightKg ?: it.stableWeight else it.stableWeight,
                                 stableWeightActive = if (runtimeSnapshotAccepted) event.baselineReady ?: it.stableWeightActive else it.stableWeightActive,
-                                isDeviceConfigWritePending = profileConfigTransaction.isPending ||
-                                    profileRecoveryReadPending || deviceConfigWriteTracker.isPending,
                                 leaveProtectionEnabled = snapshotLeaveStopEnabled ?: it.leaveProtectionEnabled,
                                 leaveProtectionSupported = if (snapshotLeaveStopEnabled != null) {
                                     true
@@ -3657,11 +3827,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                                 },
                                 leaveProtectionCapabilityVerified = snapshotLeaveStopEnabled != null ||
                                     it.leaveProtectionCapabilityVerified,
-                                isLeaveProtectionSyncInProgress = if (snapshotLeaveStopEnabled != null) {
-                                    false
-                                } else {
-                                    it.isLeaveProtectionSyncInProgress
-                                },
                             ).syncFormalWaveTruth().syncWaveControlFlags()
                         }.also {
                             reconcileTestSessionWithFormalWaveTruth(
@@ -4054,53 +4219,36 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                    is Event.Capabilities -> _uiState.update { state ->
+                    is Event.Capabilities -> {
+                        handleModelCapabilities(event, stamped.epoch, stamped.lastWrite)
                         val platformModel = platformModelFromCapabilities(event)
-                        val laserInstalled = laserInstalledFromCapabilities(event)
-                        val pendingDeviceConfigStatus = pendingDeviceConfigConfirmationStatus(
-                            observedPlatformModel = platformModel,
-                            observedLaserInstalled = laserInstalled,
-                        )
                         if (platformModel != null && platformModel != PlatformModel.BASE) {
                             preferredLaserPlatformModel = platformModel
                         }
-                        val fallStopEnabled = isFallStopEnabled(event)
-                        val leaveProtectionSupported = isLeaveProtectionSupported(event)
-                        val leaveProtectionEnabled = isLeaveProtectionEnabled(event)
-                        state.copy(
-                            protocolMode = mergeProtocolMode(
-                                currentMode = state.protocolMode,
-                                observedMode = ProtocolMode.PRIMARY,
-                            ),
-                            capabilityInfo = formatCapabilities(event),
-                            // CAP is a bootstrap hint; verified DEVICE:GET_CONFIG
-                            // remains the model authority on the same BLE link.
-                            devicePlatformModel = if (state.deviceConfigVerified || state.isDeviceConfigWritePending) state.devicePlatformModel
-                                else platformModel ?: state.devicePlatformModel,
-                            deviceLaserInstalled = if (state.deviceConfigVerified || state.isDeviceConfigWritePending) state.deviceLaserInstalled
-                                else laserInstalled ?: state.deviceLaserInstalled,
-                            selectedPlatformModel = if (state.deviceConfigVerified || state.isDeviceConfigWritePending) state.selectedPlatformModel
-                                else platformModel ?: state.selectedPlatformModel,
-                            selectedLaserInstalled = if (state.deviceConfigVerified || state.isDeviceConfigWritePending) state.selectedLaserInstalled
-                                else laserInstalled ?: state.selectedLaserInstalled,
-                            motionSamplingModeEnabled = isMotionSamplingModeEnabled(event),
-                            fallStopEnabled = fallStopEnabled ?: state.fallStopEnabled,
-                            fallStopStateKnown = fallStopEnabled != null || state.fallStopStateKnown,
-                            fallStopAckConfirmed = false,
-                            fallStopCapabilityVerified = fallStopEnabled != null,
-                            isFallStopSyncInProgress = false,
-                            leaveProtectionSupported = leaveProtectionSupported ?: state.leaveProtectionSupported,
-                            leaveProtectionEnabled = leaveProtectionEnabled ?: state.leaveProtectionEnabled,
-                            leaveProtectionStateKnown = leaveProtectionEnabled != null ||
-                                state.leaveProtectionStateKnown,
-                            leaveProtectionAckConfirmed = false,
-                            leaveProtectionCapabilityVerified = leaveProtectionSupported != null ||
-                                leaveProtectionEnabled != null,
-                            isLeaveProtectionSyncInProgress = false,
-                            deviceConfigStatus = pendingDeviceConfigStatus ?: state.deviceConfigStatus,
-                            isDeviceConfigWritePending = profileConfigTransaction.isPending ||
-                                profileRecoveryReadPending || deviceConfigWriteTracker.isPending,
-                        )
+                        _uiState.update { state ->
+                            val fallStopEnabled = isFallStopEnabled(event)
+                            val leaveProtectionSupported = isLeaveProtectionSupported(event)
+                            val leaveProtectionEnabled = isLeaveProtectionEnabled(event)
+                            state.copy(
+                                protocolMode = mergeProtocolMode(
+                                    currentMode = state.protocolMode,
+                                    observedMode = ProtocolMode.PRIMARY,
+                                ),
+                                capabilityInfo = formatCapabilities(event),
+                                motionSamplingModeEnabled = isMotionSamplingModeEnabled(event),
+                                fallStopEnabled = fallStopEnabled ?: state.fallStopEnabled,
+                                fallStopStateKnown = fallStopEnabled != null || state.fallStopStateKnown,
+                                fallStopAckConfirmed = false,
+                                fallStopCapabilityVerified = fallStopEnabled != null,
+                                leaveProtectionSupported = leaveProtectionSupported ?: state.leaveProtectionSupported,
+                                leaveProtectionEnabled = leaveProtectionEnabled ?: state.leaveProtectionEnabled,
+                                leaveProtectionStateKnown = leaveProtectionEnabled != null ||
+                                    state.leaveProtectionStateKnown,
+                                leaveProtectionAckConfirmed = false,
+                                leaveProtectionCapabilityVerified = leaveProtectionSupported != null ||
+                                    leaveProtectionEnabled != null,
+                            )
+                        }
                     }
 
                     is Event.StreamSubscription -> {
@@ -4114,44 +4262,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                    is Event.DeviceConfig -> {
-                        if (_uiState.value.deviceIdentity != null && !deviceConfigWriteTracker.isPending) {
-                            appendSystemLog("[DEVICE_CONFIG] ignored_legacy_config_reply raw=${event.raw}")
-                            return@collect
-                        }
-                        val devicePlatformModel = event.platformModel
-                        val eventLaserInstalled = event.laserInstalled
-                        if (devicePlatformModel != null && devicePlatformModel != PlatformModel.BASE) {
-                            preferredLaserPlatformModel = devicePlatformModel
-                        }
-                        val systemLogs = mutableListOf<String>()
-                        val confirmation = deviceConfigWriteTracker.confirmObserved(
-                            observedPlatformModel = devicePlatformModel,
-                            observedLaserInstalled = eventLaserInstalled,
-                        )
-                        val status = confirmation?.let {
-                            clearPendingDeviceConfigWatchdog()
-                            systemLogs += "[DEVICE_CONFIG] write success model=${it.observedPlatformModel.name} laser=${it.observedLaserInstalled}"
-                            pendingDeviceConfigSuccessStatus(
-                                platformModel = it.observedPlatformModel,
-                                laserInstalled = it.observedLaserInstalled,
-                            )
-                        }
-                        _uiState.update {
-                            it.copy(
-                                devicePlatformModel = devicePlatformModel ?: it.devicePlatformModel,
-                                deviceLaserInstalled = eventLaserInstalled ?: it.deviceLaserInstalled,
-                                selectedPlatformModel = devicePlatformModel ?: it.selectedPlatformModel,
-                                selectedLaserInstalled = eventLaserInstalled ?: it.selectedLaserInstalled,
-                                deviceConfigStatus = status ?: it.deviceConfigStatus,
-                                isDeviceConfigWritePending = profileConfigTransaction.isPending ||
-                                    profileRecoveryReadPending || deviceConfigWriteTracker.isPending,
-                                lastAckOrError = event.raw,
-                            )
-                        }
-                        systemLogs.forEach(::appendSystemLog)
-                        refreshCapabilityAndSnapshot()
-                    }
+                    // The legacy SET coroutine waits for this ACK and performs its own CAP readback.
+                    is Event.DeviceConfig -> Unit
 
                     is Event.DegradedStart -> {
                         _uiState.update {
@@ -4163,45 +4275,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    is Event.FallStopProtection -> {
-                        _uiState.update {
-                            it.copy(
-                                fallStopEnabled = event.enabled,
-                                fallStopStateKnown = true,
-                                fallStopAckConfirmed = true,
-                                fallStopCapabilityVerified = false,
-                                protocolMode = mergeProtocolMode(
-                                    currentMode = it.protocolMode,
-                                    observedMode = ProtocolMode.PRIMARY,
-                                ),
-                                lastAckOrError = event.raw,
-                            )
-                        }
-                        appendSystemLog(
-                            "[FALL_STOP_UI] ack enabled=${event.enabled} mode=${event.mode ?: "UNKNOWN"}",
-                        )
-                    }
-
-                    is Event.LeaveProtection -> {
-                        _uiState.update {
-                            it.copy(
-                                leaveProtectionEnabled = event.enabled,
-                                leaveProtectionSupported = event.supported,
-                                leaveProtectionStateKnown = true,
-                                leaveProtectionAckConfirmed = true,
-                                leaveProtectionCapabilityVerified = false,
-                                isLeaveProtectionSyncInProgress = false,
-                                protocolMode = mergeProtocolMode(
-                                    currentMode = it.protocolMode,
-                                    observedMode = ProtocolMode.PRIMARY,
-                                ),
-                                lastAckOrError = event.raw,
-                            )
-                        }
-                        appendSystemLog(
-                            "[LEAVE_PROTECTION_UI] ack enabled=${event.enabled} supported=${event.supported} effect=${event.effect ?: "UNKNOWN"}",
-                        )
-                    }
+                    // Only the write coroutine can confirm the reply to its dispatched request.
+                    is Event.FallStopProtection, is Event.LeaveProtection -> Unit
 
                     is Event.CalibrationZeroResult -> {
                         awaitingCalibrationZeroResult = false
@@ -4353,11 +4428,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             null
                         }
-                        val deviceConfigStatus = deviceConfigWriteTracker.genericAck()?.let {
-                            clearPendingDeviceConfigWatchdog()
-                            systemLogs += "[DEVICE_CONFIG] write generic_ack raw=${event.raw}"
-                            text(R.string.device_config_status_ack_fallback, event.raw)
-                        }
                         _uiState.update {
                             val ackStopTargetState = if (acknowledgedManualStop) {
                                 resolveOptimisticStopState(
@@ -4388,9 +4458,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                                 lastAckOrError = event.raw,
                                 captureStatus = captureStatus ?: nextState.captureStatus,
                                 writeModelStatus = writeModelStatus ?: nextState.writeModelStatus,
-                                deviceConfigStatus = deviceConfigStatus ?: nextState.deviceConfigStatus,
-                                isDeviceConfigWritePending = profileConfigTransaction.isPending ||
-                                    profileRecoveryReadPending || deviceConfigWriteTracker.isPending,
                             ).syncFormalWaveTruth().syncWaveControlFlags()
                         }
                         if (acknowledgedManualStop) {
@@ -4405,6 +4472,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
 
                     is Event.Nack -> {
                         val reason = event.reason.trim()
+                        if (handleModelReadNack(reason, stamped.epoch, stamped.lastWrite)) return@collect
                         cancelPendingWaveStart("NACK:$reason")
                         cancelPendingWaveStop("NACK:$reason")
                         val systemLogs = mutableListOf<String>()
@@ -4441,27 +4509,25 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         } else {
                             null
                         }
-                        val deviceConfigStatus = if (deviceConfigWriteTracker.isPending) {
-                            clearPendingDeviceConfigWriteState()
-                            systemLogs += "[DEVICE_CONFIG] write failure reason=$reason"
-                            text(R.string.device_config_status_failure, formatNackMessage(reason))
-                        } else {
-                            null
-                        }
                         _uiState.update {
                             it.copy(
                                 lastAckOrError = formatNackMessage(reason),
                                 captureStatus = captureStatus ?: it.captureStatus,
                                 writeModelStatus = writeModelStatus ?: it.writeModelStatus,
-                                deviceConfigStatus = deviceConfigStatus ?: it.deviceConfigStatus,
-                                isDeviceConfigWritePending = profileConfigTransaction.isPending ||
-                                    profileRecoveryReadPending || deviceConfigWriteTracker.isPending,
                             )
                         }
                         systemLogs.forEach(::appendSystemLog)
                     }
 
                     is Event.Error -> {
+                        val malformedProfile = event.reason.startsWith("MALFORMED_PROFILE_CONFIG")
+                        if (malformedProfile) modelDiscovery.onProfileEvidence(stamped.epoch)
+                        val identityError = modelDiscovery.stage == DeviceModelDiscovery.Stage.IDENTITY &&
+                            stamped.lastWrite?.line == "DEVICE:IDENTITY?"
+                        if (identityError || modelDiscovery.isConfigReply(stamped.epoch, stamped.lastWrite)) {
+                            failModelRead("设备返回读取错误（${event.reason}），请重新读取")
+                            return@collect
+                        }
                         cancelPendingWaveStart("ERROR:${event.reason}")
                         cancelPendingWaveStop("ERROR:${event.reason}")
                         val systemLogs = mutableListOf<String>()
@@ -4495,13 +4561,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                                 modelType = modelType,
                                 rawReason = event.reason,
                             )
-                        } else {
-                            null
-                        }
-                        val deviceConfigStatus = if (deviceConfigWriteTracker.isPending) {
-                            clearPendingDeviceConfigWriteState()
-                            systemLogs += "[DEVICE_CONFIG] write error reason=${event.reason}"
-                            text(R.string.device_config_status_send_failed, event.reason)
                         } else {
                             null
                         }
@@ -4547,9 +4606,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                                     else -> it.weightModel
                                 },
                                 weightModelClearSupported = if (weightModelClearUnsupported) false else it.weightModelClearSupported,
-                                deviceConfigStatus = deviceConfigStatus ?: it.deviceConfigStatus,
-                                isDeviceConfigWritePending = profileConfigTransaction.isPending ||
-                                    profileRecoveryReadPending || deviceConfigWriteTracker.isPending,
                             )
                         }
                         systemLogs.forEach(::appendSystemLog)
@@ -4711,12 +4767,15 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun sendCommand(command: Command, label: String) {
+        val epoch = client.currentConnectionEpoch ?: return
         viewModelScope.launch {
             runCatching {
-                client.send(command)
+                client.send(command, expectedEpoch = epoch)
             }.onSuccess {
+                if (client.currentConnectionEpoch != epoch) return@onSuccess
                 _uiState.update { it.copy(lastAckOrError = text(R.string.message_sent, label)) }
             }.onFailure { error ->
+                if (client.currentConnectionEpoch != epoch) return@onFailure
                 _uiState.update {
                     it.copy(
                         lastAckOrError = text(
@@ -5451,11 +5510,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun laserInstalledFromCapabilities(capabilities: Event.Capabilities): Boolean? {
-        parseCapabilityBoolean(capabilities.values["LASER_INSTALLED"])?.let { return it }
-        return platformModelFromCapabilities(capabilities)?.let { it != PlatformModel.BASE }
-    }
-
     private fun isMotionSamplingModeEnabled(capabilities: Event.Capabilities): Boolean {
         return parseCapabilityBoolean(capabilities.values["MOTION_SAMPLING_MODE"]) ?: false
     }
@@ -5506,7 +5560,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 val confirmed = ack.enabled && ack.supported && ack.rateHz == DEMO_STREAM_RATE_HZ
                 _uiState.update { it.copy(lastAckOrError = ack.raw,
                     streamSubscriptionConfirmed = confirmed, profileDistanceReady = false) }
-                if (confirmed && _uiState.value.deviceSensorProfile != SensorProfile.NONE) {
+                if (confirmed && _uiState.value.deviceConfigVerified && _uiState.value.deviceSensorProfile != SensorProfile.NONE) {
                     profileDistanceExpiryJob?.cancel()
                     startProfileDistanceExpiryWatchdog(epoch)
                 }
@@ -5549,12 +5603,15 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun probeCapabilitiesWithRetry(source: String): CapabilityResult? {
+    private suspend fun probeCapabilitiesWithRetry(source: String, expectedEpoch: Long): CapabilityResult? {
         delay(CAPABILITY_PROBE_INITIAL_DELAY_MS)
+        if (client.currentConnectionEpoch != expectedEpoch) return null
 
         val firstProbe = runCatching {
-            client.capabilityProbe()
+            client.capabilityProbe(expectedEpoch = expectedEpoch)
         }.onFailure { error ->
+            if (error is CancellationException && error !is TimeoutCancellationException) throw error
+            if (client.currentConnectionEpoch != expectedEpoch) return null
             appendSystemLog(
                 text(
                     R.string.log_capability_probe_failed,
@@ -5563,7 +5620,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             )
         }.getOrNull()
 
-        if (!_uiState.value.isConnected || firstProbe?.mode == ProtocolMode.PRIMARY) {
+        if (client.currentConnectionEpoch != expectedEpoch ||
+            !_uiState.value.isConnected || firstProbe?.mode == ProtocolMode.PRIMARY
+        ) {
             return firstProbe
         }
 
@@ -5572,9 +5631,13 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         )
         delay(CAPABILITY_PROBE_RETRY_DELAY_MS)
 
+        if (client.currentConnectionEpoch != expectedEpoch) return null
+        if (source == "connect" && modelDiscovery.stage != DeviceModelDiscovery.Stage.CAP) return firstProbe
         val retryProbe = runCatching {
-            client.capabilityProbe(timeoutMs = CAPABILITY_PROBE_RETRY_TIMEOUT_MS)
+            client.capabilityProbe(timeoutMs = CAPABILITY_PROBE_RETRY_TIMEOUT_MS, expectedEpoch = expectedEpoch)
         }.onFailure { error ->
+            if (error is CancellationException && error !is TimeoutCancellationException) throw error
+            if (client.currentConnectionEpoch != expectedEpoch) return null
             appendSystemLog(
                 text(
                     R.string.log_capability_probe_failed,
@@ -5586,82 +5649,70 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         return retryProbe ?: firstProbe
     }
 
-    private fun refreshCapabilityAndSnapshot(resubscribeStream: Boolean = false) {
-        if (!_uiState.value.isConnected) return
+    private fun refreshRuntimeAfterProfileWrite() {
         val epoch = client.currentConnectionEpoch ?: return
-        if (resubscribeStream) {
-            // This capability is stable on this link. Restore the firmware's
-            // reset subscription before the slower CAP retry completes.
-            enableDemoRealtimeStreamIfSupported(lastConnectionCapabilities)
-        }
+        // A profile switch resets the device's STREAM subscription.
+        enableDemoRealtimeStreamIfSupported(lastConnectionCapabilities)
         viewModelScope.launch {
-            val probe = probeCapabilitiesWithRetry(source = "refresh")
+            val probe = probeCapabilitiesWithRetry(source = "refresh", expectedEpoch = epoch)
             if (client.currentConnectionEpoch != epoch || !_uiState.value.isConnected) return@launch
             lastConnectionCapabilities = probe?.capabilities ?: lastConnectionCapabilities
-            if (resubscribeStream && !_uiState.value.streamSubscriptionConfirmed) {
+            if (!_uiState.value.streamSubscriptionConfirmed) {
                 enableDemoRealtimeStreamIfSupported(lastConnectionCapabilities)
             }
-
-            // Only a real current-link ACK:CAP can form the receive-order
-            // fence before the requested post-write SNAPSHOT.
-            if (resubscribeStream && profileSnapshotRefreshGate.needsRequestFor(epoch)) {
-                if (probe?.mode == ProtocolMode.PRIMARY && probe.capabilities != null) {
-                    requestProfileSnapshotRefresh(epoch)
-                } else {
-                    appendSystemLog("[DEVICE_CONFIG] post_write_cap_unverified epoch=$epoch")
-                    _uiState.update { it.copy(deviceConfigStatus = "设备能力回读失败；请重新连接确认") }
-                }
-            }
-
-            val nextProtocolMode = mergeProtocolMode(
-                currentMode = _uiState.value.protocolMode,
-                observedMode = probe?.mode,
-            )
-            if (resubscribeStream) return@launch
-            if (shouldAttemptPrimarySnapshotRefresh(nextProtocolMode)) {
-                requestSnapshotRefresh()
-            } else if (_uiState.value.isConnected) {
-                appendSystemLog("[DEVICE_TRUTH] capability probe incomplete during refresh, requesting snapshot fallback")
-                requestSnapshotRefresh(force = true)
+            if (!profileSnapshotRefreshGate.needsRequestFor(epoch)) return@launch
+            if (probe?.mode == ProtocolMode.PRIMARY && probe.capabilities != null) {
+                requestProfileSnapshotRefresh(epoch)
+            } else {
+                appendSystemLog("[DEVICE_CONFIG] post_write_cap_unverified epoch=$epoch")
+                _uiState.update { it.copy(modelReadRetryAvailable = true, deviceConfigStatus = "设备能力读取失败，请重新读取") }
             }
         }
     }
 
     private fun requestProfileSnapshotRefresh(epoch: Long) {
-        if (client.currentConnectionEpoch != epoch || !profileSnapshotRefreshGate.beginRequest(epoch)) return
+        if (client.currentConnectionEpoch != epoch) return
+        val serial = profileSnapshotRefreshGate.beginRequest(epoch) ?: return
         viewModelScope.launch {
-            runCatching { client.send(Command.SnapshotQuery, expectedEpoch = epoch) }
-                .onSuccess {
-                    if (profileSnapshotRefreshGate.requestCompleted(epoch)) {
-                        completeProfileRuntimeRefresh(epoch)
-                    }
+            try {
+                client.sendTracked(Command.SnapshotQuery, expectedEpoch = epoch) { stamp ->
+                    profileSnapshotRefreshGate.onDispatch(epoch, serial, stamp)
                 }
-                .onFailure { error ->
-                    profileSnapshotRefreshGate.requestFailed(epoch)
-                    appendSystemLog("[DEVICE_CONFIG] post_write_snapshot_send_failed reason=${error.message ?: "UNKNOWN"}")
-                    _uiState.update { it.copy(deviceConfigStatus = "设备状态回读失败；请重新连接确认") }
-                }
+            } catch (error: Exception) {
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                if (client.currentConnectionEpoch != epoch || !profileSnapshotRefreshGate.requestFailed(epoch, serial)) return@launch
+                profileConfigTimeoutJob?.cancel()
+                appendSystemLog("[DEVICE_CONFIG] post_write_snapshot_send_failed reason=${error.message ?: "UNKNOWN"}")
+                _uiState.update { it.copy(modelReadRetryAvailable = true, deviceConfigStatus = "设备状态读取失败，请重新读取") }
+            }
         }
     }
 
     private fun completeProfileRuntimeRefresh(epoch: Long) {
         if (client.currentConnectionEpoch != epoch || !_uiState.value.profileRuntimeRefreshPending) return
         profileConfigTimeoutJob?.cancel()
-        _uiState.update { it.copy(profileRuntimeRefreshPending = false) }
-        sendCalibrationGetModel()
+        _uiState.update { state ->
+            val status = if (state.modelReadRetryAvailable || state.deviceConfigStatus == "正在读取设备状态") {
+                state.confirmedPlatformModel?.let { "设备已确认：${it.name}" }
+            } else state.deviceConfigStatus
+            state.copy(profileRuntimeRefreshPending = false, modelReadRetryAvailable = false, deviceConfigStatus = status)
+        }
+        if (_uiState.value.deviceConfigVerified) sendCalibrationGetModel()
     }
 
-    private fun requestSnapshotRefresh(force: Boolean = false) {
+    private fun requestSnapshotRefresh() {
         if (!_uiState.value.isConnected) {
             return
         }
-        if (!force && !shouldAttemptPrimarySnapshotRefresh(_uiState.value.protocolMode)) {
+        if (!shouldAttemptPrimarySnapshotRefresh(_uiState.value.protocolMode)) {
             return
         }
+        val epoch = client.currentConnectionEpoch ?: return
         viewModelScope.launch {
             runCatching {
-                client.send(Command.SnapshotQuery)
+                client.send(Command.SnapshotQuery, expectedEpoch = epoch)
             }.onFailure { error ->
+                if (client.currentConnectionEpoch != epoch) return@onFailure
                 appendSystemLog(
                     text(
                         R.string.device_truth_refresh_failed,
@@ -5670,81 +5721,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
-    }
-
-    private fun scheduleDeviceConfigWriteWatchdog() {
-        pendingDeviceConfigWatchdogJob?.cancel()
-        calibrationCaptureTimeoutJob?.cancel()
-        calibrationZeroTimeoutJob?.cancel()
-        modelWriteTimeoutJob?.cancel()
-        modelReadbackTimeoutJob?.cancel()
-        pendingDeviceConfigWatchdogJob = viewModelScope.launch {
-            delay(DEVICE_CONFIG_WRITE_CONFIRM_REFRESH_DELAY_MS)
-            if (deviceConfigWriteTracker.shouldRefreshConfirmation(_uiState.value.isConnected)) {
-                appendSystemLog("[DEVICE_CONFIG] write awaiting confirmation, refreshing device truth")
-                refreshCapabilityAndSnapshot()
-            }
-
-            delay(DEVICE_CONFIG_WRITE_TIMEOUT_MS - DEVICE_CONFIG_WRITE_CONFIRM_REFRESH_DELAY_MS)
-            if (!deviceConfigWriteTracker.isPending) {
-                pendingDeviceConfigWatchdogJob = null
-                return@launch
-            }
-
-            deviceConfigWriteTracker.timeout()
-            pendingDeviceConfigWatchdogJob = null
-            appendSystemLog("[DEVICE_CONFIG] write timeout waiting for confirmation")
-            _uiState.update {
-                it.copy(
-                    isDeviceConfigWritePending = false,
-                    deviceConfigStatus = text(R.string.device_config_status_timeout),
-                    lastAckOrError = text(R.string.device_config_status_timeout),
-                )
-            }
-        }
-    }
-
-    private fun pendingDeviceConfigSuccessStatus(
-        platformModel: PlatformModel?,
-        laserInstalled: Boolean?,
-    ): String {
-        return text(
-            R.string.device_config_status_success,
-            platformModel?.name ?: text(R.string.common_not_available),
-            if (laserInstalled == true) {
-                text(R.string.device_config_laser_installed)
-            } else {
-                text(R.string.device_config_laser_not_installed)
-            },
-        )
-    }
-
-    private fun pendingDeviceConfigConfirmationStatus(
-        observedPlatformModel: PlatformModel?,
-        observedLaserInstalled: Boolean?,
-    ): String? {
-        val confirmation = deviceConfigWriteTracker.confirmObserved(
-            observedPlatformModel = observedPlatformModel,
-            observedLaserInstalled = observedLaserInstalled,
-        ) ?: return null
-        clearPendingDeviceConfigWatchdog()
-        appendSystemLog(
-            "[DEVICE_CONFIG] write confirmed via device truth model=${confirmation.request.platformModel.name} laser=${confirmation.request.laserInstalled}",
-        )
-        return pendingDeviceConfigSuccessStatus(
-            platformModel = confirmation.observedPlatformModel,
-            laserInstalled = confirmation.observedLaserInstalled,
-        )
-    }
-
-    private fun clearPendingDeviceConfigWriteState() {
-        deviceConfigWriteTracker.clear()
-        clearPendingDeviceConfigWatchdog()
-    }
-
-    private fun clearPendingDeviceConfigWatchdog() {
-        pendingDeviceConfigWatchdogJob?.cancel()
-        pendingDeviceConfigWatchdogJob = null
     }
 
     private fun formatNackMessage(reason: String): String {
@@ -6289,7 +6265,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         streamWatchdogJob?.cancel()
         waveTruthRefreshJob?.cancel()
         liveWaveParamSendJob?.cancel()
-        pendingDeviceConfigWatchdogJob?.cancel()
+        legacyModelWriteJob?.cancel()
         emptyModelReadbackTimeoutJob?.cancel()
         runCatching {
             recordingSession?.let { recorder.stopSession(it) }
@@ -6310,8 +6286,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         private const val DISPLAY_THROTTLE_MS = 125L
         private const val RAW_LOG_PUBLISH_INTERVAL_MS = 200L
         private const val TEST_SESSION_PANEL_PUBLISH_INTERVAL_MS = 200L
-        private const val DEVICE_CONFIG_WRITE_CONFIRM_REFRESH_DELAY_MS = 500L
-        private const val DEVICE_CONFIG_WRITE_TIMEOUT_MS = 3_000L
         private const val CAPABILITY_PROBE_INITIAL_DELAY_MS = 250L
         private const val CAPABILITY_PROBE_RETRY_DELAY_MS = 300L
         private const val CAPABILITY_PROBE_RETRY_TIMEOUT_MS = 2_000L

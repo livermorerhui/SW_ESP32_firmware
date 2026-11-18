@@ -4,14 +4,17 @@ import android.content.Context
 import com.sonicwave.protocol.CapabilityResult
 import com.sonicwave.protocol.Command
 import com.sonicwave.protocol.Event
+import com.sonicwave.protocol.PlatformModel
 import com.sonicwave.protocol.ProtocolCodec
 import com.sonicwave.protocol.ProtocolMode
+import com.sonicwave.transport.BleWriteStamp
 import com.sonicwave.transport.BleScanResult
 import com.sonicwave.transport.BleTransportConfig
 import com.sonicwave.transport.BluetoothGattTransport
 import com.sonicwave.transport.ConnectionState
 import kotlinx.coroutines.CoroutineStart
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +29,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 class SonicWaveClient(
@@ -34,6 +39,13 @@ class SonicWaveClient(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val transport = BluetoothGattTransport(context = context, config = transportConfig)
+    private val commandReplies = TrackedCommandReplies(
+        transport.incomingStampedLines,
+        { currentConnectionEpoch },
+        ::sendTracked,
+    )
+    // CAP has no request ID. Its probe and legacy write/readback share one owner.
+    private val capabilityRequestMutex = Mutex()
 
     val connection: StateFlow<ConnectionState> = transport.connection
     val scanResults: StateFlow<List<BleScanResult>> = transport.scanResults
@@ -41,6 +53,7 @@ class SonicWaveClient(
     val rawLinesWithEpoch = transport.incomingStampedLines
     val rawChunks: SharedFlow<String> = transport.incomingRawChunks
     val transportLogs: SharedFlow<String> = transport.transportLogs
+    val latestWriteSequence: Long get() = transport.latestWrite?.sequence ?: 0L
     val currentConnectionEpoch: Long?
         get() = transport.activeConnectionEpoch
 
@@ -68,7 +81,7 @@ class SonicWaveClient(
                     ) {
                         _mode.value = ProtocolMode.PRIMARY
                     }
-                    _eventsWithEpoch.emit(StampedEvent(incoming.epoch, event))
+                    _eventsWithEpoch.emit(StampedEvent(incoming.epoch, event, incoming.lastWrite))
                     if (currentConnectionEpoch == incoming.epoch) _events.emit(event)
                 }
             }
@@ -96,14 +109,17 @@ class SonicWaveClient(
         transport.disconnect()
     }
 
-    suspend fun send(command: Command, expectedEpoch: Long? = null) {
+    suspend fun send(command: Command, expectedEpoch: Long? = null) =
+        sendTracked(command, expectedEpoch, onDispatch = null)
+
+    suspend fun sendTracked(command: Command, expectedEpoch: Long?, onDispatch: ((BleWriteStamp) -> Unit)?) {
         val effectiveCommand = when (_mode.value) {
             ProtocolMode.LEGACY -> command.toLegacyFallback()
             else -> command
         }
         val line = ProtocolCodec.encode(effectiveCommand)
         _outgoingLines.tryEmit(line)
-        transport.writeLine(line, expectedEpoch = expectedEpoch)
+        transport.writeLine(line, expectedEpoch = expectedEpoch, onDispatch = onDispatch)
     }
 
     private fun requireCurrentConnection(requestEpoch: Long) {
@@ -112,17 +128,40 @@ class SonicWaveClient(
         }
     }
 
-    suspend fun capabilityProbe(timeoutMs: Long = 1_500): CapabilityResult {
-        val requestEpoch = currentConnectionEpoch
+    suspend fun capabilityProbe(
+        timeoutMs: Long = 1_500,
+        expectedEpoch: Long? = currentConnectionEpoch,
+    ): CapabilityResult {
+        val requestEpoch = expectedEpoch
             ?: throw IllegalStateException("BLE 尚未建立当前连接")
+        return capabilityRequestMutex.withLock {
+            requireCurrentConnection(requestEpoch)
+            probeCapabilitiesOnConnection(requestEpoch, timeoutMs)
+        }
+    }
+
+    suspend fun setLegacyPlatformModelAndReadBack(
+        model: PlatformModel,
+        expectedEpoch: Long,
+    ): Event.Capabilities = capabilityRequestMutex.withLock {
+        writeLegacyPlatformModel(
+            model = model,
+            expectedEpoch = expectedEpoch,
+            replies = commandReplies,
+        )
+    }
+
+    private suspend fun probeCapabilitiesOnConnection(requestEpoch: Long, timeoutMs: Long): CapabilityResult {
         _mode.value = ProtocolMode.UNKNOWN
         return coroutineScope {
+            val requestWrite = AtomicReference<BleWriteStamp?>()
             val rawObserved = AtomicBoolean(false)
             val semanticResult = CompletableDeferred<Event?>()
             val collector = launch(start = CoroutineStart.UNDISPATCHED) {
                 transport.incomingStampedLines.collect { incoming ->
                     if (!incoming.isFromCurrentRequest(requestEpoch, currentConnectionEpoch)) return@collect
                     rawObserved.set(true)
+                    if (!incoming.followsWrite(requestWrite.get())) return@collect
                     val event = ProtocolCodec.decode(incoming.line) ?: return@collect
                     if (!semanticResult.isCompleted &&
                         (event is Event.Capabilities ||
@@ -135,9 +174,7 @@ class SonicWaveClient(
             }
 
             try {
-                val line = ProtocolCodec.encode(Command.CapabilityQuery)
-                _outgoingLines.tryEmit(line)
-                transport.writeLine(line, expectedEpoch = requestEpoch)
+                sendTracked(Command.CapabilityQuery, requestEpoch, requestWrite::set)
 
                 val semanticEvent = withTimeoutOrNull(timeoutMs) { semanticResult.await() }
                 requireCurrentConnection(requestEpoch)
@@ -191,99 +228,23 @@ class SonicWaveClient(
     suspend fun setFallStopProtectionAndAwaitAck(
         enabled: Boolean,
         timeoutMs: Long = 1_500,
-    ): Event.FallStopProtection = coroutineScope {
-        val requestEpoch = currentConnectionEpoch
-            ?: throw IllegalStateException("BLE 尚未建立当前连接")
-        val semanticResult = CompletableDeferred<Event?>()
-        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
-            transport.incomingStampedLines.collect { incoming ->
-                if (!incoming.isFromCurrentRequest(requestEpoch, currentConnectionEpoch)) return@collect
-                val event = ProtocolCodec.decode(incoming.line) ?: return@collect
-                if (event is Event.FallStopProtection && event.enabled != enabled) return@collect
-                if (!semanticResult.isCompleted &&
-                    (event is Event.FallStopProtection ||
-                        event is Event.Nack ||
-                        event is Event.Error)
-                ) {
-                    semanticResult.complete(event)
-                }
-            }
-        }
-
-        try {
-            send(Command.FallStopProtectionSet(enabled), expectedEpoch = requestEpoch)
-            val event = withTimeoutOrNull(timeoutMs) { semanticResult.await() }
-            requireCurrentConnection(requestEpoch)
-            when (event) {
-                is Event.FallStopProtection -> {
-                    _mode.value = ProtocolMode.PRIMARY
-                    event
-                }
-
-                is Event.Nack -> {
-                    throw IllegalStateException("FALL_STOP 收到 NACK:${event.reason}")
-                }
-
-                is Event.Error -> {
-                    throw IllegalStateException("FALL_STOP 收到 ERR:${event.reason}")
-                }
-
-                else -> {
-                    throw IllegalStateException("FALL_STOP 在 ${timeoutMs}ms 内未收到设备确认")
-                }
-            }
-        } finally {
-            collector.cancel()
-        }
+        expectedEpoch: Long? = currentConnectionEpoch,
+    ): Event.FallStopProtection {
+        val epoch = expectedEpoch ?: throw IllegalStateException("BLE 尚未建立当前连接")
+        val result = commandReplies.setFallStop(enabled, epoch, timeoutMs)
+        _mode.value = ProtocolMode.PRIMARY
+        return result
     }
 
     suspend fun setLeaveProtectionAndAwaitAck(
         enabled: Boolean,
         timeoutMs: Long = 1_500,
-    ): Event.LeaveProtection = coroutineScope {
-        val requestEpoch = currentConnectionEpoch
-            ?: throw IllegalStateException("BLE 尚未建立当前连接")
-        val semanticResult = CompletableDeferred<Event?>()
-        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
-            transport.incomingStampedLines.collect { incoming ->
-                if (!incoming.isFromCurrentRequest(requestEpoch, currentConnectionEpoch)) return@collect
-                val event = ProtocolCodec.decode(incoming.line) ?: return@collect
-                if (event is Event.LeaveProtection && event.enabled != enabled) return@collect
-                if (!semanticResult.isCompleted &&
-                    (event is Event.LeaveProtection ||
-                        event is Event.Nack ||
-                        event is Event.Error)
-                ) {
-                    semanticResult.complete(event)
-                }
-            }
-        }
-
-        try {
-            send(Command.LeaveProtectionSet(enabled), expectedEpoch = requestEpoch)
-            val event = withTimeoutOrNull(timeoutMs) { semanticResult.await() }
-            requireCurrentConnection(requestEpoch)
-            when (event) {
-                is Event.LeaveProtection -> {
-                    _mode.value = ProtocolMode.PRIMARY
-                    event
-                }
-
-                is Event.Nack -> {
-                    throw IllegalStateException("LEAVE_PROTECTION 收到 NACK:${event.reason}")
-                }
-
-                is Event.Error -> {
-                    throw IllegalStateException("LEAVE_PROTECTION 收到 ERR:${event.reason}")
-                }
-
-                else -> {
-                    throw IllegalStateException("LEAVE_PROTECTION 在 ${timeoutMs}ms 内未收到设备确认")
-                }
-            }
-        } finally {
-            collector.cancel()
-        }
+        expectedEpoch: Long? = currentConnectionEpoch,
+    ): Event.LeaveProtection {
+        val epoch = expectedEpoch ?: throw IllegalStateException("BLE 尚未建立当前连接")
+        val result = commandReplies.setLeaveProtection(enabled, epoch, timeoutMs)
+        _mode.value = ProtocolMode.PRIMARY
+        return result
     }
 
     suspend fun setStreamSubscriptionAndAwaitAck(

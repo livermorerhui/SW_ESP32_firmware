@@ -3,6 +3,7 @@ package com.sonicwave.demo
 import com.sonicwave.protocol.Event
 import com.sonicwave.protocol.PlatformModel
 import com.sonicwave.protocol.SensorProfile
+import com.sonicwave.transport.BleWriteStamp
 
 internal data class ProfileConfigConfirmation(
     val platformModel: PlatformModel,
@@ -108,62 +109,57 @@ internal class ProfileStreamSubscriptionGate {
     }
 }
 
-/** A profile write must wait for a SNAPSHOT requested after independent GET. */
+/** Only a notification received after dispatch of this specific SNAPSHOT? can
+ * restore runtime truth. A device reply may precede the Android write callback. */
 internal class ProfileSnapshotRefreshGate {
-    private enum class Phase { UNREQUESTED, SENDING, AWAITING_RESPONSE }
-
     private var pendingEpoch: Long? = null
-    private var phase = Phase.UNREQUESTED
-    private var snapshotSeenDuringSend = false
+    private var nextSerial = 0L
+    private var request: Long? = null
+    private var dispatched: BleWriteStamp? = null
+    private var confirmedEpoch: Long? = null
+    private var confirmedSequence = 0L
 
     fun arm(connectionEpoch: Long) {
         require(connectionEpoch > 0)
         pendingEpoch = connectionEpoch
-        phase = Phase.UNREQUESTED
-        snapshotSeenDuringSend = false
+        request = null
+        dispatched = null
     }
 
-    fun beginRequest(connectionEpoch: Long): Boolean {
-        if (!needsRequestFor(connectionEpoch)) return false
-        phase = Phase.SENDING
+    fun needsRequestFor(connectionEpoch: Long): Boolean = pendingEpoch == connectionEpoch && request == null
+
+    fun beginRequest(connectionEpoch: Long): Long? {
+        if (!needsRequestFor(connectionEpoch)) return null
+        return (++nextSerial).also { request = it }
+    }
+
+    fun onDispatch(connectionEpoch: Long, serial: Long, stamp: BleWriteStamp) {
+        if (pendingEpoch == connectionEpoch && request == serial && stamp.line == "SNAPSHOT?") dispatched = stamp
+    }
+
+    fun requestFailed(connectionEpoch: Long, serial: Long): Boolean {
+        if (pendingEpoch != connectionEpoch || request != serial) return false
+        arm(connectionEpoch)
         return true
     }
 
-    fun needsRequestFor(connectionEpoch: Long): Boolean =
-        pendingEpoch == connectionEpoch && phase == Phase.UNREQUESTED
-
-    /** Returns true when the reply arrived before the GATT write returned. */
-    fun requestCompleted(connectionEpoch: Long): Boolean {
-        if (pendingEpoch != connectionEpoch || phase != Phase.SENDING) return false
-        if (snapshotSeenDuringSend) {
-            retire()
-            return true
-        }
-        phase = Phase.AWAITING_RESPONSE
-        return false
-    }
-
-    fun requestFailed(connectionEpoch: Long) {
-        if (pendingEpoch != connectionEpoch || phase != Phase.SENDING) return
-        phase = Phase.UNREQUESTED
-        snapshotSeenDuringSend = false
-    }
-
-    fun acceptSnapshot(connectionEpoch: Long): Boolean {
-        if (pendingEpoch != connectionEpoch) return false
-        if (phase == Phase.SENDING) {
-            snapshotSeenDuringSend = true
-            return false
-        }
-        if (phase != Phase.AWAITING_RESPONSE) return false
+    fun acceptSnapshot(connectionEpoch: Long, stamp: BleWriteStamp?): Boolean {
+        if (stamp == null || pendingEpoch != connectionEpoch || stamp != dispatched) return false
         retire()
+        confirmedEpoch = connectionEpoch
+        confirmedSequence = stamp.sequence
         return true
     }
+
+    fun predatesConfirmedSnapshot(connectionEpoch: Long, stamp: BleWriteStamp?): Boolean =
+        confirmedEpoch == connectionEpoch && (stamp?.sequence ?: 0L) < confirmedSequence
 
     fun retire() {
         pendingEpoch = null
-        phase = Phase.UNREQUESTED
-        snapshotSeenDuringSend = false
+        request = null
+        dispatched = null
+        confirmedEpoch = null
+        confirmedSequence = 0L
     }
 }
 

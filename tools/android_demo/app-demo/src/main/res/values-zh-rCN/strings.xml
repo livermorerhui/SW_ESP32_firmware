@@ -81,6 +81,22 @@
     <string name="device_profile_consistency_hint">一致性规则：选 Base 会写入 platform_model=BASE 且 laser_installed=0；选 Plus 会写入 platform_model=PLUS 且 laser_installed=1。</string>
     <string name="device_profile_write">确认</string>
     <string name="device_profile_write_pending">确认中…</string>
+    <string name="device_model_write_pending">正在设置 %1$s，等待设备确认。</string>
+    <string name="device_model_readback_failed">未能确认型号，请重新读取。</string>
+    <string name="device_model_confirmed">设备已确认型号为 %1$s。</string>
+    <string name="protection_state_unknown">当前状态未知</string>
+    <string name="protection_enable">开启</string>
+    <string name="protection_disable">关闭</string>
+    <string name="protection_switch_readback_mismatch">设备读回的保护开关状态与所选设置不一致。</string>
+    <string name="device_model_reading">正在读取设备型号…</string>
+    <string name="device_model_retry_state">重新读取运行状态</string>
+    <string name="device_model_retry_read">重新读取型号</string>
+    <string name="device_model_running">请先停止律动，再修改型号。</string>
+    <string name="device_model_fault">请先解除设备故障，再修改型号。</string>
+    <string name="device_model_state_unknown">尚未读到设备运行状态，暂时不能修改型号。</string>
+    <string name="protection_laser_unavailable">设备报告激光不可用，暂时不能修改保护开关。</string>
+    <string name="protection_laser_unknown">尚未读到激光状态，暂时不能修改保护开关。</string>
+    <string name="device_plus_legacy_settings">此固件不支持设置激光型号和空载距离。</string>
     <string name="device_profile_waiting_for_device">正在核对这台设备的身份和已保存设置。确认前不能修改。</string>
     <string name="section_sensor_profile">激光传感器</string>
     <string name="sensor_profile_current">设备当前传感器：%1$s</string>
@@ -92,14 +108,6 @@
     <string name="sensor_profile_distance_ready">已正常读取所选传感器的实时距离。</string>
     <string name="sensor_profile_distance_pending">正在等待所选传感器的有效实时距离。</string>
     <string name="sensor_profile_distance_fault">未正常读取所选传感器的实时距离，请检查连接和传感器设置。</string>
-    <string name="device_config_laser_installed">已安装激光</string>
-    <string name="device_config_laser_not_installed">无激光</string>
-    <string name="device_config_status_pending">正在写入 platform_model=%1$s，%2$s…</string>
-    <string name="device_config_status_success">写入成功：platform_model=%1$s，%2$s。</string>
-    <string name="device_config_status_failure">写入失败：%1$s</string>
-    <string name="device_config_status_send_failed">发送后未完成写入：%1$s</string>
-    <string name="device_config_status_ack_fallback">设备返回了通用 ACK：%1$s</string>
-    <string name="device_config_status_timeout">等待设备画像确认超时，请重试。</string>
     <string name="device_config_status_conflict">当前型号与 laser_installed 组合不受支持。BASE 不能带激光，PLUS/PRO/ULTRA 需要 laser_installed=1。</string>
     <string name="device_config_status_requires_primary">设备画像写入需要 primary 协议连接。</string>
     <string name="section_empty_distance">空载距离</string>
@@ -597,12 +605,10 @@
     <string name="capture_status_invalid_reference">录点失败：参考重量无效，请检查输入值。</string>
     <string name="capture_status_generic_failure">录点失败：%1$s</string>
     <string name="message_sent">已发送：%1$s</string>
-    <string name="message_sent_with_partial_confirmation">已发送且设备已确认（%1$s），但能力回读暂不可用：%2$s</string>
+    <string name="message_sent_with_partial_confirmation">设备已确认“%1$s”。本次未单独读回开关值。</string>
     <string name="message_sent_wave_start_bundle">已发送：WAVE:SET 后接 WAVE:START</string>
     <string name="message_wave_stop_fallback_success">WAVE:STOP 不支持，已回退发送 E:0</string>
     <string name="message_send_failed">发送失败（%1$s）：%2$s</string>
-    <string name="fall_stop_capability_sync_soft_failure">摔倒停波保护能力回读暂不可用</string>
-    <string name="leave_protection_capability_sync_soft_failure">律动离开能力回读暂不可用</string>
     <string name="warning_no_stream_data">未收到正式 measurement plane 样本（请确认已开启通知且固件在发送）</string>
     <string name="recording_started">正在录制到 %1$s</string>
     <string name="recording_failed">录制失败：%1$s</string>
@@ -626,8 +632,10 @@
     <string name="log_notify_failed">Notify 开启失败：%1$s</string>
     <string name="log_capability_probe_failed">协议能力探测失败：%1$s</string>
     <string name="log_capability_probe_result">协议能力探测结果：%1$s</string>
-    <string name="log_canonical_protocol_confirmed">已确认 canonical 协议</string>
     <string name="log_recording_started">开始录制：%1$s</string>
     <string name="log_transport_disconnect_safety">观察到传输断开：%1$s</string>
     <string name="log_wave_stop_fallback">设备对 WAVE:STOP 返回 UNSUPPORTED，回退发送 E:0。</string>
+    <string name="laser_fault_dialog_title">激光故障</string>
+    <string name="laser_fault_dialog_message">Plus 激光未设置或当前不可用。保护开关不可设置；开始按钮是否可用由 ESP32 判断。</string>
+    <string name="laser_fault_dialog_ack">知道了</string>
 </resources>

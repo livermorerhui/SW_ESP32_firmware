@@ -63,6 +63,9 @@ class BluetoothGattTransport(
 
     private val connectMutex = Mutex()
     private val writeMutex = Mutex()
+    @Volatile
+    var latestWrite: BleWriteStamp? = null
+        private set
 
     private var scanner: BluetoothLeScanner? = null
     private var scanCallback: ScanCallback? = null
@@ -85,10 +88,20 @@ class BluetoothGattTransport(
     val activeConnectionEpoch: Long?
         get() = connectionEpochGate.activeEpoch()
     private val lineFramer = NotifyLineFramer()
+    private val notifyLines = NotifyLineQueue()
     private val notifySetupLock = Any()
 
     @Volatile
     private var notifySetupStarted = false
+
+    init {
+        scope.launch {
+            notifyLines.publishCurrent(connectionEpochGate::accepts) { line ->
+                _incomingStampedLines.emit(line)
+                if (connectionEpochGate.accepts(line.epoch)) _incomingLines.emit(line.line)
+            }
+        }
+    }
 
     private fun withCurrentGatt(epoch: Long, callbackGatt: BluetoothGatt, block: () -> Unit) {
         connectionEpochGate.withCurrent(epoch) {
@@ -373,6 +386,7 @@ class BluetoothGattTransport(
         line: String,
         timeoutMs: Long = config.writeTimeoutMs,
         expectedEpoch: Long? = null,
+        onDispatch: ((BleWriteStamp) -> Unit)? = null,
     ) {
         writeMutex.withLock {
             if (_connection.value !is ConnectionState.Connected) {
@@ -391,6 +405,9 @@ class BluetoothGattTransport(
 
             try {
                 val issueWrite = {
+                    val stamp = BleWriteStamp((latestWrite?.sequence ?: 0L) + 1, line)
+                    latestWrite = stamp
+                    onDispatch?.invoke(stamp)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                         targetGatt.writeCharacteristic(rx, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
                             BluetoothStatusCodes.SUCCESS
@@ -410,6 +427,12 @@ class BluetoothGattTransport(
                         ?: throw IllegalStateException("BLE 连接已变化")
                 }
                 if (!ok) throw IllegalStateException("写入调用失败")
+                // These low-frequency configuration commands pair with the existing RX lines in logcat.
+                if (line == "CAP?" || line == "DEVICE:GET_CONFIG" || line == "DEVICE:IDENTITY?" ||
+                    line.startsWith("DEVICE:SET_CONFIG ")
+                ) {
+                    Log.d(TAG, "TX issued seq=${latestWrite?.sequence} line=$line")
+                }
 
                 withTimeout(timeoutMs) {
                     deferred.await()
@@ -488,6 +511,7 @@ class BluetoothGattTransport(
             notifySetupStarted = false
         }
         lineFramer.clear()
+        notifyLines.clear()
     }
 
     private fun failConnection(message: String) {
@@ -498,6 +522,7 @@ class BluetoothGattTransport(
     private fun handleNotifyBytes(bytes: ByteArray?, epoch: Long) {
         if (bytes == null || bytes.isEmpty() || !connectionEpochGate.accepts(epoch)) return
 
+        val observedWrite = latestWrite
         val chunk = bytes.toString(StandardCharsets.UTF_8)
         val chunkForLog = escapeForLog(chunk)
         Log.d(TAG, "RX chunk len=${bytes.size} payload=$chunkForLog")
@@ -505,15 +530,17 @@ class BluetoothGattTransport(
             if (connectionEpochGate.accepts(epoch)) _incomingRawChunks.emit(chunkForLog)
         }
 
-        val completeLines = connectionEpochGate.withCurrent(epoch) {
-            lineFramer.append(chunk)
-        } ?: return
-        completeLines.forEach { line ->
-            Log.d(TAG, "RX line emitted=${escapeForLog(line)}")
-            scope.launch {
-                if (!connectionEpochGate.accepts(epoch)) return@launch
-                _incomingStampedLines.emit(StampedBleLine(epoch, line))
-                if (connectionEpochGate.accepts(epoch)) _incomingLines.emit(line)
+        // withCurrentGatt serializes callbacks with writes and epoch changes.
+        for (line in lineFramer.append(chunk, epoch, observedWrite)) {
+            Log.d(TAG, "RX line emitted=${escapeForLog(line.line)}")
+            if (!notifyLines.offer(line)) {
+                val reason = "蓝牙通知缓冲已满，请重新连接"
+                emitSystemLog(reason)
+                writeDeferred?.completeExceptionally(IllegalStateException(reason))
+                failConnection(reason)
+                gatt?.let(::closeGatt)
+                clearConnectionRefs()
+                return
             }
         }
     }
