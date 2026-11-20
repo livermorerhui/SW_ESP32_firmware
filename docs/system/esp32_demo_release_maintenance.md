@@ -15,7 +15,7 @@ Owner：ESP32 与 Demo APP 维护者。
 | Demo 连接新旧设备、修改 Base/Plus、设置 Plus 参数 | [型号兼容施工蓝图与验收](demo_model_compatibility.md) |
 | 型号与开始就绪 | [自主判断施工蓝图](esp32_demo_start_ready_independent_judgment施工蓝图.md)、[开始就绪合同](../start-readiness-contract.md) |
 | Demo 操作和实现 | [Demo README](../../tools/android_demo/README.md)、[工程控制台说明](demo_app_engineering_console.md) |
-| Base / Plus 持久化与旧镜像升级 | [DeviceConfigStore](../../src/modules/laser/DeviceConfigStore.cpp)、[LaserModule](../../src/modules/laser/LaserModule.cpp) |
+| Base / Plus 持久化与旧镜像升级 | [1.1.5 产品配置和迁移](../../src/modules/laser/ProductConfigStore.cpp)、[旧槽格式](../../src/modules/laser/DeviceConfigStore.cpp)、[运行态](../../src/modules/laser/LaserModule.cpp) |
 | 默认 Upload / 1.1.3 / 工厂与 OTA 同源 | [产品构建说明](product_build_and_factory_export.md)、[SW 发布合同](../../../SW/docs/system/firmware-release/esp32-unified-upload-factory-contract.md) |
 | 日志是否真的通过 | [专项采集说明](../../../SW/docs/system/Demo%20APP与ESP32开始就绪验收采集说明.md) |
 | 整段成功、失败与 AI 候选 | [整段复盘](../../../SW/reports/2026-10-25-esp32-demo-factory-dialogue-retrospective.md)、[AI 资料卡](../../../SW/docs/system/native-translation-toolkit/model-assets/retrospectives/esp32-demo-factory-20261025.md) |

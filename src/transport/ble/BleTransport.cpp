@@ -1163,11 +1163,12 @@ bool BleTransport::enqueueTxLine(const String& s) {
   return enqueueTxLineRaw(s.c_str());
 }
 
-bool BleTransport::enqueueTxLineRaw(const char* s) {
+bool BleTransport::enqueueTxLineRaw(const char* s, uint32_t sourceSessionId) {
   if (!txControlQueue || !s) return false;
 
   TxMsg msg{};
   msg.priority = TxMsg::Priority::CONTROL;
+  msg.sourceSessionId = sourceSessionId;
   strlcpy(msg.line, s, sizeof(msg.line));
   msg.enqueuedAtMs = millis();
   const bool ok = xQueueSend(txControlQueue, &msg, pdMS_TO_TICKS(10)) == pdTRUE;
@@ -1196,7 +1197,7 @@ bool BleTransport::enqueueStreamTxLineRaw(const char* s) {
   strlcpy(msg.line, s, sizeof(msg.line));
   msg.enqueuedAtMs = millis();
   msg.streamGeneration = streamGeneration.load(std::memory_order_acquire);
-  msg.streamSessionId = sessionId;
+  msg.sourceSessionId = sessionId;
 
   if (uxQueueMessagesWaiting(txStreamQueue) > 0) {
     txStreamReplaceCount += 1;
@@ -1448,30 +1449,30 @@ void BleTransport::logTxPressureSnapshot(const char* reason, uint32_t nowMs, boo
       static_cast<unsigned long>(lifecycleControlDropCount));
 }
 
-bool BleTransport::tryHandleDirectQuery(const String& s) {
+bool BleTransport::tryHandleDirectQuery(const String& s, uint32_t sourceSessionId) {
   if (!ProtocolSupport::isSnapshotQuery(s)) {
     return false;
   }
 
   const PlatformSnapshotOwner* snapshotOwner = platformSnapshotOwner;
   if (!snapshotOwner) {
-    if (!enqueueTxLineRaw("NACK:BUSY")) {
+    if (!enqueueTxLineRaw("NACK:BUSY", sourceSessionId)) {
       noteTxEnqueueFailure(TxFrameClass::NACK, "snapshot_busy_nack", "NACK:BUSY");
     }
     return true;
   }
 
   const String snapshot = EventEncoder::encodeSnapshot(snapshotOwner->snapshot());
-  if (!enqueueTxLine(snapshot)) {
+  if (!enqueueTxLineRaw(snapshot.c_str(), sourceSessionId)) {
     noteTxEnqueueFailure(TxFrameClass::SNAPSHOT, "snapshot_query", "SNAPSHOT");
-    if (!enqueueTxLineRaw("NACK:BUSY")) {
+    if (!enqueueTxLineRaw("NACK:BUSY", sourceSessionId)) {
       noteTxEnqueueFailure(TxFrameClass::NACK, "snapshot_fallback_nack", "NACK:BUSY");
     }
   }
   return true;
 }
 
-void BleTransport::sendLineNow(const char* s) {
+void BleTransport::sendLineNow(const char* s, uint32_t sourceSessionId) {
   if (!s) return;
 
   String framed = s;
@@ -1527,6 +1528,10 @@ void BleTransport::sendLineNow(const char* s) {
 
   size_t offset = 0;
   while (offset < framedLen) {
+    if (sourceSessionId && sourceSessionId != sessionId) {
+      noteTxSendSkipped(frameClass, "stale_reply_session", s);
+      return;
+    }
     if (!deviceConnected || !pTx) {
       noteTxSendSkipped(frameClass, "notify_fragment_interrupted", s);
       return;
@@ -1584,6 +1589,8 @@ bool BleTransport::businessCommandBlockedByOta(const String& s) const {
       s.startsWith("DEBUG:FALL_STOP") ||
       s.startsWith("SAFETY:") ||
       s.startsWith("DEVICE:SET_CONFIG") ||
+      s.startsWith("DEVICE:SET_MODEL") ||
+      s.equalsIgnoreCase("DEVICE:RESET_MODEL") ||
       s.startsWith("CAL:") ||
       s.startsWith("EMPTY:SET") ||
       s.equalsIgnoreCase("EMPTY:SET_CURRENT") ||
@@ -1689,12 +1696,12 @@ void BleTransport::controlTaskLoop() {
                     static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
     }
     if (businessCommandBlockedByOta(in)) {
-      if (!enqueueTxLineRaw("NACK:BUSY_OTA")) {
+      if (!enqueueTxLineRaw("NACK:BUSY_OTA", msg.sessionId)) {
         noteTxEnqueueFailure(TxFrameClass::NACK, "ota_busy_nack", "NACK:BUSY_OTA");
       }
       continue;
     }
-    if (tryHandleDirectQuery(in)) {
+    if (tryHandleDirectQuery(in, msg.sessionId)) {
       continue;
     }
 
@@ -1702,7 +1709,7 @@ void BleTransport::controlTaskLoop() {
     String err;
     if (!CommandDecoder::decode(in, cmd, err)) {
       const String nack = "NACK:" + err;
-      if (!enqueueTxLine(nack)) {
+      if (!enqueueTxLineRaw(nack.c_str(), msg.sessionId)) {
         noteTxEnqueueFailure(TxFrameClass::NACK, "parse_nack", nack.c_str());
       }
       continue;
@@ -1718,14 +1725,14 @@ void BleTransport::controlTaskLoop() {
 
     String ack;
     if (!bus) {
-      if (!enqueueTxLineRaw("NACK:BUSY")) {
+      if (!enqueueTxLineRaw("NACK:BUSY", msg.sessionId)) {
         noteTxEnqueueFailure(TxFrameClass::NACK, "bus_busy_nack", "NACK:BUSY");
       }
       continue;
     }
 
     bus->dispatch(cmd, ack);
-    if (!enqueueTxLine(ack)) {
+    if (!enqueueTxLineRaw(ack.c_str(), msg.sessionId)) {
       noteTxEnqueueFailure(classifyTxLine(ack.c_str()), "command_ack", ack.c_str());
     }
     if (profileConfigWrite) {
@@ -1790,13 +1797,17 @@ void BleTransport::txTaskLoop() {
     }
 
     while (xQueueReceive(txControlQueue, &msg, 0) == pdTRUE) {
+      if (msg.sourceSessionId && msg.sourceSessionId != sessionId) {
+        noteTxSendSkipped(classifyTxLine(msg.line), "stale_reply_session", msg.line);
+        continue;
+      }
       const uint32_t latencyMs = millis() - msg.enqueuedAtMs;
       if (latencyMs > kControlLatencyWarnMs) {
         SW_VERBOSE_SERIAL_PRINTF("[BLE TX] queue=control latency_ms=%lu line=%s\n",
                       static_cast<unsigned long>(latencyMs),
                       msg.line);
       }
-      sendLineNow(msg.line);
+      sendLineNow(msg.line, msg.sourceSessionId);
       if (controlBurstSinceStream < UINT8_MAX) {
         controlBurstSinceStream += 1;
       }
@@ -1809,7 +1820,7 @@ void BleTransport::txTaskLoop() {
     if (xQueueReceive(txStreamQueue, &msg, 0) == pdTRUE) {
       const uint32_t nowMs = millis();
       if (msg.streamGeneration != streamGeneration.load(std::memory_order_acquire) ||
-          msg.streamSessionId != sessionId) {
+          msg.sourceSessionId != sessionId) {
         noteTxSendSkipped(TxFrameClass::STREAM_EVENT, "stale_profile_or_session", msg.line);
         continue;
       }
@@ -1826,8 +1837,8 @@ void BleTransport::txTaskLoop() {
         xSemaphoreTake(streamSendMutex, portMAX_DELAY);
       }
       if (msg.streamGeneration == streamGeneration.load(std::memory_order_acquire) &&
-          msg.streamSessionId == sessionId) {
-        sendLineNow(msg.line);
+          msg.sourceSessionId == sessionId) {
+        sendLineNow(msg.line, msg.sourceSessionId);
       } else {
         noteTxSendSkipped(TxFrameClass::STREAM_EVENT, "stale_profile_or_session", msg.line);
       }

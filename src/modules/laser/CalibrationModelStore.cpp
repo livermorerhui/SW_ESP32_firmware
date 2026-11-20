@@ -359,7 +359,7 @@ uint32_t CalibrationModelStore::emptyDistanceCrc(
   return hash;
 }
 
-bool CalibrationModelStore::isModelFinite(const CalibrationModel& model) const {
+bool CalibrationModelStore::isModelFinite(const CalibrationModel& model) {
   const uint8_t type = static_cast<uint8_t>(model.type);
   if (type != static_cast<uint8_t>(CalibrationModelType::LINEAR) &&
       type != static_cast<uint8_t>(CalibrationModelType::QUADRATIC)) {
@@ -373,7 +373,7 @@ bool CalibrationModelStore::isModelFinite(const CalibrationModel& model) const {
   return true;
 }
 
-bool CalibrationModelStore::isModelMonotonic(const CalibrationModel& model) const {
+bool CalibrationModelStore::isModelMonotonic(const CalibrationModel& model) {
   return isModelMonotonic(
       model,
       LASER_VALID_RUNTIME_DISTANCE_MIN,
@@ -383,7 +383,7 @@ bool CalibrationModelStore::isModelMonotonic(const CalibrationModel& model) cons
 bool CalibrationModelStore::isModelMonotonic(
     const CalibrationModel& model,
     float minDistance,
-    float maxDistance) const {
+    float maxDistance) {
   const float xMin = minDistance - model.referenceDistance;
   const float xMax = maxDistance - model.referenceDistance;
   const float kSlopeTolerance = 0.0001f;

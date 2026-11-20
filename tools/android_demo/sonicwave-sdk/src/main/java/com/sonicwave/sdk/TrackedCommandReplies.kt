@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withTimeoutOrNull
 
+internal class DeviceCommandRejected(val reasonCode: String) : IllegalStateException("设备拒绝了命令：$reasonCode")
+
 /** Matches replies to the connection and the exact command dispatched by the GATT writer. */
 internal class TrackedCommandReplies(
     private val incoming: SharedFlow<StampedBleLine>,
@@ -37,6 +39,7 @@ internal class TrackedCommandReplies(
         expectedEpoch: Long,
         timeoutMs: Long,
         timeoutMessage: String,
+        acceptsFailure: (Event) -> Boolean = { true },
         select: (Event) -> T?,
     ): T = supervisorScope {
         requireCurrentConnection(expectedEpoch)
@@ -49,8 +52,8 @@ internal class TrackedCommandReplies(
                 ) return@mapNotNull null
                 when (val event = ProtocolCodec.decode(line.line)) {
                     null -> null
-                    is Event.Nack -> error("设备拒绝了命令：${event.reason}")
-                    is Event.Error -> error("设备报告错误：${event.reason}")
+                    is Event.Nack -> if (acceptsFailure(event)) throw DeviceCommandRejected(event.reason) else null
+                    is Event.Error -> if (acceptsFailure(event)) error("设备报告错误：${event.reason}") else null
                     else -> select(event)
                 }
             }.first()
