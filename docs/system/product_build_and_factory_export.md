@@ -1,13 +1,11 @@
 # 产品构建与工厂导出
 
-本说明对应 2026-10-24 至 2026-10-25 的构建入口收口；不修改 Base/Plus、ready、保护、波形和 OTA 协议。
-
-当前版本入口已按用户要求更新为 `SW-ESP32-1.1.4 / u114-a15d71403ddb`，用于测试原工厂 1.1.3 经 APP 升级。全部构建输入相对 1.1.3 只差 `firmware_release.json`；启动程序、分区表、OTA 初始化数据不变。原 1.1.3 工厂 ZIP 保持不变，当前 Default Upload 是 1.1.4，不能作为该工厂首件的 1.1.3 烧录来源。发布、证据和用户测试统一见[本版验证记录](../../../SW/docs/system/firmware-release/esp32-113-to-114-factory-ota-validation.md)。以下 1.1.3 精确产物描述保留历史基线。
+2026 年 10 月，用户确认工厂 1.1.3 通过 APP 升至 1.1.4。发布归档的构建号为 `u114-a15d71403ddb`。两版当时的构建输入只差 `firmware_release.json`。原工厂 1.1.3 可通过已归档的工厂 ZIP 复现。[该次升级验证](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-113-to-114-factory-ota-validation.md)
 
 ## 操作顺序
 
-1. VSCode 打开固件仓 `main`，使用默认 `esp32s3_unified` 环境。`firmware_release.json` 是产品版本和正式构建环境的唯一入口，当前版本为 `SW-ESP32-1.1.4`。
-2. Build/Upload 读取当前源码与固定构建配置，生成 `u113-<12位内容摘要>` 构建号。文档或 Git 提交号变化不改构建号；源码、版本文件、CMake、平台配置、引脚或分区变化会改构建号。
+1. VSCode 打开固件仓 `main`，使用默认 `esp32s3_unified` 环境。产品版本、板型及构建环境以 [`firmware_release.json`](../../firmware_release.json) 为准。
+2. Build/Upload 读取当前源码与固定构建配置，生成 `u<去掉点的版本数字>-<源码摘要前12位>` 构建号。例如 1.1.4 使用 `u114-` 前缀。文档或 Git 提交号变化不改构建号；源码、版本文件、CMake、平台配置、引脚或分区变化会改构建号。
 3. 构建入口把版本、构建号、UNIFIED 后端选择写入构建目录中的生成头；`src/CMakeLists.txt` 强制让每个应用编译单元包含它。根 CMake 也使用同一产品版本设置 ESP-IDF app descriptor。
 4. 构建成功后，检查实际 component 编译命令、当前源码清单、实际 SDK 配置和镜像内身份，生成 `.pio/build/esp32s3_unified/product_build.json`。
 5. 用户在对应硬件上验收此候选；验收记录必须绑定构建号和应用 SHA-256。
@@ -29,17 +27,25 @@ python3 tools/product_build_contract.py
 ```
 
 正式导出和 OTA 打包使用 SW 仓的 `scripts/ota/` 工具，合同见
-[`esp32-unified-upload-factory-contract.md`](../../../SW/docs/system/firmware-release/esp32-unified-upload-factory-contract.md)。
+[`esp32-unified-upload-factory-contract.md`](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-unified-upload-factory-contract.md)。
 
-Windows 工厂操作使用同一四镜像的预配置图形包：软件、固件路径和地址已放好，操作员按包内说明选芯片/接口/COM 后点 START，不重新编译。入口见 [Windows 包合同](../../../SW/docs/system/firmware-release/esp32-windows-factory-package.md)及[工厂操作说明](../../../SW/docs/system/firmware-release/esp32-factory-flashing-operator-guide.md)。图形工具不提供原脚本的旧分区/目标容量预检，限指定 N16R8 空白板或工程人员已确认兼容的板；软件包装修订不改变固件版本或构建号。
+Windows 工厂操作使用同一四镜像的预配置图形包：软件、固件路径和地址已放好，操作员按包内说明选芯片/接口/COM 后点 START，不重新编译。入口见 [Windows 包合同](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-windows-factory-package.md)及[工厂操作说明](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-factory-flashing-operator-guide.md)。图形工具不提供原脚本的旧分区/目标容量预检，限指定 N16R8 空白板或工程人员已确认兼容的板；软件包装修订不改变固件版本或构建号。
 
-当前 `SW-ESP32-1.1.3 / u113-77d0f0df57ec` 的镜像一致性与主机检查已完成，但本次精确二进制的完整真机验收、Windows 首件烧录及未来 1.1.4 OTA 均不能由此前正弦波/升级旧 1.1.2 的反馈代替。精确状态见 [交付凭据](../../../SW/docs/system/firmware-release/esp32-1.1.3-unified-delivery-evidence.json)及 [Windows 包凭据](../../../SW/docs/system/firmware-release/esp32-windows-factory-evidence.json)，后续维护从 [统一维护入口](esp32_demo_release_maintenance.md)开始。
+早期工厂 `SW-ESP32-1.1.3 / u113-77d0f0df57ec` 的镜像检查、Windows 首件与后续 OTA 按设备和构建分别登记。工厂证据见 [交付凭据](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-1.1.3-unified-delivery-evidence.json)及 [Windows 包凭据](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-windows-factory-evidence.json)，后续维护从 [统一维护入口](esp32_demo_release_maintenance.md)开始。
 
 旧 `.github/workflows/release.yml` 已删除：它曾取任意找到的 `firmware.bin`，再用 Git tag/SHA 填清单，未证明清单身份与应用身份相同。GitHub tag 不再自动生成另一种发布包。
 
 `product_build.json` 记录 schema、版本、构建号、环境、板型、构建校验时源码提交、全部仓内构建输入摘要、实际 SDK 配置摘要，以及 `firmware.bin / bootloader.bin / partitions.bin / ota_data_initial.bin` 的 SHA-256 与长度。构建校验提交与导出提交可能因纯文档提交不同，源码内容摘要必须一致。
 
-固定 SDK 配置从已提交的 `sdkconfig.esp32s3` 复制到构建目录；忽略文件 `sdkconfig.esp32s3_unified` 不再决定产品配置。兼容发布保持 rollback 开启、硬件 anti-rollback 关闭、secure version 为 0。关闭编译日期时间嵌入，避免同源码重编译仅因时钟变化产生新镜像；这不是对任意机器/工具链完全字节重现的承诺。
+固定 SDK 配置从已提交的 `sdkconfig.esp32s3` 复制到构建目录；忽略文件 `sdkconfig.esp32s3_unified` 不再决定产品配置。这里归档的 1.1.3、1.1.4 兼容构建开启 rollback、关闭硬件 anti-rollback，镜像安全版本为 0。新版本从本次镜像及其构建配置核对实际值。关闭编译日期时间嵌入，避免同源码重编译仅因时钟变化产生新镜像；这不是对任意机器/工具链完全字节重现的承诺。
+
+## 公司固件发布交接
+
+1. 固件维护者在保留了产品构建的固件仓根目录运行上面的校验。向 SW 制包人员交接该次构建的原始 `firmware.bin`、同次 `product_build.json`、所需构建配置及按构建号和 SHA-256 对应的设备验收记录。
+2. 制包人员在 SW 仓登记版本，使用已验镜像按实际安全版本签名，归档整包。普通新版使用公司正式渠道 `stable`。历史已发版本修复下载地址时，按手册中的历史 HTTPS 修复流程保留既有签名原件和固件字节。
+3. 发布人在 M4 的 SW 发布分支运行 `scripts/deploy/deploy-firmware-company.sh`，先预演，再按实际范围确认发布到 `company-prod`。公司公网可下载、APP 查到目标、设备重启后读回目标分别验收。旧 `deploy_esp32_release_aliyun.sh` 属于个人服务器的历史 SSH 工具。
+
+参数、失败后的处理和各阶段验收以 [SW 仓公司固件发布手册](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-ota-release-runbook.md) 为准。在本地独立检出的 SW 仓中，打开 `docs/system/firmware-release/esp32-ota-release-runbook.md` 即可。
 
 ## 失败与受控测试
 

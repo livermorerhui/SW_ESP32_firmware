@@ -12,9 +12,8 @@
 - 触发：每天 UTC `00:00`、手动 `workflow_dispatch`
 - 作用：每日定时构建并上传固件，附 nightly build report
 
-3. Release（`.github/workflows/release.yml`）
-- 触发：`push tag v*`
-- 作用：构建固件、生成 `sha256`、创建 GitHub Release 并上传资产
+3. Lint（[`lint.yml`](../.github/workflows/lint.yml)）
+- 推送到 main、提交 PR 或手动触发时检查 Markdown、工作流 YAML 和测试工具 Python 代码。
 
 4. Hardware Integration（`.github/workflows/hw_integration.yml`）
 - 触发：手动、每周定时（可选）
@@ -48,25 +47,9 @@ Nightly 会上传：
 
 适用于追踪每日构建稳定性与固件留档。
 
-## 5. Release 说明
+## 5. 公司固件发布
 
-Tag 命名规则：`v*`（例如 `v1.0.0`）
-
-Release 流程会自动：
-1. 构建固件
-2. 收集 `firmware.bin`
-3. 生成 `firmware.sha256`
-4. 创建 GitHub Release
-5. 上传资产：
-   - `firmware.bin`
-   - `firmware.sha256`
-
-Release notes 模板包含：
-- 变更摘要
-- 兼容性
-- 已知问题
-- 测试状态
-- `docs/test_plan.md` 引用（若存在）
+旧 GitHub Release 工作流曾在推送 `v*` 标签时重编固件，现已移除。发布人取得通过样机验收的原始镜像和构建凭据后，到 SW 仓按公司流程制包、签名、发布并回读结果。[公司固件发布交接](system/product_build_and_factory_export.md#公司固件发布交接)
 
 ## 6. Self-hosted Runner 启用指南（硬件集成）
 
@@ -104,6 +87,5 @@ Release notes 模板包含：
 
 ## 8. 扩展建议
 
-- 增加静态检查（YAML lint、Markdown lint、Python lint）
 - 增加 SBOM/依赖漏洞扫描
 - 将 nightly 报告汇总为趋势面板

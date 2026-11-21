@@ -19,8 +19,7 @@ ESP32 在系统中的角色：
 
 正式产品入口是 `esp32s3_unified`（默认环境）。VSCode 选择 `Default` 或
 `esp32s3_unified` 后点击 Upload，与以下命令使用同一套构建。
-版本唯一来源为 [`firmware_release.json`](firmware_release.json)，当前为 1.1.3；
-构建号随源码/构建配置内容变化，不需要手动改 `FirmwareIdentity.h`。
+产品版本读取 [`firmware_release.json`](firmware_release.json)，构建号由本次源码和构建配置自动生成。
 工厂包必须复制这次构建的镜像，不再另选维护环境重编译。
 操作、导出校验与验收边界见 [产品构建与交付说明](docs/system/product_build_and_factory_export.md)。
 
@@ -117,7 +116,8 @@ Disconnect note:
 
 ## DevOps / CI
 
-- CI/CD 与 Release 流水线说明：[`docs/devops.md`](docs/devops.md)
+- [公司固件发布交接](docs/system/product_build_and_factory_export.md#公司固件发布交接)
+- [GitHub CI、夜间构建与测试](docs/devops.md)
 - 自动化测试工具说明：[`docs/testing_automation.md`](docs/testing_automation.md)
 
 ## Roadmap
