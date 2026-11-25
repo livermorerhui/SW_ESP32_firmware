@@ -76,6 +76,7 @@ void SystemStateMachine::begin(EventBus* eb, WaveControl* waveControl) {
   sensor_state_known = false;
   pending_stop_reason_text = nullptr;
   pending_stop_source = VerificationStopSource::NONE;
+  pending_authorization_stop = false;
   last_stop_reason_text = "NONE";
   last_stop_source = VerificationStopSource::NONE;
   last_stop_safety_effect = SafetySignalKind::NONE;
@@ -86,6 +87,11 @@ void SystemStateMachine::begin(EventBus* eb, WaveControl* waveControl) {
 void SystemStateMachine::attachMeasurementFacts(
     const MeasurementFacts* measurementFacts) {
   measurement = measurementFacts;
+}
+
+void SystemStateMachine::attachAuthorizationState(
+    const AuthorizationStatePort* state) {
+  authorizationState = state;
 }
 
 const SystemStateMachine* SystemStateMachine::activeInstance() {
@@ -290,6 +296,7 @@ void SystemStateMachine::rememberStopContext(
 void SystemStateMachine::clearPendingStopContext() {
   pending_stop_reason_text = nullptr;
   pending_stop_source = VerificationStopSource::NONE;
+  pending_authorization_stop = false;
 }
 
 const char* SystemStateMachine::resolvedStopReasonText(
@@ -1059,6 +1066,16 @@ bool SystemStateMachine::requestStart(FaultCode& reason) {
     return false;
   }
 
+  if (authorizationState && !authorizationState->startupAllowed()) {
+    reason = FaultCode::NOT_ARMED;
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[LAYER:START_GATE] decision=reject reason=AUTHORIZATION code=%s required=%d\n",
+        authorizationState->authorizationReasonCode(),
+        authorizationState->authorizationRequired() ? 1 : 0);
+    HumanReadableLog::startDecision(false, "：设备授权或离线额度不可用");
+    return false;
+  }
+
   SW_VERBOSE_SERIAL_PRINTF(
       "[LAYER:START_GATE] decision=allow top_state=%s runtime_ready=%d start_ready=%d baseline_ready=%d platform_model=%s laser_installed=%d laser_available=%d protection_degraded=%d\n",
       topStateName(st),
@@ -1083,6 +1100,25 @@ bool SystemStateMachine::requestStart(FaultCode& reason) {
   setState(TopState::RUNNING);
   reason = FaultCode::NONE;
   return true;
+}
+
+void SystemStateMachine::enforceAuthorizationRuntime() {
+  if (st != TopState::RUNNING || !authorizationState ||
+      !authorizationState->authorizationRequired() ||
+      authorizationState->runtimeAllowed()) {
+    return;
+  }
+
+  const char* reason = authorizationState->runtimeReasonCode();
+  pending_stop_reason_text = reason && reason[0] != '\0'
+      ? reason : "AUTHORIZATION_RUNTIME_NOT_ALLOWED";
+  pending_stop_source = VerificationStopSource::NONE;
+  pending_authorization_stop = true;
+  SW_VERBOSE_SERIAL_PRINTF(
+      "%s [FSM] AUTHORIZATION RUNTIME STOP reason=%s source=NONE safety=NONE\n",
+      LogMarker::kFsm,
+      pending_stop_reason_text);
+  requestStop();
 }
 
 void SystemStateMachine::stopForConfigurationFault() {
@@ -1119,23 +1155,28 @@ void SystemStateMachine::requestStop() {
   if (wasRunning) {
     const bool configFaultStop = pending_stop_reason_text &&
         strcmp(pending_stop_reason_text, "CONFIG_ERROR") == 0;
+    const bool explicitNonSafetyStop = pending_authorization_stop;
     const FaultCode stopCode = configFaultStop
         ? FaultCode::NONE
-        : ((pause_reason_code != FaultCode::NONE) ? pause_reason_code : FaultCode::NONE);
+        : (explicitNonSafetyStop
+            ? FaultCode::NONE
+            : ((pause_reason_code != FaultCode::NONE) ? pause_reason_code : FaultCode::NONE));
     const char* stopReasonText = resolvedStopReasonText(
         stopCode,
-        (pause_reason_code != FaultCode::NONE) ? faultCodeName(pause_reason_code) : "MANUAL_STOP");
+        (configFaultStop || explicitNonSafetyStop)
+            ? pending_stop_reason_text
+            : ((pause_reason_code != FaultCode::NONE) ? faultCodeName(pause_reason_code) : "MANUAL_STOP"));
     // Existing clients classify FORMAL_SAFETY_OTHER as a real safety stop and
     // USER_MANUAL_OTHER as a user action. A storage/configuration failure is
     // neither, so keep its explicit reason and leave the source unclassified.
-    const VerificationStopSource stopSource = configFaultStop
+    const VerificationStopSource stopSource = configFaultStop || explicitNonSafetyStop
         ? VerificationStopSource::NONE
         : resolvedStopSource(
               (pause_reason_code != FaultCode::NONE)
                   ? VerificationStopSource::FORMAL_SAFETY_OTHER
                   : VerificationStopSource::USER_MANUAL_OTHER);
     const SafetySignalKind stopEffect =
-        (!configFaultStop && pause_reason_code != FaultCode::NONE)
+        (!configFaultStop && !explicitNonSafetyStop && pause_reason_code != FaultCode::NONE)
             ? SafetySignalKind::RECOVERABLE_PAUSE : SafetySignalKind::NONE;
     rememberStopContext(stopReasonText, stopSource, stopEffect);
     emitStopEvent(stopCode, stopEffect, target, stopReasonText, stopSource);

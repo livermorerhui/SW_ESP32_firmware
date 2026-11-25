@@ -2,6 +2,12 @@
 
 2026 年 10 月，用户确认工厂 1.1.3 通过 APP 升至 1.1.4。发布归档的构建号为 `u114-a15d71403ddb`。两版当时的构建输入只差 `firmware_release.json`。原工厂 1.1.3 可通过已归档的工厂 ZIP 复现。[该次升级验证](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-113-to-114-factory-ota-validation.md)
 
+## 产品线边界（2026-11-25）
+
+本说明当前默认构建入口对应现有非授权统一版：一个产品固件同时支持 Base 和 Plus，空白板默认为 Base，型号和 Plus 参数由 Demo APP 设置。该产品线继续沿用原来的固件名称、版本号和升级路径。
+
+未来授权产品不改变这条在售路线。授权 Base 和授权 Plus 使用新的产品命名和独立构建目标，分别发布、分别升级；`esp32s3_auth_test` 仅是 TEST 验证环境，不能作为授权生产或工厂镜像。授权生产构建入口、正式信任锚和对应构建身份需在授权发布蓝图中另行冻结。
+
 ## 操作顺序
 
 1. VSCode 打开固件仓 `main`，使用默认 `esp32s3_unified` 环境。产品版本、板型及构建环境以 [`firmware_release.json`](../../firmware_release.json) 为准。

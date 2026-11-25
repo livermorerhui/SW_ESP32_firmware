@@ -42,7 +42,11 @@ if not VERSION:
         digest = source_fingerprint(project_dir, platformio_env)["source_sha256"]
         BUILD_ID = "legacy-" + digest[:12]
 
-backend = {"esp32s3_unified": "UNIFIED", "esp32s3_cyd3s1612_iic": "CYD3S1612_IIC"}.get(platformio_env, "485")
+backend = {
+    "esp32s3_unified": "UNIFIED",
+    "esp32s3_auth_test": "UNIFIED",
+    "esp32s3_cyd3s1612_iic": "CYD3S1612_IIC",
+}.get(platformio_env, "485")
 prepare_build_header(build_dir, render_build_header(VERSION, BUILD_ID, backend))
 
 # Always start from the committed configuration. An ignored local sdkconfig

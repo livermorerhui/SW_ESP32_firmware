@@ -12,6 +12,8 @@
 #include "core/BleLifecycleCoordinator.h"
 #include "core/VerboseSerial.h"
 #include "core/SystemStateMachine.h"
+#include "auth/AuthorizationService.h"
+#include "auth/AuthorizationTransferManager.h"
 #include "HubAckBuilder.h"
 #include "modules/wave/WaveModule.h"
 #include "modules/laser/LaserModule.h"
@@ -29,10 +31,12 @@
 static EventBus g_eventBus;
 static CommandBus g_cmdBus;
 static SystemStateMachine g_fsm;
+static AuthorizationService g_authorization;
 
 static WaveModule g_wave;
 static LaserModule g_laser;
 static BleTransport g_ble;
+static AuthorizationTransferManager g_authorizationTransfer(&g_ble, &g_authorization);
 static BleDeviceConfigEffects g_bleConfigEffects(&g_ble);
 
 static void configureHumanSerialLog() {
@@ -144,6 +148,8 @@ void setup() {
   // Init order: state machine -> rollback confirmation -> modules -> startup measurement gate -> BLE transport.
   // EventBus is connected to BLE only after BLE queues are initialized; startup samples are recovered by SNAPSHOT.
   g_fsm.begin(&g_eventBus, &g_wave);
+  g_authorization.begin();
+  g_fsm.attachAuthorizationState(&g_authorization);
   FirmwareRollbackConfirmation::confirmIfPending();
 
   g_wave.begin(&g_eventBus);
@@ -153,6 +159,7 @@ void setup() {
   g_cmdBus.setHandler(&g_handler);
 
   g_ble.setDisconnectSink(&g_bleLifecycle);
+  g_ble.setAuthorizationTransferSink(&g_authorizationTransfer);
   g_ble.setPlatformSnapshotOwner(&g_fsm);
   waitForMeasurementStartupResolved();
   g_bleConfigEffects.setInitialDeviceName(
@@ -165,6 +172,9 @@ void setup() {
           ? platformModelName(g_laser.platformModel())
           : "SERVICE");
   g_eventBus.setSink(&g_ble);
+  // Authorization observes only typed output facts. It does not own Wave/I2S
+  // and does not execute work from the real-time output task.
+  g_eventBus.addSink(&g_authorization);
 
   HumanReadableLog::ready();
 #if defined(SW_ESP32_ROLLBACK_USB_DIAGNOSTICS)
@@ -175,5 +185,7 @@ void setup() {
 void loop() {
   // Keep loop lightweight so FreeRTOS workers (I2S/Laser/BLE) run predictably.
   // Safety stop is enforced by SystemStateMachine + BLE disconnect callback.
+  g_authorization.tick(millis());
+  g_fsm.enforceAuthorizationRuntime();
   delay(20);
 }

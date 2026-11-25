@@ -1,8 +1,8 @@
 # ESP32-S3 固件完整重构施工蓝图
 
-版本：2026-10-22
-状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归；授权核心范围已固化，施工未开始
-适用分支：`codex/construct/esp32-architecture`
+版本：2026-11-05
+状态：重构主线源码施工和构建门禁完成；2026-10-24 已完成 ESP32 独立 `start_ready`/自动降级施工；阶段 9 仍等待目标板回归。授权 MVP 第一包、签名验签、Auth BLE 传输、在线时间辅助、离线计量和运行事实观察边界已施工；2026-11-07 三端审计发现 `ONLINE_CHECK` 重传幂等仍未闭合，生产信任锚仍待施工，三端真实闭环和目标板验收仍待施工。
+适用分支：`codex/authorization-mvp-implementation`（基于 `codex/construct/esp32-architecture`）
 
 ## 1. 目标
 
@@ -56,10 +56,10 @@ LaserModule 持续报告在位、稳定、离位和测量故障事实
 | 状态 | `SystemStateMachine` 管理启停、保护、恢复和快照 | 保留为唯一安全启停 Owner |
 | 波形 | `WaveModule` 独占 I2S/DDS/Cue 任务 | 保留，禁止其他模块直接启动/停止 |
 | 激光 | `LaserModule` 通过测量、稳定、配置、判断和运行零点 runtime 子对象持有职责，门面仍负责编排和兼容字段 | 保留门面作为调用入口，不重复拥有运行零点观察器 |
-| 事件 | `EventBus` 当前单 sink、同步发布 | 明确线程、背压和事件丢失策略 |
-| 授权 | 旧授权原型在归档分支，不在当前重构分支 | 完整重构后重新接入，不原样搬运 |
+| 事件 | `EventBus` 固定容量多 sink、同步发布；当前接入 BLE 与授权观察者 | 每个 sink 只做有界、非阻塞事实接收；禁止在事件回调中写 NVS、发 BLE 或停止波形 |
+| 授权 | 旧授权原型仍在归档分支；当前授权施工代码位于隔离的 `authorization-mvp-implementation` 分支，尚未合并重构主线 | 当前实现按独立 Auth Service/Store/Transfer 边界施工；不得把归档原型直接搬运，也不得在证据完成前合并 `main` |
 
-当前架构裁决：`source-and-build-pass / target-board-pending`。阶段 1–8 的源码施工、主机构建及已有主机测试已通过；阶段 9 仍需用户按既定流程烧录后检查声音、连接、律动、激光、安全和 OTA。目标板证据未回收前，不宣称运行验收完成；阶段 10 授权尚未施工。
+当前架构裁决：`source-and-build-pass / target-board-pending`。阶段 1–8 的源码施工、主机构建及已有主机测试已通过；阶段 9 仍需用户按既定流程烧录后检查声音、连接、律动、激光、安全和 OTA。目标板证据未回收前，不宣称运行验收完成；授权施工已在独立实现分支推进，仍按本节的源码、构建、三端和目标板证据分层放行。
 
 ## 4. 目标分层
 
@@ -250,9 +250,11 @@ APP 登录并输入订单号
 
 ### 阶段 10：授权模块开发
 
-当前结论：已完成核心授权 MVP 的讨论收口，尚未新增授权源码。施工顺序为：先完成后端签发、APP 获取与 BLE 传输、ESP32 验签与持久化的技术闭环，再补支付、管理和运营能力。ESP32 自行 Wi-Fi/MQTT 核验仍为后续备用能力。
+当前结论：授权 MVP 固件第一包已经在本独立授权分支完成源码和编译闭环，包含签名验签、设备绑定、授权/额度持久化、离线计量、在线时间辅助、运行中额度耗尽软停和独立 Auth BLE 传输。三端真实闭环、目标板行为证据和量产安全仍未完成；因此当前状态是“源码/构建已完成，集成与现场验收待完成”，不能据此宣称重构或产品验收完成。
 
-仅在阶段 0–9 全部通过后进行：
+授权施工在独立分支按协议和兼容边界推进。阶段 9 的目标板证据仍是放行前置条件，但不阻止先完成可回滚的协议和固件施工；授权分支不得在三端闭环和目标板证据完成前合并 `main` 或作为量产固件发布。ESP32 自行 Wi-Fi/MQTT 核验仍为后续备用能力。
+
+本阶段施工范围：
 
 - `AuthorizationService`（唯一业务编排入口，不新增独立线程）
 - `AuthorizationTransferManager`（授权传输层组件，负责有界分片、ACK/NACK、重试和资源上限）
@@ -333,7 +335,7 @@ AuthorizationSnapshotProjection    → 查询/回报的只读投影
 6. 所有跨任务边界都有队列、阻塞和丢失策略。
 7. 旧 APP 全部核心功能与重构前一致。
 8. 编译、主机测试、目标板测试、烧录测试和 OTA 回滚证据齐全。
-9. 授权模块尚未加入旧功能路径，直到重构评审通过。
+9. 授权门禁只能经独立 capability/`authorization_required` 路径接入，不能改变未启用授权设备的旧启动行为；当前授权分支已完成源码接入，仍待三端和目标板证据。
 
 ## 11. 施工与交付规则
 
@@ -480,6 +482,67 @@ algorithm, nonce, signature
 - `CHUNK` 有固定最大长度、顺序/幂等规则和总大小上限，禁止无限 `String` 拼接。
 - `COMMIT` 先验证长度、哈希、签名、设备 ID 和版本，再执行原子写入和读回校验。
 - 支持 `ABORT`、超时清理、断连清理和旧 session 拒绝；半包不得落盘为有效授权。
+
+### 16.4 当前授权施工进度（2026-11-05）
+
+#### 16.4.1 施工进度跟踪
+
+| 施工项 | 状态 | 当前证据/边界 |
+|---|---|---|
+| ESP32 授权验签、设备绑定、持久化、离线计量、运行中软停 | ✅ | 当前分支源码已施工；主机 focused tests 与构建证据已归档 |
+| TEST 固定向量固件验证工程 | ✅ | 4 个正向向量、1 个篡改向量；独立 PlatformIO 工程已编译 |
+| ESP32 产品构建 | ✅ | `esp32s3_unified` 与 `esp32s3_auth_test` 已编译；不等于真机验收 |
+| 本轮 ESP32 固件代码改动 | ✅ | 新增连接会话内 `ONLINE_CHECK` 重放缓存与主机契约测试；两套固件及向量工程已复编译 |
+| APP 连接 epoch Gate | ⏳ | 属于 SW 分支的 opt-in 边界；固件未自动接入全局连接链 |
+| Backend/APP/ESP32 真实闭环 | ⏳ | 需要页面挂载、测试/生产 Signer、真实设备和用户 Run |
+| 目标板资源高水位与运行行为 | ⏳ | 需用户烧录后采集任务栈、队列、延迟、堆和原有功能回归 |
+| 受管设备的 NVS 不可用策略 | ⏳ | 当前 `AuthorizationService::begin()` 在无快照时按历史全款兼容放行；若 NVS 打不开，受管设备存在 fail-open 风险。量产前必须增加可区分的受管标记/安全启动策略，或明确并验证 fail-closed 边界 |
+| 生产信任锚 | ⏳ | `esp32s3_auth_test` 仅注入 TEST 公钥；默认 `esp32s3_unified` 未注入生产公钥，验签会返回 `AUTH_TRUST_ANCHOR_UNAVAILABLE`。生产公钥注入、轮换和防测试密钥混入仍未完成 |
+| 量产 Secure Boot/Flash Encryption/生产信任锚 | ⏳ | 不属于当前 MVP 证据，另行施工 |
+
+#### 16.4.2 2026-11-07 三端审计新增固件问题
+
+| 优先级 | 问题 | 影响 | 跟踪状态 |
+|---|---|---|---|
+| P0 | `AuthorizationTransferManager` 在 `ONLINE_CHECK` 应用前先消费 challenge；同一签名包因 ACK 丢失重传时，第二次没有可消费 challenge，服务层的重复 `response_id` 分支无法到达 | 在线恢复重试不能满足三端幂等合同 | ✅ 已增加连接会话内的有界 `AuthorizationOnlineCheckReplay`：同一 `session_id + operation_id + payload_digest` 返回原 ACK，不重复消费 challenge、不重复写 `TimeAssistSlot`；断开重连清空缓存并要求新 challenge/新 operation |
+| P1 | `ONLINE_CHECK` 目前只检查 `expires_at >= server_time_utc`，没有使用设备可信时间判断回包是否已过期 | 过期时间字段不能独立形成有效期限门禁 | ⏳ 作为量产前时间安全审计项；MVP 需明确只作辅助信息还是增加可信时间比较 |
+| P1 | `esp32s3_unified` 不包含正式授权信任锚，`esp32s3_auth_test` 只能用于 TEST | 当前只能验证测试镜像，不能作为生产授权固件 | ⏳ 保持为发布门禁；本轮不把 TEST 公钥混入产品镜像。生产公钥注入、key rotation、构建门禁和 Secure Boot/Flash Encryption 待施工 |
+
+本节与 SW 主项目的[三端全面审计记录](../../../../SW_worktrees/authorization-mvp-implementation/docs/system/SW律动仪授权三端交互复核与修复方案-20261106.md#13-2026-11-07-三端全面审计结果)保持一致。目标板未烧录前，不把上述问题写成运行失败；它们属于源码合同和发布门禁缺口。
+
+### 16.4.3 2026-11-07 固件闭环复核结果
+
+- `AuthorizationOnlineCheckReplay` 只保留当前 BLE 会话的最后一次成功 `ONLINE_CHECK` 结果，绑定 `session_id`、`operation_id` 和完整包 SHA-256；相同请求在 ACK 丢失后可重放，其他请求仍必须通过当前 challenge。
+- 该缓存不落 NVS。断开/重连由 `onAuthorizationSessionStarted()` 清除，重连必须重新获取 challenge 并由 Backend 生成新的 `operation_id`。这样避免增加写放大，也不把传输重放缓存伪装成长期授权状态。
+- 已补充主机契约测试，覆盖同会话同请求命中、错会话、错 operation、错包摘要和清除后拒绝。
+- 仍需在三端合同中保持同一规则：ACK 丢失时 APP 在同一 BLE 连接复用原 `operation_id` 和原签名包；若连接已断开，必须重新走 challenge/ONLINE_CHECK，不得复用旧包。
+
+已施工的第一包：
+
+- `AuthorizationStatePort`：只向 `SystemStateMachine` 暴露“是否允许新启动”和原因码；不改写安全故障、不直接控制 Wave。
+- `AuthorizationStore`：独立 `sw_auth` NVS 命名空间，授权快照和用量快照分别双槽保存，带 generation、提交标记、CRC 和写后读回。
+- `AuthorizationService`：恢复授权总量与累计用量；无授权快照时保持历史全款设备的免授权兼容；分期设备在 entitlement、设备绑定和额度均满足时才允许启动。
+- `SystemStateMachine`：保留既有故障、配置、Plus 安全和 start-ready 判断顺序，最后才执行授权启动门禁。
+- `BleTransport`：新增独立 Auth GATT Service、RX 有界队列和 TX 通知入口；BLE 回调只复制并排队，授权业务线程才消费，旧 NUS/WAVE 与 OTA 通道未改。
+- `AuthorizationTransferManager`：已加入 `BEGIN → CHUNK → COMMIT` 的固定长度/顺序/会话围栏/SHA-256 检查；完整包现在会进入验签、设备绑定、用途/版本检查和授权服务，只有 NVS 写入并读回成功才返回 ACK。
+- `AuthorizationVerifier`：已使用 ESP-IDF 自带 TinyCBOR + mbedTLS 建立 COSE_Sign1/ES256 验签和 payload 字段边界；仅 `esp32s3_auth_test` 构建注入 TEST 公钥，默认产品环境无 TEST 信任锚，避免把测试密钥带入生产固件。
+- `AuthorizationService` 存储故障边界：当前无授权快照会保持历史全款免授权兼容；这能保护已售旧全款设备，但在 NVS 不可用且设备本应受管时无法区分两者，量产前必须补充受管标记或明确的 fail-closed 策略。
+- `AuthorizationService`：已区分 `INITIAL_AUTH/AUTH_UPDATE` 与 `QUOTA_TOPUP`；补额只替换当前周期额度并清零当前周期用量，同一 `quota_update_id` 幂等，不覆盖分期资格。
+- `AuthorizationService`：离线运行累计采用 next-usage 写入成功后再替换内存快照；同一 `grant_version` 重传比较完整快照，避免同版本不同权益或额度被误判为幂等。
+- `AuthorizationTransferManager`：增加单次传输 15 秒空闲、60 秒总时长上限；超时/过期清理临时包并返回独立错误码。
+- `AuthorizationService`：已建立 `AuthorizationConnectionStatePort`，只接收 APP 后续确认的网络状态边界；未引入无签名的在线放行逻辑。
+- `AuthorizationTransferManager`：已加入独立 `OFFLINE_REQUEST` 状态帧；只允许把已有有效分期授权降为离线状态，重复请求只回报状态，不写授权或用量；在线恢复仍只接受签名 `ONLINE_CHECK`。
+- `EventBus`：已改为固定容量多 sink；授权服务只观察 `WAVE_OUTPUT` 事实并记录轻量内存状态，不从实时回调执行 NVS、BLE 或停波。
+- `AuthorizationUsageMeter`：已接入 `AuthorizationService::tick` 和轻量主循环；离线且实际输出上升沿记一次会话，按单调毫秒累计输出秒数，默认 300 秒检查点，停止/恢复在线时刷新，额度截断，持久化失败保留 pending 供重试；一次检查点合并写入 `UsageSlot`。
+- `AuthorizationStatePort` / `SystemStateMachine`：已增加运行中资格查询和受控停机边界；额度耗尽时沿现有 `stopSoft()` 路径停止，原因保留授权码，来源和安全效果均为 `NONE`，不生成安全故障。
+- `test_firmware/auth_vector_smoke`：新增独立 TEST 向量验证工程；直接编译生产 `AuthorizationVerifier` 与 4 个正向/1 个篡改 COSE 样本（含全款长期授权），输出验签结果；该工程只用于联调验证，不属于产品或工厂烧录目标。施工检查命令：`cd test_firmware/auth_vector_smoke && python3 -m platformio run -e esp32s3_auth_vector_test`。
+- `esp32s3_auth_test` 与正式 `esp32s3_unified` 均已完成编译；TEST 构建只用于主机/静态联调，不是生产或烧录目标。
+
+尚未施工：
+
+- Backend/APP/ESP32 三端真实设备闭环和设备验收仍待施工，真实设备计量、额度耗尽停机和 APP 用户可见结果仍待验收。
+
+因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”“Wave 输出事实→授权观察边界”“离线输出→UsageSlot 检查点写回”“额度耗尽→授权原因软停”和“固定 COSE 向量→固件 verifier 编译验证”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。特别是 NVS 不可用时受管设备的 fail-open 边界和生产 trust anchor 尚未收口。上述安全稳定修正已通过静态不变量检查，`esp32s3_auth_test`、`esp32s3_unified`、独立向量验证工程、UsageMeter focused test 和评估器单元测试均已复跑通过。
 - ACK 只有在持久化成功并读回一致后才能表示“授权生效”。
 
 授权拒绝建议通过独立的 `StartAdmissionDecision` 返回“商业资格不足”，不新增安全 `FaultCode`，不进入 `FAULT_STOP`，不触发安全停波事件。
@@ -503,14 +566,17 @@ algorithm, nonce, signature
 
 当前业务存量边界：目前没有已销售的分期设备；已售设备全部是全款旧固件设备。因此，旧固件默认保持原有启动和输出行为，不能因授权模块尚未存在而锁定。未来分期设备只有在新固件具备 Auth Service、配套 APP 能完成 `BEGIN/CHUNK/COMMIT`、首次授权已持久化并回报成功后，Backend 才能启用 `authorization_required=true`。
 
-版本组合原则：
+当前产品线与版本组合原则（2026-11-25）：
 
-| APP/固件 | 全款旧设备 | 未来分期设备 |
-|---|---|---|
-| 旧/旧 | 原功能保持 | 不作为授权销售组合 |
-| 新/旧 | 原功能保持，授权数据不进入旧NUS | 只允许连接和升级提示，不能冒充已完成授权 |
-| 旧/新 | 新固件继续接受旧WAVE | 授权设备不能绕过升级APP门禁 |
-| 新/新 | 原功能保持，可执行存量迁移 | 执行完整授权闭环 |
+| 产品线 | 固件形态 | 型号与升级路线 |
+| --- | --- | --- |
+| 现有非授权统一版 | 一个固件支持 Base/Plus；空白板默认 Base，Demo APP 可设置型号和 Plus 参数 | 继续原名称和原版本路线，例如 `1.1.3 → 1.1.4 → 1.1.5` |
+| 授权版 Base | 独立授权 Base 构建 | 只走 `SW-ESP32-AUTH-BASE-*` 后续版本 |
+| 授权版 Plus | 独立授权 Plus 构建 | 只走 `SW-ESP32-AUTH-PLUS-*` 后续版本 |
+
+现有非授权统一版不因授权施工改变原有启动、输出、名称或升级路径。授权 Base、授权 Plus 的生产构建和升级目标分开管理；三条路线之间不进行普通互升。源码可以共享公共模块，发布产物、版本记录和设备匹配必须按产品线与型号分开。
+
+此前“旧/新 APP 与旧/新固件”的组合表只作为历史审计材料，不再作为当前在售或授权产品的升级路线。存量设备迁移需要独立产品决定和专项验收。
 
 固件只执行签名授权凭据中的实际资格，不直接执行 Backend 的 `authorization_required` 布尔目标。首次授权、授权更新、锁定、结清和存量迁移都必须经过 `AuthorizationVerifier`、`AuthorizationPolicy`、`AuthorizationStore`，成功持久化后再通过 `AuthorizationEligibilityPort` 提供给 `SystemStateMachine`；目标值未送达时不得覆盖本机当前有效状态。`authorization_required=false` 表示全款或已结清长期授权：离线额度字段填 0 并忽略，不启动离线计量和额度门禁。
 
@@ -546,7 +612,9 @@ NVS施工建议：授权/额度更新写入非活动槽位，完成读回和完�
 
 ## 19. 实际施工记录
 
-### 阶段 1–8 施工收口（2026-10-22）
+### 阶段 1–8 施工收口（历史记录，2026-10-22）
+
+> 本节只记录重构阶段 1–8 当日的基线事实；授权施工随后在独立实现分支推进，以下“未新增/未接入”不代表当前授权分支状态。
 
 - 分支：`codex/construct/esp32-architecture`，独立 worktree；主仓和 `main` 未修改。
 - 命令服务：波形、能力、校准、设备配置、测量流和保护命令分别由服务承接，旧入口只分派。

@@ -10,6 +10,7 @@
 #include <freertos/task.h>
 #include <atomic>
 #include <string>
+#include "auth/AuthorizationTransferContracts.h"
 #include "config/GlobalConfig.h"
 #include "core/EventBus.h"
 #include "core/FirmwareLogPolicy.h"
@@ -25,7 +26,9 @@ public:
   virtual ~BleDisconnectSink() = default;
 };
 
-class BleTransport : public EventSink, public FirmwareOtaStatusSink {
+class BleTransport : public EventSink,
+                     public FirmwareOtaStatusSink,
+                     public AuthorizationResponsePort {
 public:
   void begin(CommandBus* cb, const char* deviceName = nullptr, const char* advertisedModel = nullptr);
   void updateAdvertisingIdentity(const char* deviceName, const char* advertisedModel = nullptr);
@@ -35,6 +38,10 @@ public:
   bool isConnected() const { return deviceConnected; }
   uint32_t currentSessionId() const { return sessionId; }
   void setDisconnectSink(BleDisconnectSink* s) { disconnectSink = s; }
+  void setAuthorizationTransferSink(AuthorizationTransferSink* s) {
+    authorizationTransferSink = s;
+  }
+  bool sendAuthorizationResponse(const uint8_t* payload, size_t length) override;
   void setPlatformSnapshotOwner(const PlatformSnapshotOwner* owner) { platformSnapshotOwner = owner; }
 
   // EventSink
@@ -59,6 +66,14 @@ private:
     uint16_t length = 0;
     uint8_t payload[260]{};
     uint32_t enqueuedAtMs = 0;
+  };
+
+  struct AuthMsg {
+    uint16_t length = 0;
+    uint8_t payload[240]{};
+    uint32_t sessionId = 0;
+    uint16_t connId = 0;
+    bool connIdKnown = false;
   };
 
   struct TxMsg {
@@ -193,6 +208,8 @@ private:
   void stopAdvertisingSafe(const char* reason = "unspecified");
   void configureAdvertising(const char* deviceName, const char* advertisedModel);
   bool enqueueCommand(const std::string& raw);
+  bool enqueueAuthorizationFrame(const std::string& raw);
+  bool processAuthorizationFrame();
   bool enqueueOtaWrite(OtaMsg::Type type, const std::string& raw);
   bool enqueueConnectEvent();
   bool enqueueDisconnectEvent(uint32_t sessionIdValue,
@@ -230,15 +247,18 @@ private:
   friend class MyRxCallbacks;
   friend class MyOtaControlCallbacks;
   friend class MyOtaDataCallbacks;
+  friend class MyAuthorizationCallbacks;
 
 private:
   CommandBus* bus = nullptr;
   BleDisconnectSink* disconnectSink = nullptr;
+  AuthorizationTransferSink* authorizationTransferSink = nullptr;
   const PlatformSnapshotOwner* platformSnapshotOwner = nullptr;
   FirmwareOtaManager otaManager;
   BLEServer* pServer = nullptr;
   BLECharacteristic* pTx = nullptr;
   BLECharacteristic* pOtaStatus = nullptr;
+  BLECharacteristic* pAuthTx = nullptr;
 
   volatile bool deviceConnected = false;
   volatile bool protocolActivityObserved = false;
@@ -267,6 +287,7 @@ private:
   uint16_t lastDisconnectRawReason = 0;
   QueueHandle_t controlQueue = nullptr;
   QueueHandle_t otaQueue = nullptr;
+  QueueHandle_t authQueue = nullptr;
   QueueHandle_t txControlQueue = nullptr;
   QueueHandle_t txStreamQueue = nullptr;
   SemaphoreHandle_t streamSendMutex = nullptr;
