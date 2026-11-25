@@ -438,6 +438,7 @@ bool AuthorizationStore::saveTimeAssist(const AuthorizationTimeAssist& timeAssis
       ? (current[0].generation > current[1].generation
           ? current[0].generation : current[1].generation)
       : (a ? current[0].generation : (b ? current[1].generation : 0));
+  if (currentGeneration == UINT32_MAX) return false;
   const uint32_t nextGeneration = currentGeneration + 1;
   const uint8_t slot = !a ? 0 : (!b ? 1 : (current[0].generation <= current[1].generation ? 0 : 1));
   TimeRecord next{};

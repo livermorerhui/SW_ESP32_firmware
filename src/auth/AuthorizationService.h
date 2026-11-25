@@ -32,6 +32,12 @@ public:
   const char* boardId() const { return boardId_.c_str(); }
   AuthorizationConnectionState connectionState() const override { return connectionState_; }
 
+  // Every BLE session starts unverified for an authorization-managed device.
+  // The APP must complete ONLINE_CHECK or receive an accepted OFFLINE_REQUEST
+  // before the start gate becomes usable again. Legacy full-paid snapshots
+  // remain compatible because they do not require authorization.
+  void beginConnectionVerification();
+
   // Network reachability is reported by APP. It is intentionally not used to
   // grant service; it only opens the future offline-metering boundary.
   bool enterOffline(uint32_t operationIdHash) override;

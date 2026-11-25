@@ -34,6 +34,7 @@ enum class AuthorizationReason : uint8_t {
   VERSION_ROLLBACK,
   STORAGE_UNAVAILABLE,
   STORAGE_GENERATION_MISMATCH,
+  CONNECTION_UNVERIFIED,
 };
 
 inline const char* authorizationReasonCodeName(AuthorizationReason reason) {
@@ -50,6 +51,7 @@ inline const char* authorizationReasonCodeName(AuthorizationReason reason) {
     case AuthorizationReason::STORAGE_UNAVAILABLE: return "STORAGE_UNAVAILABLE";
     case AuthorizationReason::STORAGE_GENERATION_MISMATCH:
       return "STORAGE_GENERATION_MISMATCH";
+    case AuthorizationReason::CONNECTION_UNVERIFIED: return "CONNECTION_UNVERIFIED";
   }
   return "UNKNOWN";
 }

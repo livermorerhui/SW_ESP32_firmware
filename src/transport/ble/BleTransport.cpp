@@ -1151,6 +1151,21 @@ bool BleTransport::processAuthorizationFrame() {
 
 bool BleTransport::sendAuthorizationResponse(const uint8_t* payload, size_t length) {
   if (!pAuthTx || !deviceConnected || !payload || length == 0 || length > 240) return false;
+  // Authorization challenge/ACK frames are binary and are not fragmented by
+  // the legacy text notifier. Never hand NimBLE a value larger than the
+  // negotiated ATT notification payload; a failed send is safer than a
+  // truncated authorization result. The transfer manager retries a pending
+  // challenge after MTU negotiation; ACK fragmentation remains a release
+  // gate for peers that cannot negotiate a sufficiently large MTU.
+  const size_t notifyPayloadLimit = negotiatedMtu >= 23 ? negotiatedMtu - 3 : 20;
+  if (length > notifyPayloadLimit) {
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[AUTH BLE] event=notify_rejected reason=mtu_limit length=%u mtu=%u payload_limit=%u\n",
+        static_cast<unsigned>(length),
+        static_cast<unsigned>(negotiatedMtu),
+        static_cast<unsigned>(notifyPayloadLimit));
+    return false;
+  }
   pAuthTx->setValue(const_cast<uint8_t*>(payload), length);
   pAuthTx->notify();
   return true;

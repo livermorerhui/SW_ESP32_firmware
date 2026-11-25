@@ -60,7 +60,9 @@ private:
   bool connectionIdKnown_ = false;
   uint32_t transferStartedAtMs_ = 0;
   uint32_t lastFrameAtMs_ = 0;
+  uint32_t lastChallengeAttemptAtMs_ = 0;
   bool active_ = false;
+  bool challengeSent_ = false;
   AuthorizationPendingChallenge pendingChallenge_{};
   AuthorizationOnlineCheckReplay onlineCheckReplay_{};
   uint32_t challengeSessionId_ = 0;

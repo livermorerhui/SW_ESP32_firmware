@@ -58,13 +58,25 @@ bool AuthorizationService::begin() {
   return storageAvailable_;
 }
 
+void AuthorizationService::beginConnectionVerification() {
+  if (!snapshot_.present || !snapshot_.authorizationRequired) return;
+  connectionState_ = AuthorizationConnectionState::UNKNOWN;
+  evaluate();
+}
+
 bool AuthorizationService::enterOffline(uint32_t operationIdHash) {
   (void)operationIdHash;
-  if (!snapshot_.present || !snapshot_.authorizationRequired ||
-      !decision_.startupAllowed) {
+  if (!snapshot_.present || !snapshot_.authorizationRequired) {
     return false;
   }
+  const AuthorizationConnectionState previousState = connectionState_;
   connectionState_ = AuthorizationConnectionState::OFFLINE;
+  evaluate();
+  if (!decision_.startupAllowed || !decision_.offlineMeteringAllowed) {
+    connectionState_ = previousState;
+    evaluate();
+    return false;
+  }
   return true;
 }
 
@@ -182,6 +194,16 @@ void AuthorizationService::evaluate() {
     decision_.startupAllowed = false;
     decision_.resumeAllowed = false;
     decision_.reason = AuthorizationReason::QUOTA_EXHAUSTED;
+    return;
+  }
+  // A managed device must complete the connection check after boot or BLE
+  // reconnect before it can start. The only unsigned transition allowed here
+  // is the explicit APP -> OFFLINE_REQUEST path above.
+  if (connectionState_ == AuthorizationConnectionState::UNKNOWN) {
+    decision_.startupAllowed = false;
+    decision_.resumeAllowed = false;
+    decision_.offlineMeteringAllowed = false;
+    decision_.reason = AuthorizationReason::CONNECTION_UNVERIFIED;
     return;
   }
   decision_.startupAllowed = true;
@@ -329,6 +351,7 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
       // A replay of the same verified server response is still a successful
       // online observation and must restore the connection state.
       connectionState_ = AuthorizationConnectionState::ONLINE;
+      evaluate();
       tick(millis());
       reasonCode = "NONE";
       return true;
@@ -353,6 +376,7 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
     // A verified ONLINE_CHECK is the only path that restores the online
     // state. An unsigned APP hint can only enter OFFLINE.
     connectionState_ = AuthorizationConnectionState::ONLINE;
+    evaluate();
     tick(millis());
     reasonCode = "NONE";
     return true;
@@ -363,7 +387,15 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
       reasonCode = "AUTH_REQUIRED_FIELD_MISSING";
       return false;
     }
-    return applyVerifiedSnapshot(message.snapshot, nullptr, reasonCode);
+    const bool applied = applyVerifiedSnapshot(message.snapshot, nullptr, reasonCode);
+    if (applied) {
+      // A signed grant delivered through the current BLE connection is an
+      // online observation, so the device may start without waiting for a
+      // second ONLINE_CHECK in the same connection.
+      connectionState_ = AuthorizationConnectionState::ONLINE;
+      evaluate();
+    }
+    return applied;
   }
   if (message.purpose != AuthorizationPurpose::QUOTA_TOPUP) {
     reasonCode = "AUTH_PURPOSE_UNSUPPORTED";
@@ -396,6 +428,8 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
       // reset usage again, even when the device has consumed quota since the
       // original top-up. A mismatched usage slot is a recovery problem, not a
       // reason to grant another reset from the same signed message.
+      connectionState_ = AuthorizationConnectionState::ONLINE;
+      evaluate();
       reasonCode = "NONE";
       return true;
     }
@@ -414,7 +448,12 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
   nextUsage.grantVersion = nextSnapshot.grantVersion;
   strlcpy(nextUsage.quotaPeriodId, nextSnapshot.quotaPeriodId,
           sizeof(nextUsage.quotaPeriodId));
-  return saveAppliedSnapshot(nextSnapshot, nextUsage, reasonCode);
+  const bool applied = saveAppliedSnapshot(nextSnapshot, nextUsage, reasonCode);
+  if (applied) {
+    connectionState_ = AuthorizationConnectionState::ONLINE;
+    evaluate();
+  }
+  return applied;
 }
 
 bool AuthorizationService::recordOfflineSessionStart() {

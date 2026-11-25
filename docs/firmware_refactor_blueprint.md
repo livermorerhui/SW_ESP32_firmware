@@ -626,6 +626,22 @@ NVS施工建议：授权/额度更新写入非活动槽位，完成读回和完�
 
 验证记录：`python3 -m platformio run -e esp32s3_unified` 通过；Evaluator、E8 maintenance bridge 和 Stage B stream/stop 主机测试通过。构建/主机测试不代表目标板功能验收。
 
+### 20. 2026-11-25 授权模块架构与代码质量复核
+
+本节记录授权开发分支本轮复核后的源码事实，不代表 `main` 已合并，也不代表目标板/APP 真机验收。
+
+| 模块 | 本轮结论与修正 | 证据/边界 |
+| --- | --- | --- |
+| `AuthorizationService` / `AuthorizationPolicy` | 每个授权 BLE 会话开始时，受管设备连接状态重置为 `UNKNOWN`；只有签名 `ONLINE_CHECK` 或已接受的 `OFFLINE_REQUEST` 才能恢复启动资格；当前连接成功应用授权/补额也视为在线观察。旧全款 `authorization_required=false` 路线不受影响。 | `esp32s3_auth_test`、`esp32s3_unified` 构建；需真机重连、断网和启动门禁验收 |
+| `AuthorizationStore` | `TimeAssistSlot` generation 到 `UINT32_MAX` 时拒绝递增写入，保留旧记录；不会回绕覆盖可信时间。 | 编译通过；边界注入仍待目标板 |
+| `AuthorizationTransferManager` | challenge 首次通知失败时保留未消费 challenge，按 250ms 有界重试；不会在控制循环中无限刷通知。 | 编译通过；需真机验证 MTU 协商和迟到 ACK |
+| `BleTransport` | 二进制授权通知按 `negotiatedMtu - 3` 检查，超长直接拒绝并记录；不截断、不复用旧文本分片器。 | 编译通过；低 MTU ACK 分片仍未实现 |
+| 现有律动链 | 授权使用独立 Auth GATT；`WAVE:*`、参数、Base/Plus、激光和安全状态模块未改协议。 | 本轮未做 APP Run/目标板回归 |
+
+安全边界：Backend 的 `device-report` 仍是登录 APP 代报，ESP32 ACK 尚未带设备级签名/硬件证明；MVP 只把账号、设备、操作号和历史留痕作为审计围栏，不能作为量产防伪完成证明。量产前必须另行完成设备密钥/签名、Secure Boot/Flash Encryption、存储防回滚和物理刷机测试。
+
+低 MTU 处理边界：当前实现拒绝超长授权通知并等待/重试 challenge；如果产品要支持无法容纳 ACK 的低 MTU 对端，必须先冻结 ACK 分片帧、重组、超时、去重和三端测试向量，再施工，不能仅提高缓冲区大小。
+
 ### 阶段 4 第一子批次：波形命令服务化
 
 - 新增 `src/services/WaveCommandService.h/.cpp`。

@@ -62,6 +62,7 @@ void AuthorizationTransferManager::reset() {
   connectionIdKnown_ = false;
   transferStartedAtMs_ = 0;
   lastFrameAtMs_ = 0;
+  lastChallengeAttemptAtMs_ = 0;
   memset(expectedSha256_, 0, sizeof(expectedSha256_));
   memset(operationId_, 0, sizeof(operationId_));
   memset(messageType_, 0, sizeof(messageType_));
@@ -77,6 +78,7 @@ void AuthorizationTransferManager::onAuthorizationSessionStarted(
   connectionId_ = connectionId;
   connectionIdKnown_ = connectionIdKnown;
   challengeSessionId_ = sessionId;
+  if (authorizationService_) authorizationService_->beginConnectionVerification();
   issueChallenge();
 }
 
@@ -84,6 +86,8 @@ void AuthorizationTransferManager::issueChallenge() {
   uint8_t challenge[AuthorizationChallengeFrameCodec::kChallengeBytes]{};
   esp_fill_random(challenge, sizeof(challenge));
   pendingChallenge_.begin(challenge, sizeof(challenge), sessionId_);
+  challengeSent_ = false;
+  lastChallengeAttemptAtMs_ = 0;
   if (!sendChallenge()) {
     // Keep the challenge pending. A later auth frame can still be rejected
     // with a stable reason, and the next BLE session gets a fresh challenge.
@@ -97,7 +101,10 @@ bool AuthorizationTransferManager::sendChallenge() {
   const size_t length = AuthorizationChallengeFrameCodec::encode(
       pendingChallenge_.bytes(), AuthorizationPendingChallenge::kBytes, challengeSessionId_,
       frame, sizeof(frame));
-  return length > 0 && responsePort_->sendAuthorizationResponse(frame, length);
+  if (length == 0) return false;
+  const bool sent = responsePort_->sendAuthorizationResponse(frame, length);
+  if (sent) challengeSent_ = true;
+  return sent;
 }
 
 bool AuthorizationTransferManager::consumePendingChallenge(
@@ -373,4 +380,12 @@ void AuthorizationTransferManager::expireIfNeeded(uint32_t nowMs) {
 
 void AuthorizationTransferManager::onAuthorizationTick(uint32_t nowMs) {
   expireIfNeeded(nowMs);
+  // The first challenge can be emitted before the asynchronous MTU
+  // negotiation completes. Keep it pending and retry at a bounded rate after
+  // the negotiated notification capacity becomes available.
+  if (pendingChallenge_.pending() && !challengeSent_ &&
+      (lastChallengeAttemptAtMs_ == 0 || nowMs - lastChallengeAttemptAtMs_ >= 250)) {
+    lastChallengeAttemptAtMs_ = nowMs;
+    sendChallenge();
+  }
 }
