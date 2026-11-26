@@ -17,7 +17,13 @@ public:
 
   bool startupAllowed() const override { return decision_.startupAllowed; }
   bool runtimeAllowed() const override { return decision_.startupAllowed; }
-  bool authorizationRequired() const override { return snapshot_.authorizationRequired; }
+  bool authorizationRequired() const override {
+#if defined(SW_AUTH_REQUIRED_BUILD)
+    return !snapshot_.present || snapshot_.authorizationRequired;
+#else
+    return snapshot_.authorizationRequired;
+#endif
+  }
   const char* authorizationReasonCode() const override {
     return authorizationReasonCodeName(decision_.reason);
   }
@@ -48,7 +54,7 @@ public:
 
   // Bounded non-real-time poll. The main loop or a future authorization worker
   // calls this; only checkpointDue causes a UsageSlot write.
-  void tick(uint32_t nowMs, bool forceCheckpoint = false);
+  bool tick(uint32_t nowMs, bool forceCheckpoint = false);
 
   // Applies a message only after AuthorizationVerifier has checked the
   // signature, canonical payload, device binding and purpose-specific fields.

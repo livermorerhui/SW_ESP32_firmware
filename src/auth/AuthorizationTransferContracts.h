@@ -47,6 +47,8 @@ struct AuthorizationTransferResult {
   const char* reasonCode = "AUTH_TRANSFER_INVALID";
   const char* actualState = "UNKNOWN";
   uint64_t grantVersion = 0;
+  uint32_t usedSessionCount = 0;
+  uint32_t usedRuntimeSec = 0;
 };
 
 // A bounded, connection-scoped replay record for ONLINE_CHECK.  The APP may
@@ -93,6 +95,8 @@ public:
     record_.applied = result.applied;
     record_.persisted = result.persisted;
     record_.grantVersion = result.grantVersion;
+    record_.usedSessionCount = result.usedSessionCount;
+    record_.usedRuntimeSec = result.usedRuntimeSec;
     copyText(record_.reasonCode, sizeof(record_.reasonCode), result.reasonCode);
     copyText(record_.actualState, sizeof(record_.actualState), result.actualState);
   }
@@ -105,6 +109,8 @@ public:
     value.reasonCode = record_.reasonCode;
     value.actualState = record_.actualState;
     value.grantVersion = record_.grantVersion;
+    value.usedSessionCount = record_.usedSessionCount;
+    value.usedRuntimeSec = record_.usedRuntimeSec;
     return value;
   }
 
@@ -118,6 +124,8 @@ private:
     bool applied = false;
     bool persisted = false;
     uint64_t grantVersion = 0;
+    uint32_t usedSessionCount = 0;
+    uint32_t usedRuntimeSec = 0;
     char reasonCode[kReasonBytes + 1]{};
     char actualState[kStateBytes + 1]{};
   };
@@ -204,6 +212,8 @@ public:
   static constexpr size_t kMaxOperationIdBytes = 64;
   static constexpr size_t kMaxReasonBytes = 63;
   static constexpr size_t kMaxStateBytes = 31;
+  static constexpr uint8_t kLegacyProtocolVersion = 1;
+  static constexpr uint8_t kProtocolVersion = 2;
 
   static size_t encode(const char* operationId,
                        const AuthorizationTransferResult& result,
@@ -216,11 +226,13 @@ public:
     const size_t reasonLength = boundedLength(reason, kMaxReasonBytes);
     const size_t stateLength = boundedLength(state, kMaxStateBytes);
     const size_t required = 1 + 1 + 1 + 1 + 1 + operationLength +
-        1 + reasonLength + 1 + stateLength + 8;
+        1 + reasonLength + 1 + stateLength + 8 + 4 + 4;
     if (required > capacity) return 0;
 
     size_t offset = 0;
-    output[offset++] = 1;  // protocol version
+    // The APP keeps accepting kLegacyProtocolVersion and treats the missing
+    // usage fields as zero while new firmware reports the v2 fields below.
+    output[offset++] = kProtocolVersion;
     output[offset++] = static_cast<uint8_t>(result.accepted
         ? AuthorizationAckType::ACK : AuthorizationAckType::NACK);
     output[offset++] = result.applied ? 1 : 0;
@@ -237,7 +249,11 @@ public:
     copyBytes(output + offset, state, stateLength);
     offset += stateLength;
     writeU64(output + offset, result.grantVersion);
-    return offset + 8;
+    offset += 8;
+    writeU32(output + offset, result.usedSessionCount);
+    offset += 4;
+    writeU32(output + offset, result.usedRuntimeSec);
+    return offset + 4;
   }
 
 private:
@@ -256,6 +272,13 @@ private:
 
   static void writeU64(uint8_t* destination, uint64_t value) {
     for (int i = 7; i >= 0; --i) {
+      destination[i] = static_cast<uint8_t>(value & 0xffu);
+      value >>= 8;
+    }
+  }
+
+  static void writeU32(uint8_t* destination, uint32_t value) {
+    for (int i = 3; i >= 0; --i) {
       destination[i] = static_cast<uint8_t>(value & 0xffu);
       value >>= 8;
     }

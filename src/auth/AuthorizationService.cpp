@@ -5,6 +5,10 @@
 #include "auth/AuthorizationVerifier.h"
 #include "core/FirmwareDeviceIdentityProvider.h"
 
+#if defined(SW_AUTH_REQUIRED_BUILD) && !defined(SW_AUTH_TEST_KEY)
+#error "SW_AUTH_REQUIRED_BUILD is restricted to the authorization test image"
+#endif
+
 namespace {
 constexpr size_t kBoardIdMax = sizeof(AuthorizationSnapshot::boardId);
 
@@ -102,8 +106,8 @@ void AuthorizationService::resetUsageMeter(uint32_t nowMs) {
   usageMeter_.reset(budget, baseline, nowMs);
 }
 
-void AuthorizationService::tick(uint32_t nowMs, bool forceCheckpoint) {
-  if (!snapshot_.present || !snapshot_.authorizationRequired) return;
+bool AuthorizationService::tick(uint32_t nowMs, bool forceCheckpoint) {
+  if (!snapshot_.present || !snapshot_.authorizationRequired) return true;
 
   const bool offline = connectionState_ == AuthorizationConnectionState::OFFLINE;
   const bool outputActive = observedWaveOutputActive_;
@@ -118,7 +122,7 @@ void AuthorizationService::tick(uint32_t nowMs, bool forceCheckpoint) {
   if (forceCheckpoint && (update.sessionStart || update.runtimeSeconds > 0)) {
     update.checkpointDue = true;
   }
-  if (!update.checkpointDue) return;
+  if (!update.checkpointDue) return true;
 
   AuthorizationUsage nextUsage = usage_;
   bool sessionApplied = false;
@@ -132,13 +136,14 @@ void AuthorizationService::tick(uint32_t nowMs, bool forceCheckpoint) {
   const uint32_t appliedRuntime = update.runtimeSeconds > remainingRuntime
       ? remainingRuntime : update.runtimeSeconds;
   nextUsage.usedRuntimeSec += appliedRuntime;
-  if (!sessionApplied && appliedRuntime == 0) return;
-  if (!storageAvailable_ || !store_.saveUsage(nextUsage)) return;
+  if (!sessionApplied && appliedRuntime == 0) return false;
+  if (!storageAvailable_ || !store_.saveUsage(nextUsage)) return false;
 
   usage_ = nextUsage;
   evaluate();
   if (sessionApplied) usageMeter_.acknowledgeSessionStart();
   if (appliedRuntime > 0) usageMeter_.acknowledgeRuntimeSeconds(appliedRuntime);
+  return true;
 }
 
 bool AuthorizationService::boardMatches(const AuthorizationSnapshot& candidate) const {
@@ -148,6 +153,18 @@ bool AuthorizationService::boardMatches(const AuthorizationSnapshot& candidate) 
 
 void AuthorizationService::evaluate() {
   decision_ = AuthorizationDecision{};
+#if defined(SW_AUTH_REQUIRED_BUILD)
+  // The authorization test image must never boot with an empty store. The
+  // production unified image leaves this branch out and retains its legacy
+  // full-paid compatibility behavior.
+  if (!snapshot_.present) {
+    decision_.startupAllowed = false;
+    decision_.resumeAllowed = false;
+    decision_.offlineMeteringAllowed = false;
+    decision_.reason = AuthorizationReason::AUTH_REQUIRED;
+    return;
+  }
+#endif
   // No snapshot is the compatibility state for already-sold full-paid
   // devices. It must not suddenly become locked after new firmware ships.
   if (!snapshot_.present || !snapshot_.authorizationRequired) {
@@ -255,6 +272,10 @@ bool AuthorizationService::applyVerifiedSnapshot(const AuthorizationSnapshot& ca
                                                  const AuthorizationUsage* usageOverride,
                                                  const char*& reasonCode) {
   reasonCode = "AUTH_APPLY_FAILED";
+  if (!tick(millis(), true)) {
+    reasonCode = "AUTH_USAGE_PERSIST_FAILED";
+    return false;
+  }
   if (!candidate.present || !boardMatches(candidate)) {
     decision_.reason = AuthorizationReason::DEVICE_MISMATCH;
     decision_.startupAllowed = false;
@@ -278,19 +299,15 @@ bool AuthorizationService::applyVerifiedSnapshot(const AuthorizationSnapshot& ca
           reasonCode = "NONE";
           return true;
         }
-        AuthorizationUsage repaired{};
-        repaired.grantVersion = candidate.grantVersion;
-        strlcpy(repaired.quotaPeriodId, candidate.quotaPeriodId,
-                sizeof(repaired.quotaPeriodId));
-        if (!store_.saveUsage(repaired)) {
-          reasonCode = store_.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH
-              ? "STORAGE_GENERATION_MISMATCH" : "AUTH_STORAGE_UNAVAILABLE";
-          return false;
-        }
-        usage_ = repaired;
-        evaluate();
-        reasonCode = "NONE";
-        return true;
+        // A same-snapshot replay must never repair a mismatched usage
+        // baseline by clearing the UsageSlot. The caller needs recovery from
+        // the persisted pair instead of silently losing consumed quota.
+        reasonCode = "AUTH_USAGE_BASELINE_MISMATCH";
+        decision_.reason = AuthorizationReason::INVALID_SNAPSHOT;
+        decision_.startupAllowed = false;
+        decision_.resumeAllowed = false;
+        decision_.offlineMeteringAllowed = false;
+        return false;
       }
       reasonCode = "AUTH_VERSION_CONFLICT";
       return false;
@@ -328,7 +345,10 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
   // Flush any partial offline usage before a signed update can replace the
   // UsageSlot baseline. This runs in the bounded authorization worker path,
   // never from the Wave event callback.
-  tick(millis(), true);
+  if (!tick(millis(), true)) {
+    reasonCode = "AUTH_USAGE_PERSIST_FAILED";
+    return false;
+  }
   if (message.purpose == AuthorizationPurpose::ONLINE_CHECK) {
     if (!storageAvailable_ || message.serverTimeUtc == 0 ||
         message.responseId[0] == '\0' ||
@@ -350,9 +370,15 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
         strcmp(message.responseId, timeAssist_.responseId) == 0) {
       // A replay of the same verified server response is still a successful
       // online observation and must restore the connection state.
+      const AuthorizationConnectionState previousState = connectionState_;
       connectionState_ = AuthorizationConnectionState::ONLINE;
       evaluate();
-      tick(millis());
+      if (!tick(millis())) {
+        connectionState_ = previousState;
+        evaluate();
+        reasonCode = "AUTH_USAGE_PERSIST_FAILED";
+        return false;
+      }
       reasonCode = "NONE";
       return true;
     }
@@ -375,9 +401,15 @@ bool AuthorizationService::applyVerifiedMessage(const AuthorizationVerifiedMessa
     timeAssist_ = next;
     // A verified ONLINE_CHECK is the only path that restores the online
     // state. An unsigned APP hint can only enter OFFLINE.
+    const AuthorizationConnectionState previousState = connectionState_;
     connectionState_ = AuthorizationConnectionState::ONLINE;
     evaluate();
-    tick(millis());
+    if (!tick(millis())) {
+      connectionState_ = previousState;
+      evaluate();
+      reasonCode = "AUTH_USAGE_PERSIST_FAILED";
+      return false;
+    }
     reasonCode = "NONE";
     return true;
   }

@@ -403,13 +403,15 @@ void test_authorization_ack_applied_persisted_contract() {
   result.reasonCode = "NONE";
   result.actualState = "OFFLINE";
   result.grantVersion = 42;
+  result.usedSessionCount = 3;
+  result.usedRuntimeSec = 1234;
 
   uint8_t frame[128]{};
   const size_t length = AuthorizationAckFrameCodec::encode(
       "offline-op", result, frame, sizeof(frame));
   assert(length > 0);
   size_t offset = 0;
-  assert(frame[offset++] == 1);  // protocol version
+  assert(frame[offset++] == 2);  // protocol version
   assert(frame[offset++] == static_cast<uint8_t>(AuthorizationAckType::ACK));
   assert(frame[offset++] == 1);  // applied
   assert(frame[offset++] == 0);  // persisted
@@ -433,6 +435,14 @@ void test_authorization_ack_applied_persisted_contract() {
   assert(frame[offset++] == 0);
   assert(frame[offset++] == 0);
   assert(frame[offset++] == 42);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 3);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 0);
+  assert(frame[offset++] == 4);
+  assert(frame[offset++] == 210);
   assert(offset == length);
 
   result.applied = false;
@@ -483,6 +493,8 @@ void test_authorization_online_check_replay_contract() {
   original.reasonCode = "NONE";
   original.actualState = "ACTIVE";
   original.grantVersion = 42;
+  original.usedSessionCount = 4;
+  original.usedRuntimeSec = 5678;
 
   AuthorizationOnlineCheckReplay replay;
   replay.remember(77, "online-op", digest, original);
@@ -499,6 +511,8 @@ void test_authorization_online_check_replay_contract() {
   assert(std::strcmp(cached.reasonCode, "NONE") == 0);
   assert(std::strcmp(cached.actualState, "ACTIVE") == 0);
   assert(cached.grantVersion == 42);
+  assert(cached.usedSessionCount == 4);
+  assert(cached.usedRuntimeSec == 5678);
   replay.clear();
   assert(!replay.matches(77, "online-op", digest));
 }

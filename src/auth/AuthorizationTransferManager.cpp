@@ -125,6 +125,10 @@ void AuthorizationTransferManager::reject(const char* reasonCode) {
       ? entitlementName(authorizationService_->snapshot().entitlement)
       : "UNKNOWN";
   result.grantVersion = grantVersion_;
+  if (authorizationService_) {
+    result.usedSessionCount = authorizationService_->usage().usedSessionCount;
+    result.usedRuntimeSec = authorizationService_->usage().usedRuntimeSec;
+  }
   sendResult(result);
   reset();
   // Keep the BLE session usable for an explicit retry. A rejected transfer
@@ -283,6 +287,8 @@ bool AuthorizationTransferManager::handleCommit(const uint8_t* frame, size_t len
   result.reasonCode = "NONE";
   result.actualState = entitlementName(authorizationService_->snapshot().entitlement);
   result.grantVersion = authorizationService_->snapshot().grantVersion;
+  result.usedSessionCount = authorizationService_->usage().usedSessionCount;
+  result.usedRuntimeSec = authorizationService_->usage().usedRuntimeSec;
   sendResult(result);
   if (wasOnlineCheck) {
     onlineCheckReplay_.remember(sessionId_, operationId_, digest, result);
@@ -318,6 +324,10 @@ bool AuthorizationTransferManager::handleOfflineRequest(const uint8_t* frame, si
   result.actualState = accepted ? "OFFLINE" :
       (authorizationService_ ? entitlementName(authorizationService_->snapshot().entitlement) : "UNKNOWN");
   result.grantVersion = grantVersion_;
+  if (authorizationService_) {
+    result.usedSessionCount = authorizationService_->usage().usedSessionCount;
+    result.usedRuntimeSec = authorizationService_->usage().usedRuntimeSec;
+  }
   sendResult(result);
   reset();
   return accepted;
