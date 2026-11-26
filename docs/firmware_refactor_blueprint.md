@@ -492,7 +492,7 @@ algorithm, nonce, signature
 | ESP32 授权验签、设备绑定、持久化、离线计量、运行中软停 | ✅ | 当前分支源码已施工；主机 focused tests 与构建证据已归档 |
 | TEST 固定向量固件验证工程 | ✅ | 4 个正向向量、1 个篡改向量；独立 PlatformIO 工程已编译 |
 | ESP32 产品构建 | ✅ | `esp32s3_unified` 与 `esp32s3_auth_test` 已编译；不等于真机验收 |
-| 本轮 ESP32 固件代码改动 | ✅ | 新增连接会话内 `ONLINE_CHECK` 重放缓存与主机契约测试；两套固件及向量工程已复编译 |
+| 本轮 ESP32 固件代码改动 | ✅ | 新增连接会话内 `ONLINE_CHECK` 重放缓存、ACK v2 用量回报、授权测试镜像空快照门禁、用量检查点失败保护和主机契约测试；两套固件及向量工程已复编译 |
 | APP 连接 epoch Gate | ⏳ | 属于 SW 分支的 opt-in 边界；固件未自动接入全局连接链 |
 | Backend/APP/ESP32 真实闭环 | ⏳ | 需要页面挂载、测试/生产 Signer、真实设备和用户 Run |
 | 目标板资源高水位与运行行为 | ⏳ | 需用户烧录后采集任务栈、队列、延迟、堆和原有功能回归 |
@@ -544,6 +544,13 @@ algorithm, nonce, signature
 
 因此，当前固件包已经完成“签名授权包可验证、可按用途应用、可安全持久化并接入现有启动 Owner”的源码和编译闭环；本轮又完成了“在线签名时间回包→TimeAssistSlot→重启恢复”“Wave 输出事实→授权观察边界”“离线输出→UsageSlot 检查点写回”“额度耗尽→授权原因软停”和“固定 COSE 向量→固件 verifier 编译验证”的源码闭环。仍不代表 APP/Backend 联调、目标板行为或量产安全已经通过，也不能单独作为量产固件。特别是 NVS 不可用时受管设备的 fail-open 边界和生产 trust anchor 尚未收口。上述安全稳定修正已通过静态不变量检查，`esp32s3_auth_test`、`esp32s3_unified`、独立向量验证工程、UsageMeter focused test 和评估器单元测试均已复跑通过。
 - ACK 只有在持久化成功并读回一致后才能表示“授权生效”。
+
+#### 16.4.4 2026-11-25 三端修复后的固件边界
+
+- ACK v2 在 `grant_version` 后追加 `used_session_count`、`used_runtime_sec` 两个大端 U32；ACK v1 仍可由 APP 解析并将用量视为 0。固件成功、拒绝、离线和同会话重放结果都填入当前用量快照，APP 再上报 Backend。
+- `AuthorizationService::tick()` 现在返回检查点写入结果。签名授权或额度更新应用前，若待写 `UsageSlot` 无法持久化，返回 `AUTH_USAGE_PERSIST_FAILED`，不继续替换授权基线；同版本快照但用量 grant/period 不一致返回 `AUTH_USAGE_BASELINE_MISMATCH`，不清零已用量。
+- `SW_AUTH_REQUIRED_BUILD` 仅加入 `esp32s3_auth_test`，授权测试镜像无授权快照时拒绝启动；`esp32s3_unified` 未定义该宏，继续保护已售全款旧固件的免授权兼容路线。该门禁已完成编译检查，尚未做目标板首次启动验收。
+- 当前固件资源开销仍是有界的。授权不新增实时任务，BLE 回调只排队，NVS 仍按检查点低频写入。ESP-IDF 官方文档说明 NVS 适合小数据、低频写入，约 500ms 高频写入会快速损耗闪存，因此当前默认检查点仍为 300 秒。参考 [ESP-IDF 文件系统注意事项](https://docs.espressif.com/projects/esp-idf/en/v5.4/esp32s3/api-guides/file-system-considerations.html)。
 
 授权拒绝建议通过独立的 `StartAdmissionDecision` 返回“商业资格不足”，不新增安全 `FaultCode`，不进入 `FAULT_STOP`，不触发安全停波事件。
 
