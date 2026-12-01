@@ -15,13 +15,13 @@ ESP32 在系统中的角色：
 
 ## Quick Start
 
-接手型号设置、开始就绪、Demo 或工厂交付前，先读 [当前维护与证据入口](docs/system/esp32_demo_release_maintenance.md)。成功经验、失败修正与待验范围均从该入口查阅，历史通过不自动覆盖新的镜像。
+接手型号设置、开始就绪、Demo 或工厂交付前，先读 [当前维护与证据入口](docs/05_release_ota/esp32_demo_release_maintenance.md)。成功经验、失败修正与待验范围均从该入口查阅，历史通过不自动覆盖新的镜像。
 
 正式产品入口是 `esp32s3_unified`（默认环境）。VSCode 选择 `Default` 或
 `esp32s3_unified` 后点击 Upload，与以下命令使用同一套构建。
 产品版本读取 [`firmware_release.json`](firmware_release.json)，构建号由本次源码和构建配置自动生成。
 工厂包必须复制这次构建的镜像，不再另选维护环境重编译。
-操作、导出校验与验收边界见 [产品构建与交付说明](docs/system/product_build_and_factory_export.md)。
+操作、导出校验与验收边界见 [产品构建与交付说明](docs/05_release_ota/product_build_and_factory_export.md)。
 
 ### 1) Build
 ```bash
@@ -99,29 +99,42 @@ Disconnect note:
 
 “核对”说明这份文档是否、何时对照过源码。“未逐条对照源码”表示状态类别只按文档自述判断，内容本身未经核实。新增文档必须写这一行；改变类别时同步更新说明和核对。
 
-### 当前入口
-- 主线 / 支线任务进度表：[docs/progress_firmware_docs_architecture.md](docs/progress_firmware_docs_architecture.md)
-- 维护与证据总入口：[docs/system/esp32_demo_release_maintenance.md](docs/system/esp32_demo_release_maintenance.md)
-- 产品构建与工厂导出：[docs/system/product_build_and_factory_export.md](docs/system/product_build_and_factory_export.md)
-- 开发指南：[docs/firmware_developer_guide.md](docs/firmware_developer_guide.md)
-- **固件架构（功能分区、各模块设计、并发模型、调整建议，含 Demo APP 对应关系）：[docs/firmware_architecture.md](docs/firmware_architecture.md)**；按功能区查专题文档见其第 11 节
-- 任务与线程细节：[docs/architecture_runtime.md](docs/architecture_runtime.md)、重构蓝图：[docs/firmware_refactor_blueprint.md](docs/firmware_refactor_blueprint.md)
-- BLE 通讯语义（正式 SW APP）：[docs/system/esp32_app_communication_semantics.md](docs/system/esp32_app_communication_semantics.md)
-- BLE 重构冻结清单：[docs/system/esp32_ble_safe_refactor_freeze_checklist.md](docs/system/esp32_ble_safe_refactor_freeze_checklist.md)
-- Demo APP 协议：[docs/demo_app_protocol.md](docs/demo_app_protocol.md)、BLE 初始化：[docs/ble-init-contract.md](docs/ble-init-contract.md)
-- 实时流订阅：[docs/system/esp32_realtime_stream_subscription_contract.md](docs/system/esp32_realtime_stream_subscription_contract.md)
-- 开始就绪合同：[docs/start-readiness-contract.md](docs/start-readiness-contract.md)
-- 硬件与引脚：[docs/hardware.md](docs/hardware.md)、[docs/system/esp32s3_pin_profiles.md](docs/system/esp32s3_pin_profiles.md)
-- BLE OTA 合同：[docs/system/esp32_ble_firmware_ota_contract.md](docs/system/esp32_ble_firmware_ota_contract.md)
-- 日志策略：[docs/system/firmware_log_policy.md](docs/system/firmware_log_policy.md)
-- 架构图索引：[docs/architecture/diagrams.md](docs/architecture/diagrams.md)
+### 目录结构
 
-### 历史参考（不作为现行合同）
-- 旧版 BLE 协议与 GATT 说明：[docs/protocol.md](docs/protocol.md)
-- 早期架构与总览：[docs/architecture.md](docs/architecture.md)、[docs/system_overview.md](docs/system_overview.md)
-- 阶段进度与路线图：[docs/project_status.md](docs/project_status.md)、[docs/roadmap_v1.md](docs/roadmap_v1.md)
-- 安全设计：[docs/safety_design.md](docs/safety_design.md)
-- 开发工作流：[docs/development_workflow.md](docs/development_workflow.md)
+`docs/` 先按功能区分目录，再在目录内用状态行区分合同、参考和蓝图；历史与记录统一放在 `docs/archive/<功能区>/`，不参与日常查阅。
+
+```text
+docs/
+├── firmware_architecture.md     固件架构总入口（功能区、模块设计、并发模型、调整建议）
+├── progress_firmware_docs_architecture.md   主线 / 支线任务进度表
+├── 00_overview/       总览：运行架构、开发指南、重构蓝图
+├── 01_ble_protocol/   ①② BLE 通信与协议：通讯语义、冻结清单、实时流订阅合同
+├── 02_safety_state/   ④ 安全与状态：开始就绪合同、安全行为、运动安全设计
+├── 03_wave_output/    ⑤ 律动输出：输出幅值、连接提示音
+├── 04_measurement/    ⑥⑦⑧ 测量、判定、校准：激光语义、传感器配置、IIC 施工
+├── 05_release_ota/    ⑨ 发布与 OTA：维护入口、产品构建、OTA 合同
+├── 06_demo_app/       Demo APP：协议、型号兼容、校准指南、工程控制台
+├── 07_hardware/       硬件与引脚
+├── 08_dev_test/       ⑩ 日志与开发测试：CI、测试计划、日志策略、模拟固件
+├── architecture/      架构图（SVG）
+├── protocol/          协议样本数据（golden frames / vectors）
+└── archive/           历史与记录，按功能区分子目录
+```
+
+### 常用入口
+
+| 想做什么 | 先读 |
+|---|---|
+| 了解固件整体架构 | [固件架构](docs/firmware_architecture.md) |
+| 看本轮工作进度 | [主线 / 支线进度表](docs/progress_firmware_docs_architecture.md) |
+| 维护型号设置、开始就绪、工厂交付 | [维护与证据入口](docs/05_release_ota/esp32_demo_release_maintenance.md) |
+| 构建、上传、工厂导出 | [产品构建与工厂导出](docs/05_release_ota/product_build_and_factory_export.md) |
+| 改 BLE 命令、回包或事件 | [BLE 重构冻结清单](docs/01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md)、[通讯语义](docs/01_ble_protocol/esp32_app_communication_semantics.md)、[Demo APP 协议](docs/06_demo_app/demo_app_protocol.md) |
+| 改开始条件或保护逻辑 | [开始就绪合同](docs/02_safety_state/start-readiness-contract.md)、[固件安全行为](docs/02_safety_state/firmware_safety_behavior.md) |
+| 改引脚或接线 | [硬件说明](docs/07_hardware/hardware.md)、[引脚 profile](docs/07_hardware/esp32s3_pin_profiles.md) |
+| 开发入门、任务与线程细节 | [开发指南](docs/00_overview/firmware_developer_guide.md)、[运行架构](docs/00_overview/architecture_runtime.md) |
+
+每个功能区的完整文档清单见[固件架构第 11 节](docs/firmware_architecture.md)；历史文档在 `docs/archive/` 对应子目录中。
 
 ## 项目结构（简要）
 
@@ -133,11 +146,11 @@ Disconnect note:
 
 ## DevOps / CI
 
-- [公司固件发布交接](docs/system/product_build_and_factory_export.md#公司固件发布交接)
-- [GitHub CI、夜间构建与测试](docs/devops.md)
-- 自动化测试工具说明：[`docs/testing_automation.md`](docs/testing_automation.md)
+- [公司固件发布交接](docs/05_release_ota/product_build_and_factory_export.md#公司固件发布交接)
+- [GitHub CI、夜间构建与测试](docs/08_dev_test/devops.md)
+- 自动化测试工具说明：[`docs/08_dev_test/testing_automation.md`](docs/08_dev_test/testing_automation.md)
 
 ## Roadmap
 
-- SonicWave Firmware v1.0 路线图：[`docs/roadmap_v1.md`](docs/roadmap_v1.md)
-- ESP32 BLE OTA 正式规划：[`docs/system/esp32_ble_ota_development_plan.md`](docs/system/esp32_ble_ota_development_plan.md)
+- SonicWave Firmware v1.0 路线图：[`docs/archive/00_overview/roadmap_v1.md`](docs/archive/00_overview/roadmap_v1.md)
+- ESP32 BLE OTA 正式规划：[`docs/05_release_ota/esp32_ble_ota_development_plan.md`](docs/05_release_ota/esp32_ble_ota_development_plan.md)

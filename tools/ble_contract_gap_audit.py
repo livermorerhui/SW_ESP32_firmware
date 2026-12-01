@@ -11,9 +11,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FORMAL_DOCS = [
-    "docs/system/esp32_app_communication_semantics.md",
-    "docs/system/esp32_ble_safe_refactor_freeze_checklist.md",
-    "docs/demo_app_protocol.md",
+    "docs/01_ble_protocol/esp32_app_communication_semantics.md",
+    "docs/01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md",
+    "docs/06_demo_app/demo_app_protocol.md",
     "docs/protocol/golden_frames/sonicwave_ble_frames_v1.jsonl",
 ]
 # "PREFIX:NAME" or "PREFIX:NAME?" string literals (prefix >= 2 chars to skip log tags like "E:")
