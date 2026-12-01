@@ -1,6 +1,6 @@
 # Project Status
 
-> 状态：历史参考；不作为现行合同，当前入口见 [维护索引](system/esp32_demo_release_maintenance.md)（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+> 状态：历史｜阶段进度；当前入口见维护索引｜核对：未逐条对照源码（2026-12-01 补标）
 
 ## 2026-04-09 Phase 4 Current Progress: Low-Risk Power Pass Advanced
 

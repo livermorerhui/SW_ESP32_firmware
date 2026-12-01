@@ -1,6 +1,7 @@
 # ESP32 Autonomous Training Session Contract (Historical Proposal; Not Applicable)
 
-状态：历史提案；不代表当前固件合同、产品目标或施工授权
+> 状态：历史｜历史提案；不代表当前固件合同、产品目标或施工授权｜核对：文档自述，未逐条对照源码
+
 文档类型：历史 firmware / BLE 架构讨论
 适用范围：仅用于理解曾讨论过的 DEVICE_OWNED_SESSION 方案
 Owner：无当前实现 Owner

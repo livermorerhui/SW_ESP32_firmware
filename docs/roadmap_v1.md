@@ -1,6 +1,6 @@
 # SonicWave Firmware v1.0 Roadmap
 
-> 状态：历史参考；不作为现行合同，当前入口见 [维护索引](system/esp32_demo_release_maintenance.md)（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+> 状态：历史｜v1.0 路线图；当前入口见维护索引｜核对：未逐条对照源码（2026-12-01 补标）
 
 ## 0. Current Stage Update
 

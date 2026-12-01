@@ -1,6 +1,7 @@
 # ESP32 BLE Firmware OTA Contract
 
-状态：当前正式
+> 状态：正式合同｜SW APP 经 BLE 更新 ESP32 固件｜核对：文档自述，未逐条对照源码
+
 文档类型：合同
 适用范围：SW APP 通过 BLE 更新 SonicWave ESP32-S3 N16R8 固件
 Owner：SW_ESP3_Firmware OTA / SW Android 设备接入

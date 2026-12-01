@@ -1,9 +1,9 @@
 # ESP32 Firmware Remaining Work And Lessons
 
+> 状态：历史｜阶段经验和历史记录；优化优先级入口已迁移到 esp32_firmware_optimization_priority_table.md｜核对：文档自述，未逐条对照源码
+
 最后更新时间：2026-05-17
 
-> 状态说明：本文保留为阶段经验和历史记录。ESP32 固件后续优化的单一优先级入口已迁移到 `docs/system/esp32_firmware_optimization_priority_table.md`。
->
 > 重要更新：`degraded measurement circuit-breaker / low-frequency probe` 已在 2026-05-17 完成 `MeasurementAvailabilityProbePolicy` 实现、本地验证和真机 capture 复核，不再是待实现项。
 
 ## 1. 当前可交付点

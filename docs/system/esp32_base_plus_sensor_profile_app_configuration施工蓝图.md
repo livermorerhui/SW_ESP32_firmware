@@ -1,9 +1,10 @@
 # ESP32 Base/Plus 与 Demo APP 传感器配置施工蓝图
 
+> 状态：蓝图｜阶段 B 代码层收口（有限）；Demo APP 阶段 C 离线测试通过，待 Android Studio Run 与真机 BLE 验收；E8-C02 旧机过桥、E8-P02 完整 golden/低 MTU、E8-M 主链集成回放、旧镜像回刷与真机仍待验收｜核对：文档自述，未逐条对照源码
+
 版本：E8-BASE-PLUS-SENSOR-PROFILE
 日期：2026-10-12
 最近复核：2026-10-13
-状态：阶段 B **代码层收口（有限）**；Demo APP 阶段 C **离线测试通过，待 Android Studio Run 与真机 BLE 验收**；E8-C02 旧机过桥、E8-P02 完整 golden/低 MTU、E8-M 主链集成回放、旧镜像回刷与真机仍待验收
 适用范围：ESP32 统一固件、Demo APP、BLE 配置与真机验收
 明确不包含：CYD3S1612-IIC 的最终判断参数、传感器品牌自动识别、SW APP 页面改造
 

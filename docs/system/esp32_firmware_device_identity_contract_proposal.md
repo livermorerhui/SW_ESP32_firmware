@@ -1,6 +1,6 @@
 # ESP32 固件设备身份合同（拟议）
 
-状态：`proposed`。固件、Android、backend 的基础代码和 focused tests 已完成；尚缺真实设备 readback、数据库 migration 和 iOS 实现/联调证据，因此还不能写成已全面生效的正式 OTA 合同。2026-07-23 产品要求已扩展：仅有 iPhone/iPad 的旧固件设备也必须能完成第一次迁移；第 5 节旧的 Android-only 限制已废止，待跨仓 implementation blueprint 落地。
+> 状态：蓝图｜`proposed`。固件、Android、backend 的基础代码和 focused tests 已完成；尚缺真实设备 readback、数据库 migration 和 iOS 实现/联调证据，因此还不能写成已全面生效的正式 OTA 合同。2026-07-23 产品要求已扩展：仅有 iPhone/iPad 的旧固件设备也必须能完成第一次迁移；第 5 节旧的 Android-only 限制已废止，待跨仓 implementation blueprint 落地｜核对：文档自述，未逐条对照源码
 
 ## 1. 目的与边界
 
