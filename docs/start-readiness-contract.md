@@ -165,6 +165,9 @@ Validation note:
 
 - `python3 tools/run_evaluator_unit_tests.py` covers the host-side pure
   evaluator contract without hardware.
+- `python3 tools/run_state_machine_unit_tests.py` compiles the production
+  `SystemStateMachine` with fakes and checks the start gate, readiness
+  transitions, safety actions and recovery timing (single-threaded only).
 - `python3 -m platformio run -e esp32s3` must still pass after evaluator
   changes.
 
