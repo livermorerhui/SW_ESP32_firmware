@@ -15,14 +15,17 @@
 - Service UUID: `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`
 - RX Characteristic（APP -> ESP32）: `6E400002-B5A3-F393-E0A9-E50E24DCCA9E`（Write）
 - TX Characteristic（ESP32 -> APP）: `6E400003-B5A3-F393-E0A9-E50E24DCCA9E`（Notify）
-- 设备名: `SonicWave_Hub`
+- 设备名（广播名，按已保存型号生成，见 `src/transport/ble/BleDeviceConfigEffects.cpp`）:
+  - `SonicWave_Base` / `SonicWave_Plus` / `SonicWave_Pro` / `SonicWave_Ultra`
+  - 型号配置无效或未配置时为 `SonicWave_Service`
+  - Demo 扫描时优先按 Service UUID 匹配，其次按名称包含 `SonicWave` 匹配
 
 ### 2. 主协议（Primary）
 
 #### 2.1 能力探测
 - 请求: `CAP?`
-- 预期回包:
-  - `ACK:CAP fw=SW-HUB-1.0.0 proto=2 platform_model=<BASE|PLUS|PRO|ULTRA> laser_installed=<0|1> ... cue_supported=<0|1>`
+- 预期回包（`fw` 取自 `firmware_release.json` 的 `version`，随发布变化，APP 不得写死）:
+  - `ACK:CAP fw=<产品版本，如 SW-ESP32-1.1.4> proto=2 platform_model=<BASE|PLUS|PRO|ULTRA> laser_installed=<0|1> ... cue_supported=<0|1>`
 
 #### 2.2 设备配置
 - 写入设备画像:
