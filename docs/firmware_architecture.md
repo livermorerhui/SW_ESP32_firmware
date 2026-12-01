@@ -257,7 +257,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 
 两个任务都在 core 1。`BleCtrl` 优先级高于 `LaserTask`，可以在 `LaserTask` 执行状态机方法到一半时抢占，再调用 `requestStart()` 等方法；`requestStart()` 还会读取 `LaserModule` 正在更新的字段。理论上可能出现“判定离台的暂停刚设置一半时开始被放行”或快照字段不一致。
 
-当前没有日志或测试证明这种交错实际发生过，也没有测试证明它不会发生。处理建议见第 10 节第 1 项：先补状态机单元测试与并发场景测试，再决定采用“状态机输入统一进一个队列”或“公开方法加互斥锁”。
+当前没有日志或测试证明这种交错实际发生过，也没有测试证明它不会发生。处理建议见第 10 节第 1 项：状态机单线程单测已补（第 10 节第 3 项），下一步补并发场景测试，再决定采用“状态机输入统一进一个队列”或“公开方法加互斥锁”。
 
 事件发布是同步的：`EventBus::publish()` 在发布方任务里直接调用 `BleTransport::onEvent()` 编码并入队，`SNAPSHOT` 类事件还会在发布方任务中读取状态机快照。
 
@@ -304,7 +304,7 @@ Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`�
 |---|---|---|---|
 | 1 | 状态机无并发保护 | `SystemStateMachine` 内无锁，被 `BleCtrl`（优先级 3）和 `LaserTask`（优先级 2）同时调用，见第 6.3 节 | 先补测试；再把状态机输入统一进一个队列，或给公开方法加互斥锁；`LaserModule` 对外事实改为加锁快照 |
 | 2 | `LaserModule` 过大 | `LaserModule.cpp` 3315 行，定义约 114 个成员函数，横跨 ⑥⑦⑧，并直接打开 NVS | 拆出“测量运行时”“判定运行时”“配置运行时”，`LaserModule` 只做调度 |
-| 3 | 核心状态机缺直接单测 | 状态机 1157 行，只有桩代码与源码文本检查间接覆盖；`LaserModule`、`BleTransport`、`WaveModule` 无主机测试；纯判定组件已有单测 | 先补状态机转换与恢复测试，作为第 1、2 项的安全网 |
+| 3 | 核心状态机单测（**已补单线程部分**） | 2026-12-01 新增 `python3 tools/run_state_machine_unit_tests.py`：原样编译 `SystemStateMachine.cpp`，23 个场景、147 项检查，覆盖开始门禁、离台/摔倒/断连/测量不可用、降级路径、故障恢复计时、“只有 RUNNING 才输出”不变式；5 个人为注入的缺陷均被测出。仍未覆盖：多任务并发、真机时序；`LaserModule`、`BleTransport`、`WaveModule` 仍无主机测试 | 下一步补第 1 项的并发场景测试 |
 | 4 | 开始就绪写入点分散 | `LaserModule.cpp` 内 13 处 `setStartReadiness` | 收敛为一个就绪事实出口，④ 仍是最终裁决 |
 | 5 | 配置集中在一个文件 | `GlobalConfig.h` 240 行，混放引脚、阈值、UUID、安全策略 | 按功能区拆分，安全策略单独成文件 |
 | 6 | 命名与死代码 | `LegacyCommandAdapter` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；`HubAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
