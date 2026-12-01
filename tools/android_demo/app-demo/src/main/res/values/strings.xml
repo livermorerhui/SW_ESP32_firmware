@@ -9,7 +9,6 @@
     <string name="action_connect">Connect</string>
     <string name="action_zero">ZERO</string>
     <string name="action_calibrate">CALIBRATE</string>
-    <string name="action_cal_zero">CAL:ZERO</string>
     <string name="action_set">SET</string>
     <string name="action_start">START</string>
     <string name="action_stop">STOP</string>
@@ -416,8 +415,6 @@
     <string name="calibration_info_write_title">Write Device</string>
     <string name="calibration_info_write_message">Only Write Model deploys the selected linear or quadratic model to the ESP32 through CAL:SET_MODEL. Recorded points and fitted curves remain local until then.</string>
     <string name="label_zero_explanation">Parameter reset only clears the weight model a/b/c. Set the device-specific empty distance on the Model page before fitting.</string>
-    <string name="confirm_scale_zero_title">Write zero to device?</string>
-    <string name="confirm_scale_zero_message">ZERO sends SCALE:ZERO to the ESP32 immediately and refreshes the device-side baseline. Cancel does not send anything. There is no automatic undo after writing.</string>
     <string name="confirm_cal_zero_title">Clear calibration parameters?</string>
     <string name="confirm_cal_zero_message">Clear only the device weight model (a/b/c). The independent empty distance remains unchanged.</string>
     <string name="label_recording_state_active">Recording state: active, calibration-point capture is enabled.</string>
@@ -499,7 +496,6 @@
     <string name="label_get_model_explanation">GET MODEL: read the currently deployed model parameters from the device.</string>
     <string name="label_set_model_explanation">SET MODEL: write the current ref/c0/c1/c2 inputs to the device for runtime weight calculation.</string>
     <string name="label_set_model_primary_explanation">Write Model deploys the currently selected/prepared model. This is the primary final action in the normal calibration flow.</string>
-    <string name="label_cal_zero_explanation">The old CAL:ZERO path is kept for engineering compatibility. Empty distance is set separately on the Model page.</string>
     <string name="label_calibrate_explanation">CALIBRATE: apply the current Z/K values through SCALE:CAL. This is the legacy linear calibration path, not an automatic commit of the comparison result.</string>
     <string name="label_legacy_calibration_title">Legacy Z/K Calibration Path</string>
     <string name="label_model_reference_explanation">Model Reference: runtime ref distance. The comparison fit uses the same runtime distance unit internally.</string>
@@ -572,7 +568,6 @@
 
     <string name="message_connected">Connected</string>
     <string name="message_connect_failed">Connect failed: %1$s</string>
-    <string name="message_invalid_calibration">Invalid calibration values</string>
     <string name="message_invalid_capture_reference">Invalid capture reference weight</string>
     <string name="message_invalid_model_values">Invalid calibration model values</string>
     <string name="message_model_requires_primary">Model deployment requires a connected primary device.</string>
@@ -594,10 +589,8 @@
     <string name="capture_unavailable_no_live_distance">Capture unavailable: there is no current live distance snapshot yet.</string>
     <string name="capture_unavailable_generic">Capture unavailable: satisfy the capture conditions first.</string>
     <string name="capture_status_timeout">Calibration capture timed out. Confirm live data and stability, then retry.</string>
-    <string name="cal_zero_status_timeout">Parameter zeroing timed out. Confirm the device connection and live stream, then retry.</string>
     <string name="write_model_status_timeout">Model write or readback timed out. Confirm the device connection, then retry.</string>
     <string name="capture_status_pending">Legacy device capture requested. Waiting for the device to validate the current stable sample. Reference weight=%1$.2f kg</string>
-    <string name="cal_zero_status_pending">CAL:ZERO request is already being processed. Please wait for the device response.</string>
     <string name="capture_status_recorded">Capture succeeded: recorded point #%2$d, %1$d points total.</string>
     <string name="capture_status_legacy_recorded">Legacy device capture also returned a point: point #%2$d, %1$d points total.</string>
     <string name="capture_status_send_failed">Capture request failed to send: %1$s</string>

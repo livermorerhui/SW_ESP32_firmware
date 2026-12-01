@@ -148,8 +148,6 @@ data class UiState(
     val intensity: Int = 80,
     val freqInput: String = "20",
     val intensityInput: String = "80",
-    val zeroInput: String = "-22.0",
-    val factorInput: String = "1.0",
     val captureReferenceInput: String = "70.0",
     val modelType: CalibrationModelType = CalibrationModelType.LINEAR,
     val modelRefInput: String = "0.0",
@@ -262,12 +260,10 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
     private var disconnectRequested: Boolean = false
     private var hadConnectedSession: Boolean = false
     private var awaitingCalibrationCaptureResult: Boolean = false
-    private var awaitingCalibrationZeroResult: Boolean = false
     private var awaitingModelWriteResult: Boolean = false
     private var awaitingModelReadback: Boolean = false
     private var legacyModelWriteJob: Job? = null
     private var calibrationCaptureTimeoutJob: Job? = null
-    private var calibrationZeroTimeoutJob: Job? = null
     private var modelWriteTimeoutJob: Job? = null
     private var modelReadbackTimeoutJob: Job? = null
     private var emptyDistanceTimeoutJob: Job? = null
@@ -571,9 +567,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         awaitingCalibrationCaptureResult = false
         calibrationCaptureTimeoutJob?.cancel()
         calibrationCaptureTimeoutJob = null
-        awaitingCalibrationZeroResult = false
-        calibrationZeroTimeoutJob?.cancel()
-        calibrationZeroTimeoutJob = null
         awaitingModelWriteResult = false
         modelWriteTimeoutJob?.cancel()
         modelWriteTimeoutJob = null
@@ -802,9 +795,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         awaitingCalibrationCaptureResult = false
         calibrationCaptureTimeoutJob?.cancel()
         calibrationCaptureTimeoutJob = null
-        awaitingCalibrationZeroResult = false
-        calibrationZeroTimeoutJob?.cancel()
-        calibrationZeroTimeoutJob = null
         awaitingModelWriteResult = false
         modelWriteTimeoutJob?.cancel()
         modelWriteTimeoutJob = null
@@ -928,14 +918,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 ).resetWaveRuntime()
         }
         publishTestSessionPanel(force = true)
-    }
-
-    fun updateZeroInput(value: String) {
-        _uiState.update { it.copy(zeroInput = value) }
-    }
-
-    fun updateFactorInput(value: String) {
-        _uiState.update { it.copy(factorInput = value) }
     }
 
     fun updateCaptureReferenceInput(value: String) {
@@ -1109,20 +1091,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(intensityInput = intensity.toString(), intensity = intensity) }
         appendSystemLog("[WAVE_UI] preset intensity=$intensity")
         scheduleLiveWaveParamSend(trigger = "intensity_preset", immediate = true)
-    }
-
-    fun sendZero() {
-        sendCommand(Command.ScaleZero, "SCALE:ZERO")
-    }
-
-    fun sendCalibrate() {
-        val zero = _uiState.value.zeroInput.toFloatOrNull()
-        val factor = _uiState.value.factorInput.toFloatOrNull()
-        if (zero == null || factor == null) {
-            _uiState.update { it.copy(lastAckOrError = text(R.string.message_invalid_calibration)) }
-            return
-        }
-        sendCommand(Command.ScaleCal(zeroDistance = zero, scaleFactor = factor), "SCALE:CAL")
     }
 
     fun sendWaveStart() {
@@ -2667,45 +2635,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showLaserFaultDialog = false) }
     }
 
-    fun sendCalibrationZero() {
-        if (awaitingCalibrationZeroResult) {
-            _uiState.update {
-                it.copy(lastAckOrError = text(R.string.cal_zero_status_pending))
-            }
-            return
-        }
-        awaitingCalibrationZeroResult = true
-        calibrationZeroTimeoutJob?.cancel()
-        calibrationZeroTimeoutJob = viewModelScope.launch {
-            delay(CALIBRATION_REQUEST_TIMEOUT_MS)
-            if (!awaitingCalibrationZeroResult) return@launch
-            awaitingCalibrationZeroResult = false
-            appendSystemLog("[CAL_UI] calZero timeout after ${CALIBRATION_REQUEST_TIMEOUT_MS}ms")
-            _uiState.update { it.copy(lastAckOrError = text(R.string.cal_zero_status_timeout)) }
-        }
-        appendSystemLog("[CAL_UI] calZeroRequested")
-        viewModelScope.launch {
-            runCatching {
-                client.send(Command.CalibrationZero)
-            }.onSuccess {
-                _uiState.update { it.copy(lastAckOrError = text(R.string.message_sent, "CAL:ZERO")) }
-            }.onFailure { error ->
-                awaitingCalibrationZeroResult = false
-                calibrationZeroTimeoutJob?.cancel()
-                calibrationZeroTimeoutJob = null
-                _uiState.update {
-                    it.copy(
-                        lastAckOrError = text(
-                            R.string.message_send_failed,
-                            "CAL:ZERO",
-                            error.message ?: text(R.string.common_not_available),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
     fun startRecording() {
         if (_uiState.value.isRecording) return
         viewModelScope.launch(Dispatchers.IO) {
@@ -3341,7 +3270,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     emptyModelReadbackTimeoutJob = null
                     hadConnectedSession = false
                     awaitingCalibrationCaptureResult = false
-                    awaitingCalibrationZeroResult = false
                     awaitingModelWriteResult = false
                     awaitingModelReadback = false
                     legacyModelWriteJob?.cancel()
@@ -4279,9 +4207,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     is Event.FallStopProtection, is Event.LeaveProtection -> Unit
 
                     is Event.CalibrationZeroResult -> {
-                        awaitingCalibrationZeroResult = false
-                        calibrationZeroTimeoutJob?.cancel()
-                        calibrationZeroTimeoutJob = null
                         awaitingModelWriteResult = false
                         awaitingModelReadback = false
                         pendingWriteModelType = null

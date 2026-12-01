@@ -290,14 +290,6 @@ fun CalibrationToolsSection(
                     Button(onClick = actions.commands.onGetModel) {
                         Text(stringResource(R.string.action_get_model))
                     }
-                    Button(
-                        onClick = actions.commands.onCalibrationZero,
-                        enabled = uiState.isConnected &&
-                            uiState.protocolMode == com.sonicwave.protocol.ProtocolMode.PRIMARY &&
-                            uiState.weightModelClearSupported == true,
-                    ) {
-                        Text(stringResource(R.string.action_cal_zero))
-                    }
                 }
 
                 OutlinedTextField(

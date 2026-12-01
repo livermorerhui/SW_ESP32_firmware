@@ -62,8 +62,7 @@
 - 提示音失败不影响连接、WAVE、停止和 Plus 运行状态判断。
 
 #### 2.5 测重与校准
-- 归零: `SCALE:ZERO`
-- 校准: `SCALE:CAL z=<zeroDistance>,k=<scaleFactor>`
+- 归零 / 旧校准: `SCALE:ZERO`、`SCALE:CAL z=<zeroDistance>,k=<scaleFactor>` 仍由固件支持；Demo 界面自 2026-12-01 起不再发送（此前已无按钮可达）
 - 参数归零/清除体重模型: `CAL:CLEAR_WEIGHT_MODEL`
 - 空载距离读取/设置/清除: `EMPTY:GET` / `EMPTY:SET distance_mm=<finite>` / `EMPTY:CLEAR`
 - 记录校准点: `CAL:CAPTURE w=<referenceWeightKg>`
@@ -218,6 +217,6 @@
 | `DEBUG:MOTION_SAMPLING enabled=<0\|1>` | 也接受 `mode=`，布尔取值同其他 DEBUG 开关；不要求 `laser_available` | Demo debug（冻结清单 §5.1 已冻结命令名） | `src/core/CommandDecoder.cpp:397-410` |
 | `ACK:MOTION_SAMPLING enabled=<0\|1> fall_action_suppressed=<0\|1>` | `fall_action_suppressed = !fallStopEnabled()`，即当前摔倒自动停波是否被关闭 | Demo debug；Demo 按通用 ACK 记录，未按字段解析；SW APP 不消费 | `src/HubAckBuilder.h:312-318`、`src/services/ProtectionCommandService.cpp:50-55` |
 
-#### 8.6 本次补录发现的 Demo 消费层差异（只登记，未改）
+#### 8.6 本次补录发现的 Demo 消费层差异
 
-- Demo `ProtocolCodec.parseCalibrationZeroResult()` 只识别 `ACK:CAL_ZERO` 与 `NACK:CAL_ZERO ...`，而固件 `CAL:ZERO` 失败回的是 `NACK:<reason>`（见 8.3）。失败时 Demo 收到的是通用 `Event.Nack`，`awaitingCalibrationZeroResult` 的收口方式与 UI 提示尚未核实。修正方向（改 Demo 解析或改固件回包）需用户决定；改固件属于协议变更。
+- 固件 `CAL:ZERO` 失败回 `NACK:<reason>`，而 Demo `ProtocolCodec.parseCalibrationZeroResult()` 只识别 `ACK:CAL_ZERO` 与 `NACK:CAL_ZERO ...`。2026-12-01 复核发现 Demo 界面上标为「CAL:ZERO」的按钮实际与「参数归零」相同，发送的是 `CAL:CLEAR_WEIGHT_MODEL`，发 `CAL:ZERO` 的代码没有界面入口；该重复按钮与无入口代码已删除，因此这项差异不影响 Demo 操作。仍有其他工具发送 `CAL:ZERO` 时才需要处理回包格式，是否存在这类工具尚未核实。

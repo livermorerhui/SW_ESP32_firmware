@@ -9,7 +9,6 @@
     <string name="action_connect">连接</string>
     <string name="action_zero">归零</string>
     <string name="action_calibrate">校准</string>
-    <string name="action_cal_zero">CAL:ZERO</string>
     <string name="action_set">设置</string>
     <string name="action_start">开始</string>
     <string name="action_stop">停止</string>
@@ -413,8 +412,6 @@
     <string name="calibration_info_write_title">写入设备</string>
     <string name="calibration_info_write_message">只有点击写入模型，当前选中的线性或二次模型才会通过 CAL:SET_MODEL 部署到 ESP32。记录点和拟合曲线都先停留在 APP 本地。</string>
     <string name="label_zero_explanation">参数归零只清除体重模型 a/b/c。拟合前请先在型号页设置本设备的空载距离。</string>
-    <string name="confirm_scale_zero_title">确认写入归零？</string>
-    <string name="confirm_scale_zero_message">“归零”会立即向 ESP32 发送 SCALE:ZERO，并刷新设备侧基准。取消不会发送。写入后当前版本不会自动撤回。</string>
     <string name="confirm_cal_zero_title">确认清空校准参数？</string>
     <string name="confirm_cal_zero_message">只清除设备体重模型（a/b/c），不改变独立的空载距离。</string>
     <string name="label_recording_state_active">录制状态：已开始，可记录校准点。</string>
@@ -496,7 +493,6 @@
     <string name="label_get_model_explanation">获取模型：从设备读取当前已部署模型参数。</string>
     <string name="label_set_model_explanation">写入模型：将当前输入的 ref/c0/c1/c2 写入设备，供运行时重量计算使用。</string>
     <string name="label_set_model_primary_explanation">写入模型：把当前选中并已准备好的模型部署到设备。这是正常校准流程里的主要最终动作。</string>
-    <string name="label_cal_zero_explanation">旧 CAL:ZERO 仅保留为工程兼容路径。空载距离在型号页单独设置。</string>
     <string name="label_calibrate_explanation">校准：通过当前 Z/K 参数执行 SCALE:CAL，属于旧线性校准路径，不等于线性/二次拟合比较结果自动提交。</string>
     <string name="label_legacy_calibration_title">旧 Z/K 校准路径</string>
     <string name="label_model_reference_explanation">模型参考值：运行时参考距离 ref。拟合内部也会使用同一运行时距离单位。</string>
@@ -569,7 +565,6 @@
 
     <string name="message_connected">已连接</string>
     <string name="message_connect_failed">连接失败：%1$s</string>
-    <string name="message_invalid_calibration">校准参数无效</string>
     <string name="message_invalid_capture_reference">校准参考重量无效</string>
     <string name="message_invalid_model_values">校准模型参数无效</string>
     <string name="message_model_requires_primary">模型写入需要已连接且能力确认完成的 primary 设备。</string>
@@ -591,10 +586,8 @@
     <string name="capture_unavailable_no_live_distance">录点不可用：当前还没有可用的实时距离快照。</string>
     <string name="capture_unavailable_generic">录点不可用：请先满足录点条件。</string>
     <string name="capture_status_timeout">校准点采集超时，请确认实时数据和稳定状态后重试。</string>
-    <string name="cal_zero_status_timeout">参数归零超时，请确认设备连接和实时流后重试。</string>
     <string name="write_model_status_timeout">模型写入或回读超时，请确认设备连接后重试。</string>
     <string name="capture_status_pending">已发送旧设备录点请求，等待设备校验当前稳定样本。参考重量=%1$.2f kg</string>
-    <string name="cal_zero_status_pending">CAL:ZERO 请求正在处理中，请等待设备返回。</string>
     <string name="capture_status_recorded">录点成功：已记录第 %2$d 个校准点，当前共 %1$d 个点。</string>
     <string name="capture_status_legacy_recorded">旧设备录点也返回了一个点：第 %2$d 个校准点，当前共 %1$d 个点。</string>
     <string name="capture_status_send_failed">记录请求发送失败：%1$s</string>

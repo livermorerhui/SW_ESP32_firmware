@@ -22,7 +22,6 @@ data class CalibrationCommandCallbacks(
     val onClearCalibrationPoints: () -> Unit,
     val onGetModel: () -> Unit,
     val onSetModel: () -> Unit,
-    val onCalibrationZero: () -> Unit,
     val onToggleEngineeringSection: () -> Unit,
     val onToggleVerboseStreamLogs: () -> Unit,
 )

@@ -102,7 +102,6 @@ fun MainScreen(viewModel: DemoViewModel = viewModel()) {
         // The visible calibration action is the product-level parameter reset;
         // it clears only the weight model and never the independent D_e.
         onZero = { pendingCalibrationDeviceWrite = PendingCalibrationDeviceWrite.CLEAR_WEIGHT_MODEL },
-        onCalibrationZero = { pendingCalibrationDeviceWrite = PendingCalibrationDeviceWrite.CLEAR_WEIGHT_MODEL },
     )
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -234,7 +233,6 @@ fun MainScreen(viewModel: DemoViewModel = viewModel()) {
                     onClick = {
                         pendingCalibrationDeviceWrite = null
                         when (pending) {
-                            PendingCalibrationDeviceWrite.SCALE_ZERO -> viewModel.sendZero()
                             PendingCalibrationDeviceWrite.CLEAR_WEIGHT_MODEL -> viewModel.sendCalibrationClearWeightModel()
                         }
                     },
@@ -263,10 +261,6 @@ private enum class PendingCalibrationDeviceWrite(
     val titleRes: Int,
     val messageRes: Int,
 ) {
-    SCALE_ZERO(
-        titleRes = R.string.confirm_scale_zero_title,
-        messageRes = R.string.confirm_scale_zero_message,
-    ),
     CLEAR_WEIGHT_MODEL(
         titleRes = R.string.confirm_cal_zero_title,
         messageRes = R.string.confirm_cal_zero_message,
@@ -363,7 +357,6 @@ private fun buildDeviceToolsActions(viewModel: DemoViewModel): DeviceToolsAction
 private fun buildCalibrationToolsActions(
     viewModel: DemoViewModel,
     onZero: () -> Unit,
-    onCalibrationZero: () -> Unit,
 ): CalibrationToolsActions {
     return CalibrationToolsActions(
         input = CalibrationInputCallbacks(
@@ -382,7 +375,6 @@ private fun buildCalibrationToolsActions(
             onClearCalibrationPoints = viewModel::clearCalibrationPoints,
             onGetModel = viewModel::sendCalibrationGetModel,
             onSetModel = viewModel::sendCalibrationSetModel,
-            onCalibrationZero = onCalibrationZero,
             onToggleEngineeringSection = viewModel::toggleEngineeringSection,
             onToggleVerboseStreamLogs = viewModel::toggleVerboseStreamLogs,
         ),
