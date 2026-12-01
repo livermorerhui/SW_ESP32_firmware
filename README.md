@@ -100,7 +100,7 @@ Disconnect note:
 “核对”说明这份文档是否、何时对照过源码。“未逐条对照源码”表示状态类别只按文档自述判断，内容本身未经核实。新增文档必须写这一行；改变类别时同步更新说明和核对。
 
 ### 当前入口
-- 本轮文档整理、架构评估与测试进度表：[docs/progress_firmware_docs_architecture.md](docs/progress_firmware_docs_architecture.md)
+- 主线 / 支线任务进度表：[docs/progress_firmware_docs_architecture.md](docs/progress_firmware_docs_architecture.md)
 - 维护与证据总入口：[docs/system/esp32_demo_release_maintenance.md](docs/system/esp32_demo_release_maintenance.md)
 - 产品构建与工厂导出：[docs/system/product_build_and_factory_export.md](docs/system/product_build_and_factory_export.md)
 - 开发指南：[docs/firmware_developer_guide.md](docs/firmware_developer_guide.md)
