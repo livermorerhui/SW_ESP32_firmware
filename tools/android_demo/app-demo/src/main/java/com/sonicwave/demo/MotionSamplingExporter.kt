@@ -6,14 +6,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import org.json.JSONArray
-import org.json.JSONObject
+import androidx.annotation.RequiresApi
 import java.io.File
 import java.io.OutputStreamWriter
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 data class MotionSamplingExportResult(
     val csvFileName: String,
@@ -227,6 +228,7 @@ class MotionSamplingExporter(private val context: Context) {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun writeMediaStoreFile(
         fileName: String,
         mimeType: String,

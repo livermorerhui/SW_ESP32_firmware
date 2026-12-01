@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import java.io.BufferedWriter
 import java.io.File
 import java.io.OutputStreamWriter
@@ -54,6 +55,7 @@ class TelemetryRecorder(private val context: Context) {
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun startMediaStoreSession(fileName: String): RecordingSession {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
