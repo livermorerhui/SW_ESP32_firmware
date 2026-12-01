@@ -165,3 +165,59 @@
 - 无法完成真实校准闭环
 
 这些现象在当前 bench 和当前交付边界下不应单独构成 `BASE / PLUS degraded-start` 子集阻塞。
+
+### 8. 源码已存在、此前未登记的 Demo 命令与回包（2026-12-01 补录）
+
+> 只登记现状，不改变 wire 语义。依据：静态阅读当前 `src/` 与 `tools/android_demo/sonicwave-protocol/.../ProtocolCodec.kt`、`app-demo/.../DemoViewModel.kt`；未做真机验证。正式 SW APP 只读核对：除 `CAL:ZERO` / `ACK:CAL_POINT` 在 SW 协议库里有编解码外，以下各项 SW APP 业务层均未见调用。通用失败回包与防御值见 [通讯语义 §10](system/esp32_app_communication_semantics.md#10-源码已存在此前未登记的命令与回包2026-12-01-补录)。复核命令：`python3 tools/ble_contract_gap_audit.py`。
+
+分类：**Demo 正式**＝Demo APP 按字段解析并驱动 UI/流程，改字段需同步 Demo；**Demo debug**＝工程调试用途，不得被正式 SW APP 当作产品状态；**兼容**＝仅为旧 APP 保留的入口。
+
+#### 8.1 型号与传感器配置（schema=1）
+
+| 帧 | 字段与取值 | 分类 | 源码 |
+| --- | --- | --- | --- |
+| `DEVICE:GET_CONFIG` | 精确匹配；带任何尾随内容回 `NACK:DEVICE_CONFIG op=GET reason=INVALID_PARAM`。须在旧 `F/I/E` 子串解析之前匹配（命令里含 `E:`） | Demo 正式（Demo 型号发现与配置回读使用） | `src/core/CommandDecoder.cpp:57-67` |
+| `DEVICE:SET_CONFIG platform_model=<BASE\|PLUS>,sensor_profile=<ID>` | 含 `sensor_profile` 时走 profile 解析：必须恰好这两个字段，重复/未知字段 → `INVALID_PARAM`；`BASE` 只能配 `NONE` → `INVALID_COMBINATION` | Demo 正式 | `src/core/CommandDecoder.cpp:68-144` |
+| `ACK:DEVICE_CONFIG op=<GET\|SET> schema=1 platform_model=<...> sensor_profile=<ID> laser_installed=<0\|1> generation=<uint32>` | profile 版回包；旧版 `ACK:DEVICE_CONFIG platform_model=... laser_installed=...`（§2.2）保持逐字节不变 | Demo 正式 | `src/HubAckBuilder.h:139-154` |
+| `NACK:DEVICE_CONFIG op=<GET\|SET> reason=<code>` | GET：`CONFIG_ERROR`、`UNSUPPORTED_MODEL`、`INVALID_PARAM`；SET：解析期 `INVALID_PARAM`、`UNSUPPORTED_MODEL`、`UNSUPPORTED_PROFILE`、`INVALID_COMBINATION`，执行期由配置 owner 返回（阶段 A 合同列出 `NOT_IDLE`、`STORAGE_FAILED`、`VERIFY_FAILED` 等） | Demo 正式；完整 reason 集合以 [阶段 A 合同](system/esp32_base_plus_sensor_profile_stage_a_contract_20261013.md) 为准，源码中的其余值未逐一冻结 | `src/HubAckBuilder.h:156-162`、`src/services/DeviceConfigCommandService.cpp:51-109` |
+
+#### 8.2 空载距离
+
+| 帧 | 字段与取值 | 分类 | 源码 |
+| --- | --- | --- | --- |
+| `EMPTY:SET_CURRENT` | 精确匹配（带参数 → `NACK:INVALID_PARAM`）。ESP32 在处理时取当前 profile 的新鲜有效实测值写入 `D_e`，不接受 APP 传值 | Demo 正式 | `src/core/CommandDecoder.cpp:304-311`、`src/services/CalibrationCommandService.cpp:184-196` |
+| `ACK:EMPTY op=<GET\|SET_CURRENT\|CLEAR> status=<SET\|UNSET> [distance_mm=<f2> tolerance_mm=<f2>] sensor_profile=<ID> generation=<uint32> empty_revision=<uint32>` | profile 版（设备处于 schema=1 管理时）；`UNSET` 时不带距离和容差 | Demo 正式（Demo 以 `sensor_profile/generation/empty_revision` 判别 profile 版） | `src/HubAckBuilder.h:244-266` |
+| `ACK:EMPTY op=<GET\|SET\|CLEAR> supported=<0\|1> status=<SET\|UNSET\|UNSUPPORTED> [distance_mm=...] [tolerance_mm=...] backend=<...>` | 旧版回包，非 schema=1 设备使用 | 兼容 | `src/HubAckBuilder.h:224-240` |
+| `NACK:EMPTY op=<op> [supported=<0\|1>] reason=<code>` | `SET_CURRENT` 失败不带 `supported`；reason 例：`UNSUPPORTED_PROFILE`、`CONFIG_ERROR`、`NOT_IDLE`、`BUSY`、`NO_FRESH_SAMPLE`、`NVS_WRITE_FAILED`、`USE_SET_CURRENT`（新 profile 设备收到旧 `EMPTY:SET`） | Demo 正式；reason 集合未冻结 | `src/HubAckBuilder.h:268-279`、`src/services/CalibrationCommandService.cpp:188`、`src/modules/laser/LaserModule.cpp:740-800`、`:844` |
+
+注意：无 payload 的 `NACK:EMPTY` 是解析器对空行的回复（见通讯语义 §10.2），与带 `op=` 的空载 NACK 同前缀，Demo 必须按是否带 `op=` 区分。
+
+#### 8.3 校准
+
+| 帧 | 字段与取值 | 分类 | 源码 |
+| --- | --- | --- | --- |
+| `CAL:ZERO` → `ACK:CAL_ZERO` | 与 `SCALE:ZERO` 走同一 owner（`LaserModule::clearCalibrationParameters()` → `clearWeightModel()`，保留 `D_e`），区别只是成功回 `ACK:CAL_ZERO` 而非 `ACK:OK` | Demo 正式 | `src/core/CommandDecoder.cpp:272`、`src/services/CalibrationCommandService.cpp:40-51`、`src/HubAckBuilder.h:45-47` |
+| `CAL:ZERO` 失败 | 固件回 `NACK:<reason>`（如 `NACK:NOT_IDLE`、`NACK:CONFIG_ERROR`、`NACK:NVS_WRITE_FAILED`），**不是** `NACK:CAL_ZERO ...` | 正式失败回包 | `src/services/CalibrationCommandService.cpp:43-46` |
+| `ACK:CAL_POINT idx=<n> ts=<ms> d_mm=<f2> ref_kg=<f2> pred_kg=<f2> stable=<0\|1> valid=<0\|1>` | `CAL:CAPTURE` 成功回包；失败回 `NACK:<reason>` | Demo 正式 | `src/HubAckBuilder.h:172-190` |
+| `ACK:CAL_SET_MODEL type=<LINEAR\|QUADRATIC> ref=<f4> c0=<f6> c1=<f6> c2=<f6> ready=1` | `CAL:SET_MODEL` 成功；Demo 仍须再发 `CAL:GET_MODEL` 回读（§2.5） | Demo 正式 | `src/HubAckBuilder.h:204-214` |
+| `NACK:CAL_SET_MODEL type=<...> reason=<code>` | reason 由 `LaserModule::setCalibrationModel()` 返回，未冻结 | Demo 正式 | `src/HubAckBuilder.h:216-222` |
+| `ACK:CAL_CLEAR_WEIGHT_MODEL ready=0` | `CAL:CLEAR_WEIGHT_MODEL` 成功 | Demo 正式 | `src/HubAckBuilder.h:281-285` |
+| `NACK:CAL_CLEAR_WEIGHT_MODEL supported=<0\|1> reason=<code>` | `reason=UNSUPPORTED` 时 `supported=0` | Demo 正式 | `src/HubAckBuilder.h:287-293`、`src/services/CalibrationCommandService.cpp:123-132` |
+
+#### 8.4 连接提示音（兼容入口）
+
+| 帧 | 字段与取值 | 分类 | 源码 |
+| --- | --- | --- | --- |
+| `ACK:AUDIO_CUE id=CONNECT result=<ACCEPTED\|DUPLICATE>` | 旧 APP 发 `AUDIO:CUE id=CONNECT` 时回复 | 兼容；当前 Demo / SW APP 均不再发送 `AUDIO:CUE`，回包也无解析器。仍依赖它的旧 APP 版本：尚未核实 | `src/HubAckBuilder.h:59-65`、`src/services/WaveCommandService.cpp:98-125` |
+| `NACK:AUDIO_CUE id=<CONNECT\|DISCONNECT> reason=<LOCAL_ONLY\|BUSY_WAVE\|BUSY_CUE\|INVALID>` | `id=DISCONNECT` 固定 `LOCAL_ONLY`（断开音只由 ESP32 本地触发） | 兼容 | `src/HubAckBuilder.h:67-73`、`src/services/WaveCommandService.cpp:100-102` |
+
+#### 8.5 运动采样调试开关
+
+| 帧 | 字段与取值 | 分类 | 源码 |
+| --- | --- | --- | --- |
+| `DEBUG:MOTION_SAMPLING enabled=<0\|1>` | 也接受 `mode=`，布尔取值同其他 DEBUG 开关；不要求 `laser_available` | Demo debug（冻结清单 §5.1 已冻结命令名） | `src/core/CommandDecoder.cpp:397-410` |
+| `ACK:MOTION_SAMPLING enabled=<0\|1> fall_action_suppressed=<0\|1>` | `fall_action_suppressed = !fallStopEnabled()`，即当前摔倒自动停波是否被关闭 | Demo debug；Demo 按通用 ACK 记录，未按字段解析；SW APP 不消费 | `src/HubAckBuilder.h:312-318`、`src/services/ProtectionCommandService.cpp:50-55` |
+
+#### 8.6 本次补录发现的 Demo 消费层差异（只登记，未改）
+
+- Demo `ProtocolCodec.parseCalibrationZeroResult()` 只识别 `ACK:CAL_ZERO` 与 `NACK:CAL_ZERO ...`，而固件 `CAL:ZERO` 失败回的是 `NACK:<reason>`（见 8.3）。失败时 Demo 收到的是通用 `Event.Nack`，`awaitingCalibrationZeroResult` 的收口方式与 UI 提示尚未核实。修正方向（改 Demo 解析或改固件回包）需用户决定；改固件属于协议变更。

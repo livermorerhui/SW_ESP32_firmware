@@ -435,3 +435,48 @@ formal SW APP 当前 danger stop 也不是单独依赖 `FAULT`。
 - 同时覆盖 firmware 导出语义与 formal SW APP 实际消费边界
 - 明确 stop / fault / state / baseline 的 owner 分工
 - 明确哪些输出已经导出，哪些尚未被正式产品消费
+
+## 10. 源码已存在、此前未登记的命令与回包（2026-12-01 补录）
+
+> 本节只登记现状，不改变任何 wire 语义。依据：静态阅读当前 `src/`、Demo APP（`tools/android_demo`）与相邻 SW 仓 `sonicwave-protocol` / `sonicwave-sdk`（只读，2026-12-01 main `288525925`）。未做真机验证。复核命令：`python3 tools/ble_contract_gap_audit.py`。
+>
+> Demo 专用命令（`DEVICE:GET_CONFIG`、`EMPTY:SET_CURRENT`、`CAL:ZERO`、`CAL_*` 回包、`AUDIO:CUE` 回包、`DEBUG:MOTION_SAMPLING`）登记在 [Demo APP 协议 §8](../demo_app_protocol.md#8-源码已存在此前未登记的-demo-命令与回包2026-12-01-补录)。
+
+分类口径：
+
+- **正式合同**：已有正式合同文档或 golden frame 固定 wire 格式，且至少一端 APP 按字段解析；改动需跨仓同步。
+- **正式失败回包**：固件在真实路径上会发出，APP 只按通用 `NACK:<payload>` 处理；名称不得随意改，但 APP 不得依赖其细分含义做业务分支，除非另行升格。
+- **防御 / debug**：只在内部装配缺失或不可达分支出现，不是下游可依赖的合同。
+
+### 10.1 设备身份与安全版本查询
+
+| 帧 | 触发与字段 | 分类 | 消费方 | 源码 |
+| --- | --- | --- | --- | --- |
+| `DEVICE:IDENTITY?` | APP → ESP32，精确匹配（大小写不敏感）。成功回 `ACK:DEVICE_ID id=<sw1_ + 32 位小写 hex> version=1`（见 golden frame `ack_device_identity_v1`） | 正式合同（wire 格式）；身份迁移整体流程仍以 [设备身份合同提案](./esp32_firmware_device_identity_contract_proposal.md) 的 `proposed` 状态为准 | SW：`SonicWaveClient.deviceIdentityQuery()`；Demo：`DemoViewModel` | `src/core/CommandDecoder.cpp:49`、`src/services/CapabilityCommandService.cpp:66-81` |
+| `NACK:DEVICE_ID_UNAVAILABLE` | eFuse 读取失败或 ID 校验不通过时回复；无字段 | 正式合同（SW 按 `Event.Nack` 结束身份查询） | SW `deviceIdentityQuery()` 接收 `Event.Nack` | `src/services/CapabilityCommandService.cpp:68-72` |
+| `DEVICE:SECURITY?` | APP → ESP32，只读。成功回 `ACK:DEVICE_SECURITY v=1 app_sv=<N> efuse_sv=<N> floor_sv=<N> app_gate=<0\|1>`，`floor_sv=max(app_sv,efuse_sv)` | 正式合同，定义见 [BLE OTA 合同](./esp32_ble_firmware_ota_contract.md) | SW：`SonicWaveClient.deviceSecurityQuery()` + `FirmwareSecurityReadback.parse()`（要求 `v=1`、字段唯一、版本 0..16、floor 校验）；Demo 未使用 | `src/core/CommandDecoder.cpp:53`、`src/HubAckBuilder.h:114-127`、`src/services/CapabilityCommandService.cpp:85-105` |
+| `ACK:DEVICE_SECURITY` | 同上 | 正式合同 | 同上 | 同上 |
+| `NACK:DEVICE_SECURITY_UNAVAILABLE` | 安全版本读取失败；无字段 | 正式合同（SW `FirmwareSecurityReadback.isQueryReply()` 精确匹配此串） | SW | `src/services/CapabilityCommandService.cpp:87-89` |
+
+### 10.2 通用失败回包
+
+| 帧 | 触发 | 分类 | 消费方 | 源码 |
+| --- | --- | --- | --- | --- |
+| `NACK:CONFIG_ERROR`（`CAP?` 的回复） | `CAP?` 时 `LaserModule::configIdentityValid()` 为假（设备配置身份不可用），不回 `ACK:CAP`；串口同时打印 `[DEVICE_CONFIG] op=CAP result=reject reason=CONFIG_ERROR` | 正式失败回包 | SW / Demo 只按通用 NACK 处理；Demo 的 Primary/Legacy 判定会把 `CAP?` 收到 NACK 归为“协议不匹配”（见 Demo 协议 §5）。APP 是否给出维修提示：尚未核实 | `src/services/CapabilityCommandService.cpp:35-41` |
+| `NACK:BUSY` | 无 payload。(1) BLE RX 写入无法入控制队列；(2) `SNAPSHOT?` 时快照 owner 未装配或快照帧入队失败；(3) 命令总线未装配 handler | 正式失败回包（瞬时拒绝，命令未执行） | SW / Demo 未见专门分支，按通用 NACK | `src/transport/ble/BleTransport.cpp:262`、`:1458`、`:1467`、`:1721`、`src/core/CommandBus.h:139` |
+| `NACK:BUSY_OTA` | OTA 进行中（`otaManager.blocksBusinessCommands()`）收到业务命令时直接拒绝，命令不进解析器。拦截前缀：`WAVE:`、`F:`、`DEBUG:DEGRADED_START`、`DEBUG:FALL_STOP`、`SAFETY:`、`DEVICE:SET_CONFIG`、`CAL:`、`EMPTY:SET`、`EMPTY:SET_CURRENT`、`EMPTY:CLEAR`、`SCALE:ZERO`、`SCALE:CAL`、`AUDIO:CUE`、`ZERO`、`SET_PS:`。`CAP?`、`SNAPSHOT?`、`DEVICE:*?`、`DEVICE:GET_CONFIG`、`EMPTY:GET`、`CAL:GET_MODEL` 等查询不拦截 | 正式失败回包；**尚未写入 [BLE OTA 合同](./esp32_ble_firmware_ota_contract.md)**，是否升格由 SW 端决定 | SW / Demo 未见专门分支 | `src/transport/ble/BleTransport.cpp:1579-1595`、`:1691-1695` |
+| `NACK:LASER_UNAVAILABLE` | `DEBUG:FALL_STOP` 或 `SAFETY:LEAVE_PROTECTION` / `DEBUG:LEAVE_STOP` 时 `SNAPSHOT.laser_available=0`，开关不变 | 正式失败回包 | SW / Demo 未见专门分支；SW 侧离台开关在此情形的 UI 表现尚未核实 | `src/services/ProtectionCommandService.cpp:29-43` |
+| `NACK:<decoder err>` | 解析失败时 `BleTransport` 发 `"NACK:" + err`。`err` 取值：`INVALID_PARAM`、`UNKNOWN_CMD`、`EMPTY`（空行）、`DEVICE_CONFIG op=<GET\|SET> reason=<INVALID_PARAM\|UNSUPPORTED_MODEL\|UNSUPPORTED_PROFILE\|INVALID_COMBINATION>` | `INVALID_PARAM` / `UNKNOWN_CMD` 已是正式合同（冻结清单 §5.1）；`NACK:EMPTY`（空行）与 Demo 的 `NACK:EMPTY op=...` 同前缀，消费方须按是否带 `op=` 区分 | — | `src/core/CommandDecoder.cpp:9`、`:470`、`src/transport/ble/BleTransport.cpp:1702-1708` |
+
+### 10.3 防御兜底值（非合同）
+
+| 帧 | 说明 | 分类 | 源码 |
+| --- | --- | --- | --- |
+| `NACK:UNSUPPORTED` | 命令已解析但没有 service 认领，或 service 内 `switch` 落入 `default`。按当前装配，解析器产出的每个 `CmdType` 都有 service 认领，正常路径不可达（静态阅读结论，未做故障注入） | 防御 / debug | `src/HubAckBuilder.h:49-51`、`src/services/LegacyCommandAdapter.cpp:47` 及各 service `default` 分支 |
+| `NACK:CAPABILITY_SERVICE_UNAVAILABLE`、`NACK:WAVE_SERVICE_UNAVAILABLE`、`NACK:CALIBRATION_SERVICE_UNAVAILABLE`、`NACK:DEVICE_CONFIG_SERVICE_UNAVAILABLE`、`NACK:STREAM_SERVICE_UNAVAILABLE`、`NACK:PROTECTION_SERVICE_UNAVAILABLE` | service 构造依赖为空时回复；正常启动装配下不可达 | 防御 / debug | 各 `src/services/*CommandService.cpp` 的 `handle()` 开头 |
+| `EVT:UNKNOWN` | `EventEncoder::encode()` 对 `EventType::SNAPSHOT` 或未知枚举的兜底。BLE 路径在 `BleTransport::onEvent()` 先拦截 `SNAPSHOT` 改走 `encodeSnapshot()`，因此当前不会上行；`ProtocolCodec::encodeEvent()` 在 `src/` 内无调用方 | 防御 / debug，APP 不得依赖 | `src/core/EventEncoder.cpp:176-179`、`src/transport/ble/BleTransport.cpp:1843-1854` |
+
+### 10.4 本次补录发现的跨端差异（第 1 项已修正，其余只登记、未改）
+
+- 已修正（固件 8fc5cb1 / SW 9934a18）：golden frame 原 `ack_leave_protection_recoverable_pause_v1` 写的是 `effect=RECOVERABLE_PAUSE`，与固件 `SystemStateMachine::leaveStopModeName()` 实际输出 `ENABLED_PAUSE|WARNING_ONLY`（`src/core/SystemStateMachine.cpp:253-255`）不一致。用户决定按固件现有行为改样本、固件代码不变：该帧现为 `ack_leave_protection_enabled_pause_v1`（`ACK:LEAVE_PROTECTION enabled=1 supported=1 effect=ENABLED_PAUSE`），SW 仓镜像样本同步。`EVT:STOP` 的 `effect=RECOVERABLE_PAUSE` 语义未变。
+- `NACK:BUSY_OTA` 未写入 OTA 合同；SW OTA 流程是否需要识别它，待 SW 端确认。
