@@ -86,26 +86,29 @@ Disconnect note:
 
 ## 文档导航
 
+文档开头的“状态”行说明它是当前参考、历史参考还是待复核。没有写明“当前”的文档不作为现行合同。
+
+### 当前入口
+- 维护与证据总入口：[docs/system/esp32_demo_release_maintenance.md](docs/system/esp32_demo_release_maintenance.md)
+- 产品构建与工厂导出：[docs/system/product_build_and_factory_export.md](docs/system/product_build_and_factory_export.md)
 - 开发指南：[docs/firmware_developer_guide.md](docs/firmware_developer_guide.md)
-- 系统架构（详细）：[docs/architecture.md](docs/architecture.md)
-- 系统总览（简版）：[docs/system_overview.md](docs/system_overview.md)
-- v1.0 路线图：[docs/roadmap_v1.md](docs/roadmap_v1.md)
-- ESP32 BLE OTA 开发规划：[docs/system/esp32_ble_ota_development_plan.md](docs/system/esp32_ble_ota_development_plan.md)
-- ESP32 BLE OTA 合同：[docs/system/esp32_ble_firmware_ota_contract.md](docs/system/esp32_ble_firmware_ota_contract.md)
-- BLE 协议：**[docs/protocol.md](docs/protocol.md)**
-- 硬件文档：[docs/hardware.md](docs/hardware.md)
+- 运行架构（源码提取）：[docs/architecture_runtime.md](docs/architecture_runtime.md)、重构蓝图：[docs/firmware_refactor_blueprint.md](docs/firmware_refactor_blueprint.md)
+- BLE 通讯语义（正式 SW APP）：[docs/system/esp32_app_communication_semantics.md](docs/system/esp32_app_communication_semantics.md)
+- BLE 重构冻结清单：[docs/system/esp32_ble_safe_refactor_freeze_checklist.md](docs/system/esp32_ble_safe_refactor_freeze_checklist.md)
+- Demo APP 协议：[docs/demo_app_protocol.md](docs/demo_app_protocol.md)、BLE 初始化：[docs/ble-init-contract.md](docs/ble-init-contract.md)
+- 实时流订阅：[docs/system/esp32_realtime_stream_subscription_contract.md](docs/system/esp32_realtime_stream_subscription_contract.md)
+- 开始就绪合同：[docs/start-readiness-contract.md](docs/start-readiness-contract.md)
+- 硬件与引脚：[docs/hardware.md](docs/hardware.md)、[docs/system/esp32s3_pin_profiles.md](docs/system/esp32s3_pin_profiles.md)
+- BLE OTA 合同：[docs/system/esp32_ble_firmware_ota_contract.md](docs/system/esp32_ble_firmware_ota_contract.md)
+- 日志策略：[docs/system/firmware_log_policy.md](docs/system/firmware_log_policy.md)
+- 架构图索引：[docs/architecture/diagrams.md](docs/architecture/diagrams.md)
+
+### 历史参考（不作为现行合同）
+- 旧版 BLE 协议与 GATT 说明：[docs/protocol.md](docs/protocol.md)
+- 早期架构与总览：[docs/architecture.md](docs/architecture.md)、[docs/system_overview.md](docs/system_overview.md)
+- 阶段进度与路线图：[docs/project_status.md](docs/project_status.md)、[docs/roadmap_v1.md](docs/roadmap_v1.md)
 - 安全设计：[docs/safety_design.md](docs/safety_design.md)
 - 开发工作流：[docs/development_workflow.md](docs/development_workflow.md)
-- 架构图索引（新）：[docs/architecture/diagrams.md](docs/architecture/diagrams.md)
-- 架构图索引（兼容入口）：[docs/diagrams.md](docs/diagrams.md)
-
-## Architecture Diagrams
-
-- 图谱索引入口：[`docs/architecture/diagrams.md`](docs/architecture/diagrams.md)
-- 系统总览图：[`docs/architecture/current/system_master.svg`](docs/architecture/current/system_master.svg)
-- 固件运行图：[`docs/architecture/current/firmware_runtime.svg`](docs/architecture/current/firmware_runtime.svg)
-- Android MVVM 图：[`docs/architecture/current/android_mvvm.svg`](docs/architecture/current/android_mvvm.svg)
-- BLE 时序图：[`docs/architecture/current/ble_sequence.svg`](docs/architecture/current/ble_sequence.svg)
 
 ## 项目结构（简要）
 

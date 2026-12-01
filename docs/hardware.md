@@ -1,5 +1,7 @@
 # SonicWave Hardware Documentation
 
+> 状态：当前参考（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## 1. 硬件系统组成
 
 SonicWave 硬件系统由以下核心器件构成：

@@ -1,5 +1,7 @@
 # SonicWave DevOps / CI-CD Guide
 
+> 状态：当前参考（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## 1. Workflow 总览
 
 本仓库提供四类 GitHub Actions 流水线：

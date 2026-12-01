@@ -1,5 +1,7 @@
 # 产品构建与工厂导出
 
+> 状态：当前参考（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 2026 年 10 月，用户确认工厂 1.1.3 通过 APP 升至 1.1.4。发布归档的构建号为 `u114-a15d71403ddb`。两版当时的构建输入只差 `firmware_release.json`。原工厂 1.1.3 可通过已归档的工厂 ZIP 复现。[该次升级验证](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-113-to-114-factory-ota-validation.md)
 
 ## 操作顺序

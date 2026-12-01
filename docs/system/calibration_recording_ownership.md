@@ -1,5 +1,7 @@
 # Calibration Recording Ownership Audit
 
+> 状态：当前参考（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## 文档定位
 
 本文说明 Demo APP 与 ESP32 固件之间，校准录点和模型拟合到底由谁负责。

@@ -1,5 +1,7 @@
 # SonicWave Test Report Template
 
+> 状态：模板（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## Test Record
 
 - Test Case ID:

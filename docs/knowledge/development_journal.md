@@ -1,5 +1,7 @@
 # Development Journal
 
+> 状态：历史开发日志（2026-03～04）；之后不再更新（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## 2026-04-02 - Phase 2 WP2 Behavior Migration
 
 Summary:

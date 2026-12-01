@@ -1,5 +1,7 @@
 # Future Product Memo
 
+> 状态：历史参考；不作为现行合同，当前入口见 [维护索引](../system/esp32_demo_release_maintenance.md)（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 Task-Demo-Align reinforces one planning rule: the engineering demo should stay aligned with firmware semantics and SDK capability, but product strategy remains elsewhere.
 
 Implications:

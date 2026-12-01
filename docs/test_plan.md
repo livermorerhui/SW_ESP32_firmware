@@ -1,5 +1,7 @@
 # SonicWave Firmware Test Plan
 
+> 状态：待复核；内容可能早于 2026-10 重构，引用前需对照源码与当前合同（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## 1 System Test Objective
 
 本测试计划用于验证 SonicWave ESP32 固件在以下维度的功能正确性与安全性：

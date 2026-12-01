@@ -1,5 +1,7 @@
 # Fall Detection Logic
 
+> 状态：待复核；内容可能早于 2026-10 重构，引用前需对照源码与当前合同（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## Current Firmware Source of Truth
 
 Current `FALL_SUSPECTED` ownership is split as follows:
