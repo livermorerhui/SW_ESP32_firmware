@@ -1,6 +1,7 @@
 # ESP32 Realtime Stream Subscription Contract
 
-状态：当前正式
+> 状态：正式合同｜实时测量流 `EVT:STREAM` 订阅｜核对：文档自述，未逐条对照源码
+
 文档类型：合同 / 测试清单
 适用范围：ESP32 固件、Android Demo APP、正式 SW APP 对实时测量流 `EVT:STREAM` 的订阅和回归验证
 Owner：ESP32 firmware / Demo APP engineering tools

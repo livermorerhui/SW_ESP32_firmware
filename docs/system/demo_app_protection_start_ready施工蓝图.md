@@ -1,6 +1,7 @@
 # Demo APP 保护开关与 ESP32 `start_ready` 施工蓝图
 
-- 状态：历史保护专项蓝图；保留演进记录，不再作为独立施工入口。当前统一合同以 [`esp32_demo_start_ready_independent_judgment施工蓝图.md`](./esp32_demo_start_ready_independent_judgment施工蓝图.md) 为准。
+> 状态：历史｜保护开关专项蓝图，保留演进记录；当前以 esp32_demo_start_ready_independent_judgment施工蓝图.md 为准｜核对：文档自述，未逐条对照源码
+
 - 当前维护入口：[ESP32、Demo APP 与工厂交付维护说明](esp32_demo_release_maintenance.md)。2026-10-25 复盘只更新文档。
 - 适用范围：`tools/android_demo/app-demo`、重构后的 ESP32 固件
 - 最终目标：激光未设置或故障时，由 ESP32 自主降级，不要求用户先关闭保护；激光正常时，两个保护均关闭则不要求站稳，任意保护开启则必须站稳。APP 只消费 `start_ready`，故障弹窗只通知。SW APP 本轮冻结。

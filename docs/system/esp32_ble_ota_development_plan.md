@@ -1,6 +1,7 @@
 # ESP32 BLE OTA 开发规划
 
-状态：当前正式
+> 状态：当前参考｜OTA 阶段计划与交付规划（原标注“当前正式”；正式合同见 esp32_ble_firmware_ota_contract.md）｜核对：文档自述，未逐条对照源码
+
 文档类型：阶段计划 / 交付规划 / ADR
 适用范围：`SW_ESP3_Firmware` OTA 开发、跨仓联调、发布包与真机验收
 Owner：SW_ESP3_Firmware OTA / SW Android 设备接入

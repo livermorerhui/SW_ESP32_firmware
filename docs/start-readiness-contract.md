@@ -1,6 +1,6 @@
 # Start Readiness Contract
 
-> 状态：当前参考（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+> 状态：当前参考｜开始就绪规则｜核对：未逐条对照源码（2026-12-01 补标）
 
 - 当前维护入口：[ESP32、Demo APP 与工厂交付维护说明](system/esp32_demo_release_maintenance.md)。
 - 当前合同：ESP32 独立判断，APP 只读取并渲染。SW APP 本轮不修改。

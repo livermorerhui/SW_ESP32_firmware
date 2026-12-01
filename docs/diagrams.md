@@ -1,6 +1,6 @@
 # SonicWave Diagrams Guide (Legacy Entry)
 
-> 状态：兼容跳转入口（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+> 状态：历史｜兼容跳转页；架构图见 architecture/diagrams.md｜核对：未逐条对照源码（2026-12-01 补标）
 
 架构图入口已迁移到：
 
