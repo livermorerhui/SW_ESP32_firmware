@@ -203,6 +203,7 @@
 | `CAL:ZERO` 失败 | 固件回 `NACK:<reason>`（如 `NACK:NOT_IDLE`、`NACK:CONFIG_ERROR`、`NACK:NVS_WRITE_FAILED`），**不是** `NACK:CAL_ZERO ...` | 正式失败回包 | `src/services/CalibrationCommandService.cpp:43-46` |
 | `ACK:CAL_POINT idx=<n> ts=<ms> d_mm=<f2> ref_kg=<f2> pred_kg=<f2> stable=<0\|1> valid=<0\|1>` | `CAL:CAPTURE` 成功回包；失败回 `NACK:<reason>` | Demo 正式 | `src/HubAckBuilder.h:172-190` |
 | `ACK:CAL_SET_MODEL type=<LINEAR\|QUADRATIC> ref=<f4> c0=<f6> c1=<f6> c2=<f6> ready=1` | `CAL:SET_MODEL` 成功；Demo 仍须再发 `CAL:GET_MODEL` 回读（§2.5） | Demo 正式 | `src/HubAckBuilder.h:204-214` |
+| `NACK:CAL_GET_MODEL reason=<CONFIG_ERROR\|READ_FAILED>` | 1.1.5 起：型号配置无效、激光字段无效（`CONFIG_ERROR`）或存储读取失败（`READ_FAILED`）时，`CAL:GET_MODEL` 不再返回模型而回此 NACK | Demo 正式；1.1.5 新增失败路径 | `src/services/CalibrationCommandService.cpp:84-90`、`src/modules/laser/LaserModule.cpp` `readCalibrationModel` |
 | `NACK:CAL_SET_MODEL type=<...> reason=<code>` | reason 由 `LaserModule::setCalibrationModel()` 返回，未冻结 | Demo 正式 | `src/HubAckBuilder.h:216-222` |
 | `ACK:CAL_CLEAR_WEIGHT_MODEL ready=0` | `CAL:CLEAR_WEIGHT_MODEL` 成功 | Demo 正式 | `src/HubAckBuilder.h:281-285` |
 | `NACK:CAL_CLEAR_WEIGHT_MODEL supported=<0\|1> reason=<code>` | `reason=UNSUPPORTED` 时 `supported=0` | Demo 正式 | `src/HubAckBuilder.h:287-293`、`src/services/CalibrationCommandService.cpp:123-132` |
@@ -220,6 +221,23 @@
 | --- | --- | --- | --- |
 | `DEBUG:MOTION_SAMPLING enabled=<0\|1>` | 也接受 `mode=`，布尔取值同其他 DEBUG 开关；不要求 `laser_available` | Demo debug（冻结清单 §5.1 已冻结命令名） | `src/core/CommandDecoder.cpp:397-410` |
 | `ACK:MOTION_SAMPLING enabled=<0\|1> fall_action_suppressed=<0\|1>` | `fall_action_suppressed = !fallStopEnabled()`，即当前摔倒自动停波是否被关闭 | Demo debug；Demo 按通用 ACK 记录，未按字段解析；SW APP 不消费 | `src/HubAckBuilder.h:312-318`、`src/services/ProtectionCommandService.cpp:50-55` |
+
+#### 8.7 型号读取与修复（1.1.5 起，工作人员 Demo 专用）
+
+> 新增命令，不改变既有 `CAP? / SNAPSHOT / WAVE:* / EVT:* / DEVICE:GET_CONFIG / DEVICE:SET_CONFIG` 的字段与含义。1.1.4 及更早固件会对这些命令回 `NACK`，Demo 需按“未提供”处理。完整存储与恢复规则见 [型号设置蓝图](system/demo_model_compatibility.md)，示例见 [协议 §2.11](protocol.md)。
+
+| 帧 | 字段与取值 | 分类 | 源码 |
+| --- | --- | --- | --- |
+| `DEVICE:INFO?` | 精确匹配；型号配置异常时仍可查询 | Demo 正式 | `src/core/CommandDecoder.cpp`、`src/services/CapabilityCommandService.cpp` |
+| `ACK:DEVICE_INFO fw=<产品版本> app_sv=<uint\|READ_FAILED> config_ns=<参数区名\|READ_FAILED> model_repair=1` | `fw` 来自运行镜像；`app_sv` 来自镜像安全版本；`config_ns` 为当前打开的参数区（1.1.5 为 `device_cfg`）；`model_repair=1` 表示支持本节其余命令 | Demo 正式 | `src/HubAckBuilder.h` `deviceInfo` |
+| `DEVICE:MODEL?` | 精确匹配；带尾随内容 → `NACK:DEVICE_MODEL op=GET reason=INVALID_PARAM` | Demo 正式 | `src/core/CommandDecoder.cpp` |
+| `ACK:DEVICE_MODEL op=GET active=<M> legacy=<M> slot0=<M> slot1=<M> sync=<0\|1> laser_state=<S>` | `M` 为 `BASE\|PLUS\|PRO\|ULTRA` 或状态 `ABSENT\|INVALID\|READ_FAILED`；`S` 为 `VALID\|ABSENT\|INVALID\|READ_FAILED`；`sync=1` 表示新区与旧区各型号记录一致 | Demo 正式 | `src/HubAckBuilder.h` `deviceModelRecords` |
+| `DEVICE:SET_MODEL platform_model=<BASE\|PLUS>` | 只接受 BASE/PLUS；其他值或格式 → `NACK:DEVICE_MODEL op=SET reason=INVALID_PARAM` | Demo 正式 | `src/core/CommandDecoder.cpp` |
+| `DEVICE:RESET_MODEL` | 精确匹配；把整机型号重置为 BASE，保留独立激光、空载、体重模型 | Demo 正式 | `src/core/CommandDecoder.cpp` |
+| `ACK:DEVICE_MODEL op=<SET\|RESET> platform_model=<BASE\|PLUS>` | 全部型号记录持久化并回读后才返回；Demo 须再发 `DEVICE:MODEL?` 核对 `sync=1` | Demo 正式 | `src/HubAckBuilder.h` `deviceModelWrite` |
+| `NACK:DEVICE_MODEL op=<GET\|SET\|RESET> reason=<code>` | 例：`INVALID_PARAM`、`UNSUPPORTED_MODEL`、`READ_FAILED`、`STORAGE_FAILED`、`VERIFY_FAILED`，以及配置事务的执行条件原因（如输出未停止） | Demo 正式；reason 集合未冻结 | `src/HubAckBuilder.h` `deviceModelNack`、`src/modules/laser/ProductConfigStore.cpp` |
+
+正式 SW APP 不使用本节命令。
 
 #### 8.6 本次补录发现的 Demo 消费层差异（只登记，未改）
 
