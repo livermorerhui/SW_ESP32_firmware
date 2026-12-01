@@ -1,8 +1,8 @@
 # SonicWave ESP32 固件架构：功能分区与模块
 
-> 状态：当前参考｜固件功能分区与模块总入口，含 Demo APP 对应关系｜核对：2026-12-01 按 main@b7a61d2 逐文件核对
+> 状态：当前参考｜固件功能分区、各模块设计与并发模型总入口，含 Demo APP 对应关系｜核对：2026-12-01 按 main@b7a61d2 逐文件核对；第 5、6 节与第 10 节第 1–7 项按 main@4beda74 核对
 
-> 本文回答三件事：固件分成哪几个功能区、每个区由哪些源码模块组成、Demo APP 在调试中用到哪些区。
+> 本文回答五件事：固件分成哪几个功能区、每个区由哪些源码模块组成、每个模块怎么设计、任务之间怎么并发、Demo APP 在调试中用到哪些区。
 > 协议字段细节、开始就绪规则、OTA 合同等不在本文重复，见文末“专题文档”。
 > 标记含义：**【代码已证实】** 已对照当前源码；**【建议】** 目标形态，尚未施工；**【待核实】** 现场细节未确认。
 
@@ -157,7 +157,111 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 `LaserModule`（任务 `LaserTask`）把 ⑥⑦⑧ 串起来：读样本 → 判定 → 通过 `LaserStatePort` 把在台、就绪、故障告诉 ④ → 发布事件。
 它同时实现 `MeasurementFacts`（供 ④ 查询）和 `IDeviceConfigOwner`（供 ③ 写配置）。
 
-## 5. 启动装配顺序【代码已证实，见 `src/main.cpp`】
+## 5. 各模块设计【代码已证实，main@4beda74】
+
+本节说明每个功能区内部怎么工作：运行在哪个任务、数据怎么流、状态存在哪里、靠什么保证正确。任务和锁的全局关系见第 6 节。
+
+### 5.1 ① BLE 通信：回调只投递，三个任务分工
+
+| 项 | 设计 |
+|---|---|
+| 协议栈 | Arduino ESP32 BLE（`BLEDevice/BLEServer`）。业务服务为 NUS 风格的 RX(Write)/TX(Notify)；OTA 为独立服务 `7D2A0001-…`（Control/Data/Status 三个特征） |
+| 回调 | `onConnect/onDisconnect/onWrite` 只记录连接身份（`sessionId`、`connId`）和原始数据，投递到队列后立即返回，不做业务 |
+| `BleCtrl` 任务 | core 1，优先级 3，栈 12KB。从 `controlQueue`（长度 8）按顺序取：连接、断连、命令。先校验消息仍属于当前会话（session/connection fence），再调用 `CommandDecoder` → `CommandBus` → 命令服务；连接/断连交给 `BleLifecycleCoordinator`。空闲时处理广播参数放宽、卡死连接恢复 |
+| `BleTx` 任务 | core 1，优先级 3。两条发送队列组成 QueueSet：控制队列（长度 64，ACK/NACK/关键事件）优先；实时流队列长度 1，`xQueueOverwrite` 只保留最新一帧。发送前再次核对会话，旧会话的回包丢弃并计数 |
+| `BleOta` 任务 | core 1，优先级 3，独立 `otaQueue`（长度 8），与普通命令隔离 |
+| 可观测性 | 控制丢弃、关键丢弃、流替换、发送跳过等计数，在 `[BLE_TX_PRESSURE]`、`[BLE_LIFECYCLE]` 日志中输出 |
+
+设计意图：BLE 栈回调不阻塞；命令严格串行；控制回包不会被实时流挤掉；断开重连后旧请求的回包不会发给新连接。
+
+### 5.2 ② 协议：文本行 ↔ 结构体
+
+| 项 | 设计 |
+|---|---|
+| 上行格式 | 每条消息一行文本，`\n` 结尾；APP 端按行重组 |
+| 解码 | `CommandDecoder::decode()` 把一行解析成统一的 `Command` 结构（`CmdType` + 各命令族载荷）。精确匹配的查询命令放在旧 `F/I/E` 子串解析之前，避免 `DEVICE:GET_CONFIG` 中的 `E:` 被误判 |
+| 编码 | `EventEncoder::encode/encodeSnapshot` 生成 `EVT:*` 与 `SNAPSHOT`；`HubAckBuilder.h` 生成 `ACK:*`/`NACK:*` |
+| 兼容 | 旧 `F/I/E`、`SCALE:*`、旧 ACK 形态在协议层保留，含义不得在固件侧单独改变（见 BLE 冻结清单） |
+| 合同检查 | `tools/ble_contract_gap_audit.py` 比对源码里的命令/回包与正式合同文档 |
+
+### 5.3 ③ 命令服务：按命令族拆分，只调公开接口
+
+每个服务实现 `handles(type)` 与 `handle(command, outAck)`，由 `LegacyCommandAdapter` 对每条命令只分派一次（名字沿用历史，实际是主分派器）。服务持有状态机、`LaserModule`、`WaveModule` 的指针，只调用它们的公开接口，回包文本统一由 `HubAckBuilder` 构造。服务全部运行在 `BleCtrl` 任务里。
+
+### 5.4 ④ 安全与状态裁决：一个 Owner，三类原因
+
+| 项 | 设计 |
+|---|---|
+| 状态 | 顶层 `IDLE/ARMED/RUNNING/FAULT_STOP`；另有阻断故障、可恢复暂停、仅告警三个原因字段。转换条件见 [运行架构 §2](architecture_runtime.md) |
+| 输入 | 测量侧经 `LaserStatePort`（在台、就绪、离台、摔倒、传感器健康、体重样本）；命令侧经公开方法（开始、停止、保护开关、运动采样）；连接侧经 `BleLifecycleCoordinator` |
+| 输出闸门 | `requestStart()` 是开始律动的唯一入口；`setState()` 是唯一调用 `WaveControl::start/stopSoft` 的地方 |
+| 策略 | 离台、断连、摔倒、测量不可用的处理方式是 `GlobalConfig.h` 中的编译期常量（`SAFETY_POLICY_*`）；离台/摔倒的具体决策委托给 `RuntimeProtectionPolicy`、`SafetyActionContractEvaluator` 两个纯函数类 |
+| 恢复 | 阻断故障至少冷却 `FAULT_COOLDOWN_MS`（3000ms），再连续满足恢复条件 `CLEAR_CONFIRM_MS`（1000ms） |
+| 对外 | `snapshot()` 生成 `PlatformSnapshot`；状态、故障、安全、停止事件经 `EventBus` 发布 |
+
+### 5.5 ⑤ 律动输出：DDS 查表 + 渐变，无锁交接
+
+| 项 | 设计 |
+|---|---|
+| 任务 | `I2S_Audio`，core 1，优先级 4（全系统最高），持续写 I2S DMA，靠 `i2s_write` 阻塞节拍 |
+| 合成 | 256 点正弦查找表 + 32 位相位累加器（DDS），采样率 16kHz；最大幅值 `MAX_AMPLITUDE=8826`，推导见[输出幅值设计](audio_output_amplitude_design.md) |
+| 渐变 | 起振 `RAMP_START_TIME_MS=800`、软停 `RAMP_STOP_TIME_MS=500`、每 10ms 更新；变频每步 0.5Hz |
+| 交接 | 外部只写目标值（相位增量、强度、运行请求），用 `portMUX` 临界区和 `volatile` 交给音频任务，不在音频任务里等锁 |
+| 提示音 | 连接/断开提示音在同一任务里合成，按 BLE 会话去重；律动输出时拒绝提示音，`isOutputActive()` 只表示律动 |
+| 约束 | 只有状态机调用 `start/stopSoft`；`setEnable/setWave` 是旧兼容接口，当前无调用方 |
+
+### 5.6 ⑥⑦⑧ 测量、判定、存储：`LaserTask` 单循环流水线
+
+| 项 | 设计 |
+|---|---|
+| 任务 | `LaserTask`，core 1，优先级 2，每轮 `vTaskDelay(20ms)`；按传感器读取（485 每 20ms、IIC 每 33ms），未配置激光 200ms、不可用且空闲 250ms 并退避 |
+| 每样本流水线 | 读取（`LaserMeasurementReader`）→ 健康状态与退避探测（`MeasurementHealthStateMachine`、`MeasurementAvailabilityProbePolicy`）→ 发布测量样本（`MeasurementPlane`，`EVT:STREAM`）→ 体重换算（`CalibrationRuntime`）→ 稳定判定（`LaserStableWindow`、`LaserStabilityRuntime`）→ 在台判定（`PresenceContractEvaluator`）→ 距离状态链（`DistanceStateChain`）→ 律动中判定（`RhythmStateJudge`）→ 摔倒候选 → 影子评估（`MotionSafetyShadowEvaluator`）→ 运行总结（`RunSummaryCollector`）→ 经 `LaserStatePort` 通知 ④ |
+| 判定组件 | 大多是“输入结构体 → 结果结构体”的纯逻辑类，不持有 BLE 或波形，便于主机单测；动作统一交给 ④ |
+| 配置事务 | 型号/传感器/空载/校准写入在 `BleCtrl` 里执行，由 `profileTransitionMutex` 与采样循环互斥（循环每轮持锁，不跨 `vTaskDelay`）；切换传感器时用 `readerEpoch` 让旧样本作废 |
+| 存储 | `LaserModule` 打开 NVS 命名空间 `scale_cal`，把句柄交给 `DeviceConfigStore`（型号/激光）、`ProfileEmptyDistanceStore`（空载）、`CalibrationModelStore`（校准模型）；写入后回读校验 |
+| 对外接口 | 实现 `MeasurementFacts`（供 ④ 查询在台、基线、配置是否有效等）和 `IDeviceConfigOwner`（供 ③ 写配置） |
+
+### 5.7 ⑨ OTA 与设备身份
+
+`FirmwareOtaManager` 状态：`IDLE → PREPARED → RECEIVING → VERIFYING → READY_TO_REBOOT → REBOOTING`，任一步失败进入 `FAILED`；律动运行中拒绝开始（`BUSY_RUNNING`），断连终止传输。启动时 `FirmwareRollbackConfirmation` 在传感器初始化之前确认新镜像，保证可回滚判断不受外部传感器影响。身份与安全版本由 `FirmwareDeviceIdentityProvider`、`FirmwareSecurityVersionProvider` 提供。合同见 [BLE OTA 合同](system/esp32_ble_firmware_ota_contract.md)。
+
+### 5.8 ⑩ 诊断与日志
+
+`DiagnosticLog` 任务使用静态分配的栈和缓冲（优先级 1，不绑核），业务任务只把日志放进缓冲，不等待串口。`FirmwareLogPolicy` 按类别限频；`GlobalConfig.h` 的诊断 profile（0 普通中文、1 全部详细、2 波形、3 测量、4 BLE、5 OTA）决定输出范围。规则见[日志策略](system/firmware_log_policy.md)。
+
+## 6. 并发模型【代码已证实；风险待验证】
+
+### 6.1 任务一览
+
+| 任务 | 核 | 优先级 | 职责 | 会调用状态机吗 |
+|---|---|---|---|---|
+| `I2S_Audio` | 1 | 4 | 波形与提示音合成 | 否（只发布输出事件） |
+| `BleCtrl` | 1 | 3 | 命令、连接/断连 | **是**：开始、停止、保护开关、运动采样、连接/断连、快照 |
+| `BleTx` / `BleOta` | 1 | 3 | 发送 / OTA | `BleOta` 读快照 |
+| `LaserTask` | 1 | 2 | 测量与判定流水线 | **是**：在台、就绪、离台、摔倒、传感器健康、体重样本、配置故障停止 |
+| `DiagnosticLog` | 不绑 | 1 | 日志输出 | 否 |
+| Arduino `loop()` | — | — | 只 `delay(20)` | 否 |
+| BLE 栈回调 | 栈决定 | — | 只投递队列 | 否 |
+
+### 6.2 共享数据与保护方式
+
+| 共享对象 | 写入方 | 读取方 | 保护 |
+|---|---|---|---|
+| 波形目标参数 | 状态机（在 `BleCtrl` 或 `LaserTask` 中） | `I2S_Audio` | `portMUX` 临界区 + `volatile` ✅ |
+| 激光配置、传感器 reader | `BleCtrl`（配置/校准命令） | `LaserTask` | `profileTransitionMutex` ✅；reader 另有读写锁 |
+| BLE 发送队列 | 所有发布事件的任务 | `BleTx` | FreeRTOS 队列 ✅ |
+| **状态机内部字段** | `BleCtrl` 与 `LaserTask` | 两者 + `BleOta` | **无锁** ⚠️ |
+| **`LaserModule` 对外事实**（`isUserPresent`、`baselineReady`、`laserAvailable` 等） | `LaserTask` | 状态机在 `BleCtrl` 中读取 | **无锁** ⚠️ |
+
+### 6.3 已识别的风险【待验证】
+
+两个任务都在 core 1。`BleCtrl` 优先级高于 `LaserTask`，可以在 `LaserTask` 执行状态机方法到一半时抢占，再调用 `requestStart()` 等方法；`requestStart()` 还会读取 `LaserModule` 正在更新的字段。理论上可能出现“判定离台的暂停刚设置一半时开始被放行”或快照字段不一致。
+
+当前没有日志或测试证明这种交错实际发生过，也没有测试证明它不会发生。处理建议见第 10 节第 1 项：先补状态机单元测试与并发场景测试，再决定采用“状态机输入统一进一个队列”或“公开方法加互斥锁”。
+
+事件发布是同步的：`EventBus::publish()` 在发布方任务里直接调用 `BleTransport::onEvent()` 编码并入队，`SNAPSHOT` 类事件还会在发布方任务中读取状态机快照。
+
+## 7. 启动装配顺序【代码已证实，见 `src/main.cpp`】
 
 1. 串口与诊断日志
 2. `SystemStateMachine.begin` → 回滚确认（新镜像可启动性不依赖传感器）
@@ -166,7 +270,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 5. 等待测量启动结果，按型号确定广播名
 6. `BleTransport.begin` → 事件总线接到 BLE（启动期样本由 `SNAPSHOT` 补齐）
 
-## 6. 三条主链路
+## 8. 三条主链路
 
 **律动启动**：APP `WAVE:SET` + `WAVE:START` → ① `BleCtrl` → ② 解码 → ③ `WaveCommandService` → ④ `requestStart()` 检查故障锁、配置完整、保护策略、就绪 → 放行则 ⑤ 输出 → ② 回 `ACK`，④ 发 `EVT:STATE`；拒绝则回 `NACK:<原因>`。
 
@@ -174,7 +278,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 
 **断连**：① 断连回调 → `BleLifecycleCoordinator` → ④ 停止律动（重连不自动恢复）、⑤ 播提示音。
 
-## 7. Demo APP 与固件功能区的对应【代码已证实】
+## 9. Demo APP 与固件功能区的对应【代码已证实】
 
 Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`（界面与业务）、`sonicwave-sdk`（命令/回包追踪）、`sonicwave-protocol`（文本协议编解码）、`sonicwave-transport`（BLE GATT 与按行重组）。
 
@@ -192,19 +296,23 @@ Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`�
 
 边界：Demo 的故障弹窗只是通知；能否开始由固件 ④ 判断。是否上行实时流只由 `STREAM:SET` 订阅决定，不按 APP 名称区分（见实时流订阅合同）。
 
-## 8. 当前差距与目标形态【建议】
+## 10. 当前差距与调整建议【建议】
 
-| 差距 | 现状 | 建议 |
-|---|---|---|
-| 目录不反映分区 | ⑥⑦⑧ 的 30 多个文件都在 `modules/laser/` | 分到 `modules/measurement/`、`modules/judgement/`、`modules/storage/`，`modules/laser/` 只留 `LaserModule` 统筹 |
-| `LaserModule` 过大 | `LaserModule.cpp` 3315 行，约 61 个公开方法 | 拆出“测量运行时”“判定运行时”“配置运行时”三个对象，`LaserModule` 只做调度 |
-| 开始就绪写入点分散 | `LaserModule.cpp` 内 13 处 `setStartReadiness` | 收敛为一个“就绪事实出口”，④ 仍是最终裁决 |
-| 遗留代码 | `ProtocolCodec` 无引用 | 确认后删除 |
-| `core/` 混放 | 协议、裁决、诊断、接口都在 `core/` | 按 ② ④ ⑩ 分子目录 |
+按优先级排列。第 1 项涉及安全裁决本身，其余为内部重构。
 
-以上目录调整属于内部重构：不改 BLE 命令、回包字段、事件含义，按 [BLE 重构冻结清单](system/esp32_ble_safe_refactor_freeze_checklist.md) 审计后分批施工，每批用 `esp32s3_unified` 构建和主机单测验证。
+| # | 差距 | 现状（代码已证实） | 建议 |
+|---|---|---|---|
+| 1 | 状态机无并发保护 | `SystemStateMachine` 内无锁，被 `BleCtrl`（优先级 3）和 `LaserTask`（优先级 2）同时调用，见第 6.3 节 | 先补测试；再把状态机输入统一进一个队列，或给公开方法加互斥锁；`LaserModule` 对外事实改为加锁快照 |
+| 2 | `LaserModule` 过大 | `LaserModule.cpp` 3315 行，定义约 114 个成员函数，横跨 ⑥⑦⑧，并直接打开 NVS | 拆出“测量运行时”“判定运行时”“配置运行时”，`LaserModule` 只做调度 |
+| 3 | 核心状态机缺直接单测 | 状态机 1157 行，只有桩代码与源码文本检查间接覆盖；`LaserModule`、`BleTransport`、`WaveModule` 无主机测试；纯判定组件已有单测 | 先补状态机转换与恢复测试，作为第 1、2 项的安全网 |
+| 4 | 开始就绪写入点分散 | `LaserModule.cpp` 内 13 处 `setStartReadiness` | 收敛为一个就绪事实出口，④ 仍是最终裁决 |
+| 5 | 配置集中在一个文件 | `GlobalConfig.h` 240 行，混放引脚、阈值、UUID、安全策略 | 按功能区拆分，安全策略单独成文件 |
+| 6 | 命名与死代码 | `LegacyCommandAdapter` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；`HubAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
+| 7 | 目录不反映分区 | ⑥⑦⑧ 的 30 多个文件都在 `modules/laser/`；`core/` 混放协议、裁决、诊断、接口 | 分到 `modules/measurement/`、`judgement/`、`storage/` 与 `core/` 子目录；等 1.1.5 分支去留确定后再做 |
 
-## 9. 专题文档（按功能区）
+第 2–7 项属于内部重构：不改 BLE 命令、回包字段、事件含义，按 [BLE 重构冻结清单](system/esp32_ble_safe_refactor_freeze_checklist.md) 审计后分批施工，每批用 `esp32s3_unified` 构建和主机单测验证。
+
+## 11. 专题文档（按功能区）
 
 | 区 | 文档 |
 |---|---|

@@ -103,7 +103,7 @@ Disconnect note:
 - 维护与证据总入口：[docs/system/esp32_demo_release_maintenance.md](docs/system/esp32_demo_release_maintenance.md)
 - 产品构建与工厂导出：[docs/system/product_build_and_factory_export.md](docs/system/product_build_and_factory_export.md)
 - 开发指南：[docs/firmware_developer_guide.md](docs/firmware_developer_guide.md)
-- **固件架构（功能分区与模块，含 Demo APP 对应关系）：[docs/firmware_architecture.md](docs/firmware_architecture.md)**
+- **固件架构（功能分区、各模块设计、并发模型、调整建议，含 Demo APP 对应关系）：[docs/firmware_architecture.md](docs/firmware_architecture.md)**；按功能区查专题文档见其第 11 节
 - 任务与线程细节：[docs/architecture_runtime.md](docs/architecture_runtime.md)、重构蓝图：[docs/firmware_refactor_blueprint.md](docs/firmware_refactor_blueprint.md)
 - BLE 通讯语义（正式 SW APP）：[docs/system/esp32_app_communication_semantics.md](docs/system/esp32_app_communication_semantics.md)
 - BLE 重构冻结清单：[docs/system/esp32_ble_safe_refactor_freeze_checklist.md](docs/system/esp32_ble_safe_refactor_freeze_checklist.md)
