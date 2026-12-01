@@ -476,7 +476,7 @@ formal SW APP 当前 danger stop 也不是单独依赖 `FAULT`。
 | `NACK:CAPABILITY_SERVICE_UNAVAILABLE`、`NACK:WAVE_SERVICE_UNAVAILABLE`、`NACK:CALIBRATION_SERVICE_UNAVAILABLE`、`NACK:DEVICE_CONFIG_SERVICE_UNAVAILABLE`、`NACK:STREAM_SERVICE_UNAVAILABLE`、`NACK:PROTECTION_SERVICE_UNAVAILABLE` | service 构造依赖为空时回复；正常启动装配下不可达 | 防御 / debug | 各 `src/services/*CommandService.cpp` 的 `handle()` 开头 |
 | `EVT:UNKNOWN` | `EventEncoder::encode()` 对 `EventType::SNAPSHOT` 或未知枚举的兜底。BLE 路径在 `BleTransport::onEvent()` 先拦截 `SNAPSHOT` 改走 `encodeSnapshot()`，因此当前不会上行；`ProtocolCodec::encodeEvent()` 在 `src/` 内无调用方 | 防御 / debug，APP 不得依赖 | `src/core/EventEncoder.cpp:176-179`、`src/transport/ble/BleTransport.cpp:1843-1854` |
 
-### 10.4 本次补录发现的跨端差异（只登记，未改）
+### 10.4 本次补录发现的跨端差异（第 1 项已修正，其余只登记、未改）
 
-- golden frame `ack_leave_protection_recoverable_pause_v1` 写的是 `effect=RECOVERABLE_PAUSE`，而固件 `SystemStateMachine::leaveStopModeName()` 实际输出 `ENABLED_PAUSE|WARNING_ONLY`（`src/core/SystemStateMachine.cpp:253-255`），与本文 §4.1.1 一致。fixture 与固件不一致，是否改 fixture 或固件需用户决定并同步 SW 仓。
+- 已修正（固件 8fc5cb1 / SW 9934a18）：golden frame 原 `ack_leave_protection_recoverable_pause_v1` 写的是 `effect=RECOVERABLE_PAUSE`，与固件 `SystemStateMachine::leaveStopModeName()` 实际输出 `ENABLED_PAUSE|WARNING_ONLY`（`src/core/SystemStateMachine.cpp:253-255`）不一致。用户决定按固件现有行为改样本、固件代码不变：该帧现为 `ack_leave_protection_enabled_pause_v1`（`ACK:LEAVE_PROTECTION enabled=1 supported=1 effect=ENABLED_PAUSE`），SW 仓镜像样本同步。`EVT:STOP` 的 `effect=RECOVERABLE_PAUSE` 语义未变。
 - `NACK:BUSY_OTA` 未写入 OTA 合同；SW OTA 流程是否需要识别它，待 SW 端确认。
