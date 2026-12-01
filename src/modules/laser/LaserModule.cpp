@@ -2,6 +2,8 @@
 #include "core/HumanReadableLog.h"
 #include "core/LogMarkers.h"
 #include "core/VerboseSerial.h"
+#include <esp_ota_ops.h>
+#include <esp_app_format.h>
 #include <math.h>
 #include <string.h>
 
@@ -10,12 +12,6 @@ constexpr uint32_t kLaserLoopIntervalNoLaserMs = 200UL;
 constexpr uint32_t kLaserLoopIntervalUnavailableIdleMs = 250UL;
 constexpr uint32_t kLaserUnavailableIdleReadBackoffMs = 3000UL;
 constexpr uint32_t kLaserRuntimeReadFailBackoffMs = 0UL;
-// J100's empty reference is entered in the physical unit shown by the Demo
-// APP. The record keeps the runtime-unit equivalent for the state chain.
-constexpr float kJ100EmptyDistanceToleranceMm = 0.10f;
-// Provisional CYD tolerance for the independent anchor only. CYD state
-// thresholds remain out of scope until sensor data is collected.
-constexpr float kCydEmptyDistanceToleranceMm = 1.0f;
 constexpr float kModelReferenceEpsilonRuntime = 0.00001f;
 // Temporary transport freshness guard derived from the existing poll periods.
 // Product acceptance must replace/confirm it with each sensor's captured
@@ -32,117 +28,19 @@ uint32_t sampleFreshnessLimitMs(SensorProfileId profile) {
   return 0;
 }
 
-ProfileEmptyBackendId profileEmptyBackendFor(SensorProfileId profile) {
-  switch (profile) {
-    case SensorProfileId::J100_485:
-      return ProfileEmptyBackendId::UART485;
-    case SensorProfileId::CYD3S1612_IIC:
-      return ProfileEmptyBackendId::IIC;
-    case SensorProfileId::NONE:
-      return ProfileEmptyBackendId::NONE;
+// A retained-data OTA leaves the previous image in the other slot. Both
+// missing configuration namespaces alone are insufficient factory evidence.
+bool hasFactorySlotLayout() {
+  const auto* running = esp_ota_get_running_partition();
+  if (!running || running->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_0) return false;
+  const auto* other = esp_ota_get_next_update_partition(running);
+  uint8_t header[sizeof(esp_image_header_t)]{};
+  if (!other || other->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_1 ||
+      esp_partition_read(other, 0, header, sizeof(header)) != ESP_OK) return false;
+  for (auto byte : header) {
+    if (byte != 0xff) return false;
   }
-  return ProfileEmptyBackendId::NONE;
-}
-
-constexpr const char* kModelBindingKey = "mdl_bind_v1";
-constexpr size_t kModelBindingLength = 24;
-
-uint32_t modelBindingCrc(const uint8_t* bytes, size_t length) {
-  uint32_t crc = 0xFFFFFFFFUL;
-  for (size_t index = 0; index < length; ++index) {
-    crc ^= bytes[index];
-    for (unsigned bit = 0; bit < 8; ++bit) {
-      crc = (crc >> 1) ^ ((crc & 1U) ? 0xEDB88320UL : 0UL);
-    }
-  }
-  return ~crc;
-}
-
-uint32_t modelFloatBits(float value) {
-  uint32_t bits = 0;
-  static_assert(sizeof(bits) == sizeof(value), "float32 required for model binding");
-  memcpy(&bits, &value, sizeof(bits));
-  return bits;
-}
-
-void writeModelU32(uint8_t* bytes, uint32_t value) {
-  bytes[0] = static_cast<uint8_t>(value);
-  bytes[1] = static_cast<uint8_t>(value >> 8);
-  bytes[2] = static_cast<uint8_t>(value >> 16);
-  bytes[3] = static_cast<uint8_t>(value >> 24);
-}
-
-uint32_t readModelU32(const uint8_t* bytes) {
-  return static_cast<uint32_t>(bytes[0]) |
-      (static_cast<uint32_t>(bytes[1]) << 8) |
-      (static_cast<uint32_t>(bytes[2]) << 16) |
-      (static_cast<uint32_t>(bytes[3]) << 24);
-}
-
-uint32_t modelFingerprint(const CalibrationModel& model) {
-  uint8_t bytes[17]{};
-  bytes[0] = static_cast<uint8_t>(model.type);
-  writeModelU32(bytes + 1, modelFloatBits(model.referenceDistance));
-  writeModelU32(bytes + 5, modelFloatBits(model.coefficients[0]));
-  writeModelU32(bytes + 9, modelFloatBits(model.coefficients[1]));
-  writeModelU32(bytes + 13, modelFloatBits(model.coefficients[2]));
-  return modelBindingCrc(bytes, sizeof(bytes));
-}
-
-void encodeModelBinding(
-    SensorProfileId profile,
-    uint32_t configGeneration,
-    uint32_t emptyRevision,
-    const CalibrationModel& model,
-    uint8_t (&bytes)[kModelBindingLength]) {
-  memset(bytes, 0, sizeof(bytes));
-  memcpy(bytes, "SWMB", 4);
-  bytes[4] = 1;
-  bytes[5] = static_cast<uint8_t>(profile);
-  writeModelU32(bytes + 8, configGeneration);
-  writeModelU32(bytes + 12, emptyRevision);
-  writeModelU32(bytes + 16, modelFingerprint(model));
-  writeModelU32(bytes + 20, modelBindingCrc(bytes, 20));
-}
-
-bool modelBindingMatches(
-    Preferences& preferences,
-    SensorProfileId profile,
-    uint32_t configGeneration,
-    uint32_t emptyRevision,
-    const CalibrationModel& model) {
-  if (preferences.getType(kModelBindingKey) != PT_BLOB ||
-      preferences.getBytesLength(kModelBindingKey) != kModelBindingLength) {
-    return false;
-  }
-  uint8_t expected[kModelBindingLength]{};
-  uint8_t actual[kModelBindingLength]{};
-  encodeModelBinding(profile, configGeneration, emptyRevision, model, expected);
-  return preferences.getBytes(kModelBindingKey, actual, sizeof(actual)) ==
-             sizeof(actual) &&
-      readModelU32(actual + 20) == modelBindingCrc(actual, 20) &&
-      memcmp(actual, expected, sizeof(expected)) == 0;
-}
-
-bool clearModelBinding(Preferences& preferences) {
-  if (!preferences.isKey(kModelBindingKey)) return true;
-  return preferences.remove(kModelBindingKey) &&
-      !preferences.isKey(kModelBindingKey);
-}
-
-bool saveModelBinding(
-    Preferences& preferences,
-    SensorProfileId profile,
-    uint32_t configGeneration,
-    uint32_t emptyRevision,
-    const CalibrationModel& model) {
-  uint8_t bytes[kModelBindingLength]{};
-  encodeModelBinding(profile, configGeneration, emptyRevision, model, bytes);
-  if (preferences.putBytes(kModelBindingKey, bytes, sizeof(bytes)) != sizeof(bytes)) {
-    return false;
-  }
-  return modelBindingMatches(
-      preferences, profile, configGeneration, emptyRevision, model);
+  return true;
 }
 
 class ScopedSemaphore {
@@ -203,21 +101,12 @@ void LaserModule::begin(EventBus* eb, LaserStatePort* statePortArg, WaveObservat
   phase2Thresholds = phase2ThresholdConfig();
 
   profileTransitionMutex = xSemaphoreCreateMutex();
-  preferencesOpened = preferences.begin("scale_cal", false);
+  productStore.begin();
   loadDeviceConfig();
   resetMeasurementHealth("boot", millis());
-  const LegacyScaleParams legacyParams = preferencesOpened
-      ? calibrationModelStore.loadLegacyParams(preferences)
-      : LegacyScaleParams{};
-  zeroDistance = legacyParams.zeroDistance;
-  scaleFactor  = legacyParams.scaleFactor;
   // The persistent profile selects one physical reader. Base does not touch
   // UART/IIC or wait for either external sensor during startup.
-  const bool bootConfigReadable =
-      configStatus == DeviceConfigStoreStatus::BLANK ||
-      configStatus == DeviceConfigStoreStatus::LEGACY ||
-      configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
-      configStatus == DeviceConfigStoreStatus::READY;
+  const bool bootConfigReadable = configIdentityValid();
   const SensorProfileId bootProfile = bootConfigReadable
       ? deviceConfig.sensorProfile
       : SensorProfileId::NONE;
@@ -257,10 +146,6 @@ void LaserModule::startTask() {
   xTaskCreatePinnedToCore(taskThunk, "LaserTask", 4096, this, 2, NULL, 1);
   SW_VERBOSE_SERIAL_PRINTLN("[OK] LaserModule started");
   HumanReadableLog::measurement("测量任务已启动");
-}
-
-void LaserModule::triggerZero() {
-  needZero = true;
 }
 
 bool LaserModule::setParams(float zero, float factor, String& reason) {
@@ -385,8 +270,9 @@ void LaserModule::getDeviceConfig(DeviceConfigSnapshot& out) const {
 
 bool LaserModule::configOperational() const {
   if (!profileTransitionMutex || configTransitionActive ||
-      !configIdentityValid() ||
-      configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED) {
+      !configIdentityValid() || configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
+      deviceConfig.laserState == ModelRecordState::INVALID ||
+      deviceConfig.laserState == ModelRecordState::READ_FAILED) {
     return false;
   }
   if (deviceConfig.platformModel == PlatformModel::BASE) {
@@ -405,9 +291,7 @@ bool LaserModule::configOperational() const {
 }
 
 bool LaserModule::configIdentityValid() const {
-  return configStatus == DeviceConfigStoreStatus::BLANK ||
-      configStatus == DeviceConfigStoreStatus::LEGACY ||
-      configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
+  return configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
       configStatus == DeviceConfigStoreStatus::READY;
 }
 
@@ -442,42 +326,13 @@ bool LaserModule::getProfileConfig(DeviceConfigSnapshot& out, String& reason) {
     reason = "CONFIG_ERROR";
     return false;
   }
-  const DeviceConfigLoadResult persisted =
-      deviceConfigStore.load(preferences, preferencesOpened);
-  if (persisted.status == DeviceConfigStoreStatus::LEGACY_RESERVED &&
-      configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED &&
-      persisted.config.platformModel == deviceConfig.platformModel &&
-      persisted.config.sensorProfile == deviceConfig.sensorProfile &&
-      persisted.config.generation == deviceConfig.generation &&
-      persisted.config.schema1Managed == deviceConfig.schema1Managed) {
-    // The new Base/Plus contract does not represent reserved legacy models.
-    // A maintenance GET must not mutate an otherwise valid Pro/Ultra device.
+  const auto persisted = productStore.load();
+  if (persisted.status == DeviceConfigStoreStatus::LEGACY_RESERVED) {
     reason = "UNSUPPORTED_MODEL";
     return false;
   }
-  const bool readable =
-      persisted.status == DeviceConfigStoreStatus::BLANK ||
-      persisted.status == DeviceConfigStoreStatus::LEGACY ||
-      persisted.status == DeviceConfigStoreStatus::READY;
-  const bool matchesMemory =
-      persisted.config.platformModel == deviceConfig.platformModel &&
-      persisted.config.sensorProfile == deviceConfig.sensorProfile &&
-      persisted.config.generation == deviceConfig.generation &&
-      persisted.config.schema1Managed == deviceConfig.schema1Managed;
-  if (!readable || !matchesMemory) {
-    configStatus = DeviceConfigStoreStatus::CONFIG_ERROR;
-    measurementReader.stop();
-    stopWaveForConfigurationFault("config_get_error");
-    applyDeviceConfigRuntimeEffects("config_get_error");
-    reason = "CONFIG_ERROR";
-    SW_VERBOSE_SERIAL_PRINTF(
-        "[DEVICE] CONFIG GET result=reject status=%s match=%d\n",
-        DeviceConfigStore::statusName(persisted.status),
-        matchesMemory ? 1 : 0);
-    return false;
-  }
-  configStatus = persisted.status;
-  out = persisted.config;
+  if (!adoptDeviceConfig(persisted, "config_get", reason)) return false;
+  out = deviceConfig;
   return true;
 }
 
@@ -486,7 +341,7 @@ bool LaserModule::setProfileConfig(
     SensorProfileId nextSensorProfile,
     String& reason) {
   return applyStoredConfigTransition(
-      nextPlatformModel, nextSensorProfile, false, "device_set_profile", reason);
+      nextPlatformModel, nextSensorProfile, true, "device_set_profile", reason);
 }
 
 bool LaserModule::setDeviceConfig(
@@ -508,172 +363,145 @@ bool LaserModule::setDeviceConfig(
     return false;
   }
 
-  SensorProfileId nextProfile = SensorProfileId::NONE;
-  if (nextPlatformModel == PlatformModel::PLUS &&
-      deviceConfig.platformModel == PlatformModel::PLUS) {
-    nextProfile = deviceConfig.sensorProfile;
+  return applyStoredConfigTransition(nextPlatformModel, SensorProfileId::NONE, false,
+                                     "device_set_config_legacy", reason);
+}
+
+const char* LaserModule::activeConfigNamespace() const {
+  return productStore.activeNamespace();
+}
+
+bool LaserModule::getModelRecords(ModelRecordsSnapshot& out, String& reason) {
+  ScopedSemaphore lock(profileTransitionMutex);
+  if (!lock.held() || !productStore.records(out)) {
+    reason = "READ_FAILED";
+    return false;
   }
-  const bool reserved = nextPlatformModel == PlatformModel::PRO ||
-      nextPlatformModel == PlatformModel::ULTRA;
-  return applyStoredConfigTransition(
-      nextPlatformModel, nextProfile, reserved, "device_set_config_legacy", reason);
+  // A previous flash/ACK failure may have left a stale runtime cache even
+  // though every persisted record now agrees. Reconcile before reporting OK.
+  if (out.synchronized && !adoptDeviceConfig(productStore.load(), "model_readback", reason)) {
+    return false;
+  }
+  return true;
+}
+
+bool LaserModule::setPlatformModel(PlatformModel target, String& reason) {
+  if (target != PlatformModel::BASE && target != PlatformModel::PLUS) {
+    reason = "UNSUPPORTED_MODEL";
+    return false;
+  }
+  return applyStoredConfigTransition(target, SensorProfileId::NONE, false,
+                                     "device_set_model", reason);
 }
 
 bool LaserModule::applyStoredConfigTransition(
-    PlatformModel nextPlatformModel,
-    SensorProfileId nextSensorProfile,
-    bool legacyReserved,
-    const char* source,
-    String& reason) {
+    PlatformModel target, SensorProfileId profile, bool profileCommand,
+    const char* source, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
-  if (!lock.held()) {
+  if (!lock.held() || !statePort || !waveObservation) {
     reason = "CONFIG_ERROR";
     return false;
   }
   if (configurationMutationBlocked(reason)) return false;
-  const bool readable =
-      configStatus == DeviceConfigStoreStatus::BLANK ||
-      configStatus == DeviceConfigStoreStatus::LEGACY ||
-      configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
-      configStatus == DeviceConfigStoreStatus::READY;
-  if (!readable) {
-    reason = "CONFIG_ERROR";
+  if (statePort->state() == TopState::FAULT_STOP) {
+    reason = "FAULT_LOCKED";
     return false;
   }
-  if (!isKnownSensorProfile(nextSensorProfile) ||
-      !LaserMeasurementReader::supportsProfile(nextSensorProfile)) {
-    reason = "UNSUPPORTED_PROFILE";
+  if (profileCommand && target != PlatformModel::BASE && target != PlatformModel::PLUS) {
+    reason = "UNSUPPORTED_MODEL";
     return false;
   }
-  if (nextPlatformModel == PlatformModel::BASE &&
-      nextSensorProfile != SensorProfileId::NONE) {
+  if (!LaserMeasurementReader::supportsProfile(profile) ||
+      (target != PlatformModel::PLUS && profile != SensorProfileId::NONE)) {
     reason = "INVALID_COMBINATION";
     return false;
   }
+  // Historical Demo submits PLUS/NONE for a platform change. Restore the
+  // saved laser in that case. PLUS/NONE on an existing Plus clears its laser.
+  const bool changeProfile = profileCommand && target == PlatformModel::PLUS &&
+      (profile != SensorProfileId::NONE || deviceConfig.platformModel == PlatformModel::PLUS);
+  configTransitionActive = true;
+  const bool written = productStore.saveIdentity(target, profile, changeProfile, reason);
+  String readReason;
+  const bool applied = adoptDeviceConfig(productStore.load(), source, readReason);
+  configTransitionActive = false;
+  SW_VERBOSE_SERIAL_PRINTF(
+      "[DEVICE] CONFIG SET source=%s result=%s model=%s profile=%s generation=%lu status=%s\n",
+      source, written ? "ok" : reason.c_str(), platformModelName(deviceConfig.platformModel),
+      sensorProfileName(deviceConfig.sensorProfile), static_cast<unsigned long>(deviceConfig.generation),
+      DeviceConfigStore::statusName(configStatus));
+  if (!written) return false;
+  if (!applied || deviceConfig.platformModel != target ||
+      (changeProfile && (deviceConfig.sensorProfile != profile ||
+                         deviceConfig.laserState != ModelRecordState::VALID))) {
+    reason = "VERIFY_FAILED";
+    return false;
+  }
+  return true;
+}
 
-  const DeviceConfigSnapshot previous = deviceConfig;
-  const bool shouldChange =
-      nextPlatformModel != previous.platformModel ||
-      nextSensorProfile != previous.sensorProfile;
-  if (shouldChange) {
-    // LaserTask holds the same transition mutex while consuming a sample.
-    // Once we own it no old sample can finish processing after the SET ACK.
+bool LaserModule::adoptDeviceConfig(const DeviceConfigLoadResult& loaded, const char* source,
+                                  String& reason) {
+  const bool changed = loaded.status != configStatus ||
+      loaded.config.platformModel != deviceConfig.platformModel ||
+      loaded.config.sensorProfile != deviceConfig.sensorProfile ||
+      loaded.config.laserState != deviceConfig.laserState ||
+      loaded.config.generation != deviceConfig.generation;
+  if (changed) {
+    // Readback can detect a read failure while a wave is running. Stop
+    // physical output before switching readers, including during soft stop.
+    stopWaveForConfigurationFault(source);
+    if (waveObservation && waveObservation->isOutputActive()) {
+      configStatus = DeviceConfigStoreStatus::CONFIG_ERROR;
+      reason = "BUSY";
+      return false;
+    }
     configTransitionActive = true;
     resetStreamSubscription(source);
     measurementReader.stop();
     currentSampleValid = false;
-    applyDeviceConfigRuntimeEffects("profile_switch_prepare");
-  }
-
-  const DeviceConfigSaveResult saved = legacyReserved
-      ? deviceConfigStore.saveLegacyReserved(
-            preferences, preferencesOpened, previous, nextPlatformModel)
-      : deviceConfigStore.save(
-            preferences, preferencesOpened, previous,
-            nextPlatformModel, nextSensorProfile);
-  if (!saved.ok()) {
-    // NVS writes span distinct keys. A failed write can leave the mirror and
-    // slots inconsistent; only a fresh direct load may authorize the old
-    // reader to resume, and its readiness must build from new samples.
-    const DeviceConfigLoadResult reloaded =
-        deviceConfigStore.load(preferences, preferencesOpened);
-    const bool previousRecovered =
-        (reloaded.status == DeviceConfigStoreStatus::BLANK ||
-         reloaded.status == DeviceConfigStoreStatus::LEGACY ||
-         reloaded.status == DeviceConfigStoreStatus::LEGACY_RESERVED ||
-         reloaded.status == DeviceConfigStoreStatus::READY) &&
-        reloaded.config.platformModel == previous.platformModel &&
-        reloaded.config.sensorProfile == previous.sensorProfile &&
-        reloaded.config.generation == previous.generation;
-    if (previousRecovered &&
-        measurementReader.configure(previous.sensorProfile)) {
-      deviceConfig = reloaded.config;
-      configStatus = reloaded.status;
-      // A first schema-1 migration may have committed its baseline slot
-      // before the target write failed. Re-read D_e/model under the recovered
-      // identity; an old legacy anchor cannot be promoted into schema 1.
-      loadEmptyDistance();
-      loadCalibrationModel();
-    } else {
-      measurementReader.stop();
-      configStatus = DeviceConfigStoreStatus::CONFIG_ERROR;
-      stopWaveForConfigurationFault("profile_set_storage_uncertain");
-    }
-    configTransitionActive = false;
-    applyDeviceConfigRuntimeEffects("profile_switch_failed");
-    switch (saved.error) {
-      case DeviceConfigStoreError::UNSUPPORTED_MODEL:
-        reason = "UNSUPPORTED_MODEL";
-        break;
-      case DeviceConfigStoreError::INVALID_CONFIG:
-        reason = "INVALID_COMBINATION";
-        break;
-      case DeviceConfigStoreError::STORAGE_FAILED:
-        reason = "STORAGE_FAILED";
-        break;
-      case DeviceConfigStoreError::VERIFY_FAILED:
-        reason = "VERIFY_FAILED";
-        break;
-      default:
-        reason = "CONFIG_ERROR";
-        break;
-    }
-    SW_VERBOSE_SERIAL_PRINTF(
-        "[DEVICE] CONFIG SET result=reject source=%s reason=%s storage_error=%s reload_status=%s old_recovered=%d\n",
-        source ? source : "unknown", reason.c_str(),
-        DeviceConfigStore::errorName(saved.error),
-        DeviceConfigStore::statusName(reloaded.status),
-        previousRecovered ? 1 : 0);
-    return false;
-  }
-
-  deviceConfig = saved.config;
-  configStatus = (deviceConfig.platformModel == PlatformModel::PRO ||
-                  deviceConfig.platformModel == PlatformModel::ULTRA)
-      ? DeviceConfigStoreStatus::LEGACY_RESERVED
-      : (deviceConfig.schema1Managed
-             ? DeviceConfigStoreStatus::READY
-             : configStatus);
-  if (saved.changed) {
-    emptyDistanceReady = false;
-    calibrationModelReady = false;
-    emptyDistanceRecord = EmptyDistanceRecord{};
-    currentSampleValid = false;
-    if (!measurementReader.configure(deviceConfig.sensorProfile)) {
-      // Persistence already succeeded. Keep the new identity and fail closed
-      // instead of silently resuming the old reader.
+    deviceConfig = loaded.config;
+    configStatus = loaded.status;
+    if (configStatus == DeviceConfigStoreStatus::READY &&
+        !measurementReader.configure(deviceConfig.sensorProfile)) {
       configStatus = DeviceConfigStoreStatus::UNSUPPORTED_PROFILE;
-      configTransitionActive = false;
-      applyDeviceConfigRuntimeEffects("profile_reader_unsupported");
-      reason = "UNSUPPORTED_PROFILE";
-      return false;
     }
     loadEmptyDistance();
     loadCalibrationModel();
     configTransitionActive = false;
     applyDeviceConfigRuntimeEffects(source);
-  } else {
-    configTransitionActive = false;
   }
-
-  SW_VERBOSE_SERIAL_PRINTF(
-      "[DEVICE] CONFIG SET result=ok source=%s platform_model=%s sensor_profile=%s generation=%lu changed=%d reader_epoch=%lu\n",
-      source ? source : "unknown",
-      platformModelName(deviceConfig.platformModel),
-      sensorProfileName(deviceConfig.sensorProfile),
-      static_cast<unsigned long>(deviceConfig.generation),
-      saved.changed ? 1 : 0,
-      static_cast<unsigned long>(measurementReader.readerEpoch()));
+  if (!configIdentityValid()) {
+    reason = "CONFIG_ERROR";
+    return false;
+  }
   return true;
 }
 
-bool LaserModule::getCalibrationModel(CalibrationModel& out) const {
-  // Do not expose stale coefficients from a previous profile/D_e revision as
-  // if they were the current device's calibration parameters.
-  const bool ready = calibrationModelReady && configOperational() &&
-      deviceConfig.laserInstalled;
-  out = ready ? calibrationModel : CalibrationModel{};
-  return ready;
+bool LaserModule::readCalibrationModel(CalibrationModel& out, bool& ready, String& reason) {
+  ScopedSemaphore lock(profileTransitionMutex);
+  ready = false;
+  out = CalibrationModel{};
+  if (!lock.held() || !configIdentityValid()) { reason = "CONFIG_ERROR"; return false; }
+  if (deviceConfig.platformModel == PlatformModel::PLUS &&
+      (deviceConfig.laserState == ModelRecordState::INVALID ||
+       deviceConfig.laserState == ModelRecordState::READ_FAILED)) {
+    reason = deviceConfig.laserState == ModelRecordState::INVALID ? "CONFIG_ERROR" : "READ_FAILED";
+    return false;
+  }
+  if (!laserProfileConfigured()) return true;
+  CalibrationModel stored{};
+  const auto state = productStore.weightModel(emptyDistanceRecord.distanceRuntime, stored);
+  if (state == ModelRecordState::ABSENT && !calibrationModelReady) return true;
+  if (state != ModelRecordState::VALID || !calibrationModelReady ||
+      stored.type != calibrationModel.type ||
+      memcmp(stored.coefficients, calibrationModel.coefficients, sizeof(stored.coefficients)) != 0) {
+    reason = state == ModelRecordState::READ_FAILED ? "READ_FAILED" : "CONFIG_ERROR";
+    return false;
+  }
+  out = stored;
+  ready = true;
+  return true;
 }
 
 const char* LaserModule::sensorBackendName() const {
@@ -702,15 +530,18 @@ bool LaserModule::getProfileEmptyDistance(
     reason = "CONFIG_ERROR";
     return false;
   }
-  const ProfileEmptyLoadResult loaded = profileEmptyDistanceStore.load(
-      preferences, preferencesOpened,
-      deviceConfig.sensorProfile, deviceConfig.generation);
+  if (!laserProfileConfigured() || deviceConfig.laserState != ModelRecordState::VALID) {
+    reason = deviceConfig.laserState == ModelRecordState::READ_FAILED ? "READ_FAILED" : "CONFIG_ERROR";
+    return false;
+  }
+  const ProfileEmptyLoadResult loaded = productStore.empty(deviceConfig);
   if (loaded.status == ProfileEmptyStoreStatus::STORAGE_UNAVAILABLE ||
       loaded.status == ProfileEmptyStoreStatus::CONFIG_ERROR ||
       loaded.status == ProfileEmptyStoreStatus::UNSUPPORTED_SCHEMA ||
       loaded.status == ProfileEmptyStoreStatus::UNSUPPORTED_PROFILE) {
     invalidateEmptyReferenceAfterStorageFailure("empty_get_storage_error");
-    reason = "CONFIG_ERROR";
+    reason = loaded.status == ProfileEmptyStoreStatus::STORAGE_UNAVAILABLE
+        ? "READ_FAILED" : "INVALID_EMPTY_RECORD";
     return false;
   }
   out = ProfileEmptyDistanceRecord{};
@@ -720,12 +551,19 @@ bool LaserModule::getProfileEmptyDistance(
   if (loaded.status == ProfileEmptyStoreStatus::SET) {
     const float runtimeDistance =
         loaded.record.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-    if (!emptyDistanceReady ||
-        !isfinite(emptyDistanceRecord.distanceRuntime) ||
-        fabsf(runtimeDistance - emptyDistanceRecord.distanceRuntime) >
-            kModelReferenceEpsilonRuntime) {
+    if (!emptyDistanceReady) {
+      // Re-read after a transient I/O failure. Loading also validates the
+      // range and active physical reader before re-enabling the anchor.
+      applyEmptyRecord(loaded);
+      if (emptyDistanceReady) {
+        loadCalibrationModel();
+        applyDeviceConfigRuntimeEffects("empty_read_recovered");
+      }
+    }
+    if (!emptyDistanceReady || !isfinite(emptyDistanceRecord.distanceRuntime) ||
+        fabsf(runtimeDistance - emptyDistanceRecord.distanceRuntime) > kModelReferenceEpsilonRuntime) {
       invalidateEmptyReferenceAfterStorageFailure("empty_get_mismatch");
-      reason = "CONFIG_ERROR";
+      reason = "INVALID_EMPTY_RECORD";
       return false;
     }
     out = loaded.record;
@@ -777,37 +615,19 @@ bool LaserModule::setEmptyDistanceFromCurrent(
     return false;
   }
 
-  const float toleranceMm =
-      deviceConfig.sensorProfile == SensorProfileId::CYD3S1612_IIC
-          ? kCydEmptyDistanceToleranceMm
-          : kJ100EmptyDistanceToleranceMm;
-  // Revoke the old weight model before committing a new D_e revision. A
-  // damaged newest slot must not let an older anchor revive that old model.
-  if (!clearModelBinding(preferences)) {
-    invalidateEmptyReferenceAfterStorageFailure(
-        "empty_set_binding_failed");
+  if (!productStore.saveEmpty(deviceConfig, currentSamplePhysicalMm, out)) {
+    adoptDeviceConfig(productStore.load(), "empty_set_reload", reason);
+    invalidateEmptyReferenceAfterStorageFailure("empty_set_storage_failed");
     reason = "NVS_WRITE_FAILED";
     return false;
   }
-  const ProfileEmptySaveResult saved = profileEmptyDistanceStore.set(
-      preferences, preferencesOpened,
-      deviceConfig.sensorProfile, deviceConfig.generation,
-      currentSamplePhysicalMm, toleranceMm,
-      profileEmptyBackendFor(deviceConfig.sensorProfile));
-  if (!saved.ok()) {
-    invalidateEmptyReferenceAfterStorageFailure("empty_set_storage_failed");
-    reason = ProfileEmptyDistanceStore::errorName(saved.error);
-    return false;
-  }
-  out = saved.record;
-  emptyDistanceRecord.distanceRuntime =
-      saved.record.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-  emptyDistanceRecord.toleranceRuntime =
-      saved.record.toleranceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
+  if (deviceConfig.generation != out.configGeneration) currentSampleValid = false;
+  deviceConfig.generation = out.configGeneration;
+  emptyDistanceRecord.distanceRuntime = out.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
+  emptyDistanceRecord.toleranceRuntime = out.toleranceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
   emptyDistanceRecord.backend = static_cast<uint8_t>(measurementReader.backend());
   emptyDistanceReady = true;
-  // Any new D_e revision invalidates a previously fitted model. The old
-  // model bytes remain available for audit but cannot be used as current.
+  // Re-measuring empty invalidates any previously fitted weight model.
   calibrationModelReady = false;
   dualZero.calibrationZeroDistance = emptyDistanceRecord.distanceRuntime;
   refreshEffectiveZero();
@@ -824,202 +644,41 @@ bool LaserModule::setEmptyDistanceFromCurrent(
   }
   SW_VERBOSE_SERIAL_PRINTF(
       "[EMPTY_DISTANCE] action=set_current result=ok distance_mm=%.2f tolerance_mm=%.2f profile=%s generation=%lu empty_revision=%lu sample_seq=%lu sample_age_ms=%lu\n",
-      saved.record.distanceMm,
-      saved.record.toleranceMm,
-      sensorProfileName(saved.record.sensorProfile),
-      static_cast<unsigned long>(saved.record.configGeneration),
-      static_cast<unsigned long>(saved.record.emptyRevision),
+      out.distanceMm,
+      out.toleranceMm,
+      sensorProfileName(out.sensorProfile),
+      static_cast<unsigned long>(out.configGeneration),
+      static_cast<unsigned long>(out.emptyRevision),
       static_cast<unsigned long>(currentSampleSequence),
       static_cast<unsigned long>(now - currentSampleAtMs));
   return true;
 }
 
-bool LaserModule::setEmptyDistance(float distanceMm, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
-  if (!lock.held()) {
-    reason = "CONFIG_ERROR";
-    return false;
-  }
-  if (deviceConfig.schema1Managed) {
-    reason = "USE_SET_CURRENT";
-    return false;
-  }
-  if (configurationMutationBlocked(reason)) return false;
-  if (!deviceConfig.laserInstalled) {
-    reason = "UNSUPPORTED";
-    return false;
-  }
-  const LaserMeasurementBackend backend = measurementReader.backend();
-  if (backend != LaserMeasurementBackend::LASER_485 &&
-      backend != LaserMeasurementBackend::CYD3S1612_IIC) {
-    reason = (backend == LaserMeasurementBackend::SENSOR_CONFLICT)
-        ? "SENSOR_CONFLICT"
-        : "SENSOR_UNAVAILABLE";
-    return false;
-  }
-  if (!isfinite(distanceMm) || distanceMm <= 0.0f) {
-    reason = "INVALID_DISTANCE";
-    return false;
-  }
-
-  const float runtimeDistance = distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-  const float minRuntime = backend == LaserMeasurementBackend::LASER_485
-      ? LASER_WANG_VALID_RUNTIME_DISTANCE_MIN
-      : LASER_VALID_RUNTIME_DISTANCE_MIN;
-  const float maxRuntime = backend == LaserMeasurementBackend::LASER_485
-      ? LASER_WANG_VALID_RUNTIME_DISTANCE_MAX
-      : LASER_VALID_RUNTIME_DISTANCE_MAX;
-  if (!isfinite(runtimeDistance) || runtimeDistance < minRuntime || runtimeDistance > maxRuntime) {
-    reason = "DISTANCE_OUT_OF_RANGE";
-    return false;
-  }
-
-  const bool modelReferenceChanged = calibrationModelReady &&
-      fabsf(calibrationModel.referenceDistance - runtimeDistance) >
-          kModelReferenceEpsilonRuntime;
-  EmptyDistanceRecord record{};
-  record.distanceRuntime = runtimeDistance;
-  const float emptyToleranceMm = backend == LaserMeasurementBackend::CYD3S1612_IIC
-      ? kCydEmptyDistanceToleranceMm
-      : kJ100EmptyDistanceToleranceMm;
-  record.toleranceRuntime = emptyToleranceMm *
-      LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-  record.backend = static_cast<uint8_t>(backend);
-  if (!calibrationModelStore.saveEmptyDistance(preferences, record)) {
-    reason = "NVS_WRITE_FAILED";
-    SW_VERBOSE_SERIAL_PRINTLN("[EMPTY_DISTANCE] action=set result=failed reason=NVS_WRITE_FAILED");
-    return false;
-  }
-
-  // A weight model is defined in the coordinate system whose origin is D_e.
-  // Changing D_e invalidates the old model; clear only that model and keep
-  // the newly stored empty-distance record.
-  if (modelReferenceChanged) {
-    if (!calibrationModelStore.clearModel(preferences)) {
-      reason = "NVS_WRITE_FAILED";
-      SW_VERBOSE_SERIAL_PRINTLN("[EMPTY_DISTANCE] action=set result=failed reason=NVS_WRITE_FAILED model_clear=1");
-      return false;
-    }
-  }
-  emptyDistanceRecord = record;
-  emptyDistanceReady = true;
-  if (modelReferenceChanged) {
-    calibrationModelReady = false;
-    calibrationModel = CalibrationModel{};
-    calibrationModel.referenceDistance = runtimeDistance;
-    calibrationModel.coefficients[0] = 0.0f;
-    calibrationModel.coefficients[1] = 1.0f;
-    calibrationModel.coefficients[2] = 0.0f;
-    zeroDistance = runtimeDistance;
-    scaleFactor = 1.0f;
-  }
-  dualZero.calibrationZeroDistance = runtimeDistance;
-  refreshEffectiveZero();
-
-  distanceStateChain.reset("empty_distance_set");
-  distanceStateChain.setEmptyReference(runtimeDistance, true);
-  resetRuntimeZero("empty_distance_set");
-  resetStableTracking("empty_distance_set", true);
-  resetMeasurementPlane("empty_distance_set", true);
-  rhythmStateJudge.reset("empty_distance_set");
-  clearStableContractBridge("empty_distance_set");
-  if (statePort) {
-    statePort->setRuntimeReady(false);
-    statePort->setStartReadiness(false, 0.0f);
-  }
-  SW_VERBOSE_SERIAL_PRINTF(
-      "[EMPTY_DISTANCE] action=set distance_mm=%.2f tolerance_mm=%.2f backend=%s model_cleared=%d\n",
-      distanceMm,
-      record.toleranceRuntime * LASER_DISTANCE_RUNTIME_DIVISOR,
-      sensorBackendName(),
-      modelReferenceChanged ? 1 : 0);
-  return true;
+bool LaserModule::setEmptyDistance(float, String& reason) {
+  reason = "USE_SET_CURRENT";
+  return false;
 }
 
 bool LaserModule::clearEmptyDistance(String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
-  if (!lock.held()) {
-    reason = "CONFIG_ERROR";
-    return false;
-  }
+  if (!lock.held() || !configIdentityValid()) { reason = "CONFIG_ERROR"; return false; }
   if (configurationMutationBlocked(reason)) return false;
-  if (deviceConfig.schema1Managed) {
-    if (configStatus != DeviceConfigStoreStatus::READY ||
-        deviceConfig.platformModel != PlatformModel::PLUS ||
-        deviceConfig.sensorProfile == SensorProfileId::NONE) {
-      reason = "UNSUPPORTED_PROFILE";
-      return false;
-    }
-    // Revoke the old model before writing the D_e tombstone. Even if a later
-    // slot is damaged and an older SET record reappears, its model binding
-    // cannot become current again after a successful CLEAR.
-    if (!clearModelBinding(preferences)) {
-      invalidateEmptyReferenceAfterStorageFailure(
-          "empty_clear_binding_failed");
-      reason = "NVS_WRITE_FAILED";
-      return false;
-    }
-    const ProfileEmptySaveResult saved = profileEmptyDistanceStore.clear(
-        preferences, preferencesOpened,
-        deviceConfig.sensorProfile, deviceConfig.generation);
-    if (!saved.ok()) {
-      invalidateEmptyReferenceAfterStorageFailure("empty_clear_storage_failed");
-      reason = ProfileEmptyDistanceStore::errorName(saved.error);
-      return false;
-    }
-    emptyDistanceRecord = EmptyDistanceRecord{};
-    emptyDistanceReady = false;
-    calibrationModelReady = false;
-    dualZero.calibrationZeroDistance = 0.0f;
-    refreshEffectiveZero();
-    distanceStateChain.reset("empty_distance_clear");
-    distanceStateChain.clearEmptyReference();
-    resetRuntimeZero("empty_distance_clear");
-    resetStableTracking("empty_distance_clear", true);
-    resetMeasurementPlane("empty_distance_clear", true);
-    rhythmStateJudge.reset("empty_distance_clear");
-    clearStableContractBridge("empty_distance_clear");
-    if (statePort) {
-      statePort->setRuntimeReady(false);
-      statePort->setStartReadiness(false, 0.0f);
-    }
-    SW_VERBOSE_SERIAL_PRINTF(
-        "[EMPTY_DISTANCE] action=clear result=ok profile=%s generation=%lu empty_revision=%lu\n",
-        sensorProfileName(saved.record.sensorProfile),
-        static_cast<unsigned long>(saved.record.configGeneration),
-        static_cast<unsigned long>(saved.record.emptyRevision));
-    return true;
-  }
-  // Complete both persistent clears before mutating the in-memory contract.
-  // A failed NVS operation must reach the command handler as a NACK.
-  if (!calibrationModelStore.clearModel(preferences)) {
+  if (!laserProfileConfigured()) { reason = "UNSUPPORTED_PROFILE"; return false; }
+  ProfileEmptyDistanceRecord out{};
+  if (!productStore.saveEmpty(deviceConfig, 0.0f, out)) {
+    adoptDeviceConfig(productStore.load(), "empty_clear_reload", reason);
+    invalidateEmptyReferenceAfterStorageFailure("empty_clear_storage_failed");
     reason = "NVS_WRITE_FAILED";
     return false;
   }
-  if (!calibrationModelStore.clearEmptyDistance(preferences)) {
-    reason = "NVS_WRITE_FAILED";
-    return false;
-  }
+  if (deviceConfig.generation != out.configGeneration) currentSampleValid = false;
+  deviceConfig.generation = out.configGeneration;
   emptyDistanceRecord = EmptyDistanceRecord{};
   emptyDistanceReady = false;
   calibrationModelReady = false;
-  calibrationModel = CalibrationModel{};
-  zeroDistance = 0.0f;
-  scaleFactor = 1.0f;
   dualZero.calibrationZeroDistance = 0.0f;
   refreshEffectiveZero();
-  distanceStateChain.reset("empty_distance_clear");
-  distanceStateChain.clearEmptyReference();
-  resetRuntimeZero("empty_distance_clear");
-  resetStableTracking("empty_distance_clear", true);
-  resetMeasurementPlane("empty_distance_clear", true);
-  rhythmStateJudge.reset("empty_distance_clear");
-  clearStableContractBridge("empty_distance_clear");
-  if (statePort) {
-    statePort->setRuntimeReady(false);
-    statePort->setStartReadiness(false, 0.0f);
-  }
-  SW_VERBOSE_SERIAL_PRINTLN("[EMPTY_DISTANCE] action=clear result=success");
+  applyDeviceConfigRuntimeEffects("empty_distance_clear");
   return true;
 }
 
@@ -1030,16 +689,11 @@ bool LaserModule::clearWeightModel(String& reason) {
     return false;
   }
   if (configurationMutationBlocked(reason)) return false;
-  if (!preferencesOpened || !configIdentityValid()) {
+  if (!productStore.activeNamespace() || !configIdentityValid()) {
     reason = "CONFIG_ERROR";
     return false;
   }
-  if (deviceConfig.schema1Managed && !clearModelBinding(preferences)) {
-    calibrationModelReady = false;
-    reason = "NVS_WRITE_FAILED";
-    return false;
-  }
-  if (!calibrationModelStore.clearModel(preferences)) {
+  if (!productStore.clearWeightModel()) {
     calibrationModelReady = false;
     reason = "NVS_WRITE_FAILED";
     return false;
@@ -1373,130 +1027,37 @@ void LaserModule::logLatestMeasurementPlaneSummary(const char* trigger) {
 }
 
 void LaserModule::loadDeviceConfig() {
-  DeviceConfigLoadResult result =
-      deviceConfigStore.load(preferences, preferencesOpened);
-  // A blank factory board must leave durable legacy-compatible evidence before
-  // any OTA to an older firmware.  Otherwise an older image cannot distinguish
-  // this board from its historical default (PLUS) and may change the model on
-  // upgrade.  save() writes cfg_model/cfg_laser and the schema-1 slot, then
-  // verifies both through a readback.
-  if (result.status == DeviceConfigStoreStatus::BLANK && preferencesOpened) {
-    const DeviceConfigSaveResult materialized = deviceConfigStore.save(
-        preferences, true, result.config, PlatformModel::BASE,
-        SensorProfileId::NONE);
-    if (materialized.ok()) {
-      result = deviceConfigStore.load(preferences, true);
-    } else {
-      result.status = DeviceConfigStoreStatus::CONFIG_ERROR;
-    }
-  }
+  const auto result = productStore.initialize(hasFactorySlotLayout);
   deviceConfig = result.config;
   configStatus = result.status;
   SW_VERBOSE_SERIAL_PRINTF(
-      "[DEVICE] CONFIG LOAD status=%s platform_model=%s sensor_profile=%s generation=%lu managed=%d laser_installed=%d mirror_normalization_needed=%d storage_opened=%d\n",
-      DeviceConfigStore::statusName(configStatus),
-      platformModelName(deviceConfig.platformModel),
-      sensorProfileName(deviceConfig.sensorProfile),
-      static_cast<unsigned long>(deviceConfig.generation),
-      deviceConfig.schema1Managed ? 1 : 0,
-      deviceConfig.laserInstalled ? 1 : 0,
-      result.laserInstalledNormalized ? 1 : 0,
-      preferencesOpened ? 1 : 0);
-  // A missing/malformed old key is evidence for maintenance, not permission
-  // to overwrite NVS with a default Base record during boot.
+      "[DEVICE] CONFIG LOAD status=%s model=%s profile=%s generation=%lu\n",
+      DeviceConfigStore::statusName(configStatus), platformModelName(deviceConfig.platformModel),
+      sensorProfileName(deviceConfig.sensorProfile), static_cast<unsigned long>(deviceConfig.generation));
 }
 
 void LaserModule::loadEmptyDistance() {
-  if (!preferencesOpened ||
-      configStatus == DeviceConfigStoreStatus::STORAGE_UNAVAILABLE ||
-      configStatus == DeviceConfigStoreStatus::CONFIG_ERROR ||
-      configStatus == DeviceConfigStoreStatus::UNSUPPORTED_SCHEMA ||
-      configStatus == DeviceConfigStoreStatus::UNSUPPORTED_PROFILE) {
-    emptyDistanceRecord = EmptyDistanceRecord{};
-    emptyDistanceReady = false;
-    return;
-  }
-  if (deviceConfig.schema1Managed) {
-    emptyDistanceRecord = EmptyDistanceRecord{};
-    emptyDistanceReady = false;
-    const ProfileEmptyLoadResult loaded = profileEmptyDistanceStore.load(
-        preferences, preferencesOpened,
-        deviceConfig.sensorProfile, deviceConfig.generation);
-    if (loaded.status == ProfileEmptyStoreStatus::SET) {
-      const LaserMeasurementBackend backend = measurementReader.backend();
-      const bool matchingReader =
-          (deviceConfig.sensorProfile == SensorProfileId::J100_485 &&
-           backend == LaserMeasurementBackend::LASER_485) ||
-          (deviceConfig.sensorProfile == SensorProfileId::CYD3S1612_IIC &&
-           backend == LaserMeasurementBackend::CYD3S1612_IIC);
-      const float runtimeDistance =
-          loaded.record.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-      const float minRuntime = backend == LaserMeasurementBackend::LASER_485
-          ? LASER_WANG_VALID_RUNTIME_DISTANCE_MIN
-          : LASER_VALID_RUNTIME_DISTANCE_MIN;
-      const float maxRuntime = backend == LaserMeasurementBackend::LASER_485
-          ? LASER_WANG_VALID_RUNTIME_DISTANCE_MAX
-          : LASER_VALID_RUNTIME_DISTANCE_MAX;
-      if (matchingReader && isfinite(runtimeDistance) &&
-          runtimeDistance >= minRuntime && runtimeDistance <= maxRuntime) {
-        emptyDistanceRecord.distanceRuntime = runtimeDistance;
-        emptyDistanceRecord.toleranceRuntime =
-            loaded.record.toleranceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-        emptyDistanceRecord.backend = static_cast<uint8_t>(backend);
-        emptyDistanceReady = true;
-      }
-    }
-    SW_VERBOSE_SERIAL_PRINTF(
-        "[EMPTY_DISTANCE] boot source=profile_store status=%s active_profile=%s generation=%lu ready=%d stored_revision=%lu\n",
-        ProfileEmptyDistanceStore::statusName(loaded.status),
-        sensorProfileName(deviceConfig.sensorProfile),
-        static_cast<unsigned long>(deviceConfig.generation),
-        emptyDistanceReady ? 1 : 0,
-        static_cast<unsigned long>(loaded.record.emptyRevision));
-    return;
-  }
+  const auto loaded = configIdentityValid() && laserProfileConfigured()
+      ? productStore.empty(deviceConfig) : ProfileEmptyLoadResult{};
+  applyEmptyRecord(loaded);
+}
 
-  EmptyDistanceRecord loaded{};
-  if (!calibrationModelStore.loadEmptyDistance(preferences, loaded)) {
-    emptyDistanceRecord = EmptyDistanceRecord{};
-    emptyDistanceReady = false;
+void LaserModule::applyEmptyRecord(const ProfileEmptyLoadResult& loaded) {
+  emptyDistanceRecord = EmptyDistanceRecord{};
+  emptyDistanceReady = false;
+  if (loaded.status != ProfileEmptyStoreStatus::SET) return;
+  const auto backend = measurementReader.backend();
+  const bool j100 = deviceConfig.sensorProfile == SensorProfileId::J100_485;
+  if (backend != (j100 ? LaserMeasurementBackend::LASER_485 : LaserMeasurementBackend::CYD3S1612_IIC))
     return;
-  }
-
-  const LaserMeasurementBackend backend = measurementReader.backend();
-  const bool backendKnown =
-      backend == LaserMeasurementBackend::LASER_485 ||
-      backend == LaserMeasurementBackend::CYD3S1612_IIC;
-  const bool backendMatches =
-      loaded.backend == static_cast<uint8_t>(backend);
-  if (backendKnown && !backendMatches) {
-    // A saved anchor belongs to the sensor backend that produced it. Do not
-    // silently reuse a J100 value after a CYD switch (or vice versa).
-    emptyDistanceRecord = EmptyDistanceRecord{};
-    emptyDistanceReady = false;
-    SW_VERBOSE_SERIAL_PRINTF(
-        "[EMPTY_DISTANCE] boot result=inactive reason=BACKEND_MISMATCH stored=%u active=%s\n",
-        static_cast<unsigned>(loaded.backend),
-        sensorBackendName());
-    return;
-  }
-  if (loaded.backend > static_cast<uint8_t>(LaserMeasurementBackend::LASER_485)) {
-    emptyDistanceRecord = EmptyDistanceRecord{};
-    emptyDistanceReady = false;
-    SW_VERBOSE_SERIAL_PRINTLN("[EMPTY_DISTANCE] boot result=inactive reason=INVALID_BACKEND");
-    return;
-  }
-
-  emptyDistanceRecord = loaded;
-  // Retain a legacy record for diagnostics while the configured backend is
-  // unavailable, but never use it in the current distance state chain.
-  emptyDistanceReady = backendKnown && backendMatches;
-  SW_VERBOSE_SERIAL_PRINTF(
-      "[EMPTY_DISTANCE] boot status=%s distance_mm=%.2f tolerance_mm=%.2f backend=%s\n",
-      emptyDistanceReady ? "SET" : "WAITING_BACKEND",
-      loaded.distanceRuntime * LASER_DISTANCE_RUNTIME_DIVISOR,
-      loaded.toleranceRuntime * LASER_DISTANCE_RUNTIME_DIVISOR,
-      laserMeasurementBackendName(static_cast<LaserMeasurementBackend>(loaded.backend)));
+  const float distance = loaded.record.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
+  const float min = j100 ? LASER_WANG_VALID_RUNTIME_DISTANCE_MIN : LASER_VALID_RUNTIME_DISTANCE_MIN;
+  const float max = j100 ? LASER_WANG_VALID_RUNTIME_DISTANCE_MAX : LASER_VALID_RUNTIME_DISTANCE_MAX;
+  if (!isfinite(distance) || distance < min || distance > max) return;
+  emptyDistanceRecord.distanceRuntime = distance;
+  emptyDistanceRecord.toleranceRuntime = loaded.record.toleranceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
+  emptyDistanceRecord.backend = static_cast<uint8_t>(backend);
+  emptyDistanceReady = true;
 }
 
 void LaserModule::configureDistanceStateChainForProfile(const char* source) {
@@ -1586,8 +1147,8 @@ void LaserModule::stopWaveForConfigurationFault(const char* source) {
 
 void LaserModule::invalidateEmptyReferenceAfterStorageFailure(
     const char* source) {
-  // A two-slot write can fail after one key changed. No in-memory D_e may
-  // authorize a start until the persistent record is explicitly reconciled.
+  // An anchor write or its independent readback failed. Reconcile flash
+  // before using the cached anchor or coefficients for another start.
   emptyDistanceRecord = EmptyDistanceRecord{};
   emptyDistanceReady = false;
   calibrationModelReady = false;
@@ -1601,57 +1162,17 @@ void LaserModule::invalidateEmptyReferenceAfterStorageFailure(
 }
 
 void LaserModule::loadCalibrationModel() {
-  // Only the versioned, CRC-checked model record is active. Legacy zero/factor
-  // keys remain readable for the old command path but cannot silently make a
-  // new weight model or empty-distance anchor appear calibrated.
-  const bool hasPersistedModel = preferencesOpened &&
-      calibrationModelStore.hasStoredModel(preferences);
-  CalibrationModel model = preferencesOpened
-      ? calibrationModelStore.loadModel(preferences, zeroDistance, scaleFactor)
-      : CalibrationModel{};
-  bool bindingValid = true;
-  if (deviceConfig.schema1Managed) {
-    const ProfileEmptyLoadResult empty = profileEmptyDistanceStore.load(
-        preferences, preferencesOpened,
-        deviceConfig.sensorProfile, deviceConfig.generation);
-    bindingValid = empty.status == ProfileEmptyStoreStatus::SET &&
-        emptyDistanceReady &&
-        modelBindingMatches(
-            preferences, deviceConfig.sensorProfile,
-            deviceConfig.generation, empty.record.emptyRevision, model);
-    if (hasPersistedModel && !bindingValid) {
-      SW_VERBOSE_SERIAL_PRINTF(
-          "[CAL] MODEL inactive reason=PROFILE_BINDING_MISMATCH profile=%s generation=%lu empty_status=%s empty_revision=%lu\n",
-          sensorProfileName(deviceConfig.sensorProfile),
-          static_cast<unsigned long>(deviceConfig.generation),
-          ProfileEmptyDistanceStore::statusName(empty.status),
-          static_cast<unsigned long>(empty.record.emptyRevision));
-    }
-  }
-  calibrationModelReady = hasPersistedModel && bindingValid;
-
+  calibrationModelReady = false;
+  calibrationModel = CalibrationModel{};
+  zeroDistance = emptyDistanceReady ? emptyDistanceRecord.distanceRuntime : 0.0f;
+  scaleFactor = 1.0f;
+  dualZero.calibrationZeroDistance = zeroDistance;
+  if (!emptyDistanceReady) return;
+  CalibrationModel model{};
   String reason;
-  if (!applyCalibrationModel(model, false, "boot", reason)) {
-    CalibrationModel fallback{};
-    fallback.type = CalibrationModelType::LINEAR;
-    fallback.referenceDistance = zeroDistance;
-    fallback.coefficients[0] = 0.0f;
-    fallback.coefficients[1] = (scaleFactor > 0.0f) ? scaleFactor : 1.0f;
-    fallback.coefficients[2] = 0.0f;
-
-    String unusedReason;
-    applyCalibrationModel(fallback, false, "boot_fallback", unusedReason);
-    calibrationModelReady = false;
-  } else {
-    // applyCalibrationModel() is also used by explicit CAL:SET_MODEL and
-    // marks a model ready. Boot restores readiness from the persisted-record
-    // check so a finite placeholder cannot become a weight source.
-    calibrationModelReady = hasPersistedModel && bindingValid;
+  if (productStore.weightModel(zeroDistance, model) == ModelRecordState::VALID) {
+    applyCalibrationModel(model, false, "load", reason);
   }
-}
-
-void LaserModule::saveCalibrationModel() {
-  calibrationModelStore.saveModel(preferences, calibrationModel);
 }
 
 void LaserModule::syncLegacyParamsFromModel() {
@@ -1668,7 +1189,7 @@ bool LaserModule::applyCalibrationModel(
     bool persist,
     const char* source,
     String& reason) {
-  if (!calibrationModelStore.isModelFinite(model)) {
+  if (!CalibrationModelStore::isModelFinite(model)) {
     reason = "INVALID_MODEL";
     return false;
   }
@@ -1690,7 +1211,7 @@ bool LaserModule::applyCalibrationModel(
   const float monotonicMax = wangBackend
       ? LASER_WANG_VALID_RUNTIME_DISTANCE_MAX
       : LASER_VALID_RUNTIME_DISTANCE_MAX;
-  if (!calibrationModelStore.isModelMonotonic(model, monotonicMin, monotonicMax)) {
+  if (!CalibrationModelStore::isModelMonotonic(model, monotonicMin, monotonicMax)) {
     reason = "NON_MONOTONIC";
     return false;
   }
@@ -1709,41 +1230,27 @@ bool LaserModule::applyCalibrationModel(
     return false;
   }
 
+  CalibrationModel anchored = model;
+  anchored.referenceDistance = emptyDistanceRecord.distanceRuntime;
+  if (anchored.type == CalibrationModelType::LINEAR && anchored.coefficients[0] != 0.0f) {
+    reason = "INVALID_MODEL";
+    return false;
+  }
   if (persist) {
-    uint32_t emptyRevision = 0;
-    if (deviceConfig.schema1Managed) {
-      const ProfileEmptyLoadResult empty = profileEmptyDistanceStore.load(
-          preferences, preferencesOpened,
-          deviceConfig.sensorProfile, deviceConfig.generation);
-      if (empty.status != ProfileEmptyStoreStatus::SET || !emptyDistanceReady) {
-        reason = "EMPTY_DISTANCE_REQUIRED";
-        return false;
-      }
-      emptyRevision = empty.record.emptyRevision;
-      if (!clearModelBinding(preferences)) {
-        reason = "NVS_WRITE_FAILED";
-        return false;
-      }
-      calibrationModelReady = false;
-    }
-    const float persistedZeroDistance = model.referenceDistance;
-    const float persistedScaleFactor =
-        model.type == CalibrationModelType::LINEAR ? model.coefficients[1] : 0.0f;
-    if (!calibrationModelStore.saveModel(preferences, model) ||
-        !calibrationModelStore.saveLegacyParams(
-            preferences, persistedZeroDistance, persistedScaleFactor)) {
-      reason = "NVS_WRITE_FAILED";
+    const auto anchor = productStore.empty(deviceConfig);
+    if (anchor.status != ProfileEmptyStoreStatus::SET ||
+        anchor.record.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS != anchored.referenceDistance) {
+      invalidateEmptyReferenceAfterStorageFailure("cal_model_empty_readback");
+      reason = anchor.status == ProfileEmptyStoreStatus::STORAGE_UNAVAILABLE ? "READ_FAILED" : "EMPTY_DISTANCE_MISMATCH";
       return false;
     }
-    if (deviceConfig.schema1Managed &&
-        !saveModelBinding(
-            preferences, deviceConfig.sensorProfile,
-            deviceConfig.generation, emptyRevision, model)) {
+    if (!productStore.saveWeightModel(anchored)) {
+      calibrationModelReady = false;
       reason = "NVS_WRITE_FAILED";
       return false;
     }
   }
-  calibrationModel = model;
+  calibrationModel = anchored;
   calibrationModelReady = true;
   syncLegacyParamsFromModel();
   distanceStateChain.reset(source ? source : "model_apply");
@@ -3065,45 +2572,6 @@ void LaserModule::taskLoop() {
       handleInvalidMeasurement("distance_invalid");
       publishMeasurementSample(now, false, 0.0f, 0.0f, "DISTANCE_NONFINITE");
       continue;
-    }
-
-    if (needZero) {
-      // CAL:ZERO is a parameter reset. It must not sample the current sensor
-      // distance and silently create a new formal 0 kg point.
-      calibrationModelStore.clearModel(preferences);
-      if (deviceConfig.schema1Managed && !clearModelBinding(preferences)) {
-        SW_VERBOSE_SERIAL_PRINTLN(
-            "[CAL] RESET binding_clear_failed; model remains unavailable");
-      }
-      calibrationModelReady = false;
-      zeroDistance = 0.0f;
-      scaleFactor = 1.0f;
-      calibrationModel = CalibrationModel{};
-      calibrationModel.referenceDistance = emptyDistanceReady
-          ? emptyDistanceRecord.distanceRuntime
-          : 0.0f;
-      calibrationModel.coefficients[0] = 0.0f;
-      calibrationModel.coefficients[1] = 1.0f;
-      calibrationModel.coefficients[2] = 0.0f;
-      dualZero.calibrationZeroDistance = calibrationModel.referenceDistance;
-      distanceStateChain.reset("calibration_reset");
-      distanceStateChain.setEmptyReference(
-          emptyDistanceRecord.distanceRuntime,
-          emptyDistanceReady && isfinite(emptyDistanceRecord.distanceRuntime));
-      releaseOccupiedCycle("calibration_reset", now);
-      resetRuntimeZero("calibration_reset");
-      resetStableTracking("zero", true);
-      rhythmStateJudge.reset("zero_reset");
-      clearStableContractBridge("zero");
-      resetMeasurementPlane("zero_reset", true);
-      if (statePort) {
-        logStartReadyWriteback(now, "zero", statePort->state(), false, 0.0f, "zero");
-        statePort->setStartReadiness(false, 0.0f);
-      }
-      needZero = false;
-      SW_VERBOSE_SERIAL_PRINTLN("[CAL] RESET parameters_cleared formal_zero_unchanged=1");
-      lastLogDist = -999.0f;
-      needSendParams = true;
     }
 
     const bool distanceStateEnabled =

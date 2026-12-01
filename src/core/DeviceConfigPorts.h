@@ -6,6 +6,9 @@
 class IDeviceConfigOwner {
 public:
   virtual ~IDeviceConfigOwner() = default;
+  virtual const char* activeConfigNamespace() const = 0;
+  virtual bool getModelRecords(ModelRecordsSnapshot& out, String& reason) = 0;
+  virtual bool setPlatformModel(PlatformModel target, String& reason) = 0;
   virtual bool getProfileConfig(DeviceConfigSnapshot& out, String& reason) = 0;
   virtual bool setProfileConfig(
       PlatformModel platformModel,

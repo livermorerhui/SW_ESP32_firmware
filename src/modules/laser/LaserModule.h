@@ -1,6 +1,5 @@
 #pragma once
 #include <Arduino.h>
-#include <Preferences.h>
 #include <freertos/semphr.h>
 #include "config/LaserPhase2Config.h"
 #include "core/DeviceConfig.h"
@@ -51,7 +50,6 @@ public:
   void startTask();
 
   // Command hooks（由统一命令处理器调用）
-  void triggerZero();
   bool setParams(float zero, float factor, String& reason);
   void getParams(float &zero, float &factor) const;
   float getWeightKg() const;
@@ -77,11 +75,14 @@ public:
       PlatformModel platformModel,
       bool laserInstalled,
       String& reason) override;
+  const char* activeConfigNamespace() const override;
+  bool getModelRecords(ModelRecordsSnapshot& out, String& reason) override;
+  bool setPlatformModel(PlatformModel target, String& reason) override;
   bool configOperational() const;
   bool configIdentityValid() const;
   bool startConfigurationComplete() const override;
   bool protectedStartPolicyAvailable() const override;
-  bool getCalibrationModel(CalibrationModel& out) const;
+  bool readCalibrationModel(CalibrationModel& out, bool& ready, String& reason);
   bool setCalibrationModel(const CalibrationModel& model, String& reason);
   bool getEmptyDistance(EmptyDistanceRecord& out) const;
   bool getProfileEmptyDistance(ProfileEmptyDistanceRecord& out, String& reason);
@@ -125,10 +126,11 @@ private:
   bool measurementBypassActive() const;
   void logConfigTruth(const char* source, const char* reason = nullptr);
   void loadDeviceConfig();
+  bool adoptDeviceConfig(const DeviceConfigLoadResult& loaded, const char* source, String& reason);
   bool applyStoredConfigTransition(
       PlatformModel platformModel,
       SensorProfileId sensorProfile,
-      bool legacyReserved,
+      bool profileCommand,
       const char* source,
       String& reason);
   void applyDeviceConfigRuntimeEffects(const char* source);
@@ -138,7 +140,7 @@ private:
   void invalidateEmptyReferenceAfterStorageFailure(const char* source);
   void loadCalibrationModel();
   void loadEmptyDistance();
-  void saveCalibrationModel();
+  void applyEmptyRecord(const ProfileEmptyLoadResult& loaded);
   void syncLegacyParamsFromModel();
   bool applyCalibrationModel(const CalibrationModel& model, bool persist, const char* source, String& reason);
   float evaluateCalibrationWeight(float distance) const;
@@ -246,13 +248,9 @@ private:
   DistanceStateChain distanceStateChain;
   MeasurementPlane& measurementPlane = measurementRuntime.plane();
   LaserConfigurationRuntime configurationRuntime;
-  DeviceConfigStore& deviceConfigStore = configurationRuntime.deviceConfigStore;
-  CalibrationModelStore& calibrationModelStore = configurationRuntime.calibrationModelStore;
-  ProfileEmptyDistanceStore& profileEmptyDistanceStore = configurationRuntime.profileEmptyDistanceStore;
-  Preferences& preferences = configurationRuntime.preferences;
+  ProductConfigStore& productStore = configurationRuntime.productStore;
   DeviceConfigSnapshot& deviceConfig = configurationRuntime.deviceConfig;
   DeviceConfigStoreStatus& configStatus = configurationRuntime.configStatus;
-  bool& preferencesOpened = configurationRuntime.preferencesOpened;
   volatile bool& configTransitionActive = configurationRuntime.configTransitionActive;
   SemaphoreHandle_t& profileTransitionMutex = configurationRuntime.profileTransitionMutex;
   bool currentSampleValid = false;
@@ -306,7 +304,6 @@ private:
   float lastLogDist = -999.0f;
 
   // flags
-  volatile bool needZero = false;
   volatile bool needSendParams = false;
 
   volatile float latestWeightKg = 0.0f;

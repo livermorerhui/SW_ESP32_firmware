@@ -22,6 +22,22 @@ class ProfileDeviceTransactionsTest {
             revision, null, null, "ACK",
         )
 
+    @Test fun invalidEmptyMayRotateGenerationOnlyWhenAckAndReadbackAgree() {
+        val t = ProfileEmptyTransaction()
+        for (generation in listOf(7L, 8L)) {
+            t.start("this", 1, SensorProfile.J100_485, 7, "SET_CURRENT", previousRevision = null)
+            val ack = empty("SET_CURRENT", 1L).copy(generation = generation)
+            assertFalse(t.onCommandAck(ack.copy(generation = 6), "this", 1))
+            assertTrue(t.onCommandAck(ack, "this", 1))
+            val get = ack.copy(operation = "GET")
+            assertNull(t.onGet(get.copy(generation = generation + 1), "this", 1))
+            assertNull(t.onGet(get.copy(emptyRevision = 2), "this", 1))
+            assertNotNull(t.onGet(get, "this", 1))
+        }
+        t.start("this", 1, SensorProfile.J100_485, 7, "CLEAR", previousRevision = 6)
+        assertFalse(t.onCommandAck(empty("CLEAR", 7, null).copy(generation = 8), "this", 1))
+    }
+
     @Test fun configNeedsAckThenIndependentGetFromSameIdentityAndEpoch() {
         val tracker = ProfileConfigTransaction()
         tracker.start("sw1_a", 7L, PlatformModel.PLUS, SensorProfile.J100_485, 3L)

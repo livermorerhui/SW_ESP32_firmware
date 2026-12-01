@@ -81,8 +81,14 @@ bool CalibrationCommandService::handle(const Command& command,
 
     case CmdType::CAL_GET_MODEL: {
       CalibrationModel model{};
-      outAck = HubAckBuilder::calibrationModel(
-          model, laserModule_->getCalibrationModel(model));
+      bool ready = false;
+      String reason;
+      if (!laserModule_->readCalibrationModel(model, ready, reason)) {
+        outAck = "NACK:CAL_GET_MODEL reason=";
+        outAck += reason;
+        return false;
+      }
+      outAck = HubAckBuilder::calibrationModel(model, ready);
       return true;
     }
 
@@ -148,6 +154,13 @@ bool CalibrationCommandService::handleEmptyDistance(
       return false;
     }
     if (config.schema1Managed) {
+      if (config.platformModel == PlatformModel::PLUS &&
+          (config.laserState == ModelRecordState::INVALID ||
+           config.laserState == ModelRecordState::READ_FAILED)) {
+        outAck = HubAckBuilder::emptyDistanceRejected("GET",
+            config.laserState == ModelRecordState::READ_FAILED ? "READ_FAILED" : "CONFIG_ERROR");
+        return false;
+      }
       ProfileEmptyDistanceRecord profileRecord{};
       if (config.platformModel == PlatformModel::PLUS &&
           config.sensorProfile != SensorProfileId::NONE) {

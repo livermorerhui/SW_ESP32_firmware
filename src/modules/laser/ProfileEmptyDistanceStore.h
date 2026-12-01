@@ -57,6 +57,21 @@ struct ProfileEmptySaveResult {
 
 class ProfileEmptyDistanceStore {
 public:
+  static constexpr size_t kSchema1Bytes = 32;
+
+  // A released reader can only activate an anchor with these two binding
+  // fields. Compatibility writers may also skip a damaged record's candidate
+  // generation; they must never select a generation an old anchor can match.
+  static bool bindingGeneration(const uint8_t (&bytes)[kSchema1Bytes],
+                                SensorProfileId profile, uint32_t& generation) {
+    if (bytes[5] != static_cast<uint8_t>(profile)) return false;
+    generation = static_cast<uint32_t>(bytes[8]) |
+        (static_cast<uint32_t>(bytes[9]) << 8) |
+        (static_cast<uint32_t>(bytes[10]) << 16) |
+        (static_cast<uint32_t>(bytes[11]) << 24);
+    return true;
+  }
+
   // The caller passes the actual Preferences.begin("scale_cal", false)
   // outcome; a failed NVS open is never interpreted as an empty record.
   ProfileEmptyLoadResult load(
