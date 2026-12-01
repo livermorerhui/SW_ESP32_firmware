@@ -1,5 +1,7 @@
 # Motion Safety Framework
 
+> 状态：设计框架草案；未接入 runtime（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## Purpose
 
 This document defines the next-stage framework for SonicWave motion safety detection.

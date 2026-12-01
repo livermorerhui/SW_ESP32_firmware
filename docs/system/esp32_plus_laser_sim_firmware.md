@@ -1,5 +1,7 @@
 # ESP32 PLUS Laser Simulator Firmware
 
+> 状态：开发工具说明（`esp32_plus_laser_sim` 环境）；非产品固件（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 Date: 2026-05-13
 
 ## Purpose

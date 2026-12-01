@@ -1,5 +1,7 @@
 # Firmware Safety Behavior
 
+> 状态：当前参考（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## Final Runtime Behavior
 
 ### User Leaves Platform

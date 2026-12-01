@@ -1,5 +1,7 @@
 # ESP32 -> SW APP Communication Semantics
 
+> 状态：当前参考（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 ## 目的与适用范围
 
 本文是当前 ESP32 firmware 与正式 SW APP 之间的通讯语义说明。

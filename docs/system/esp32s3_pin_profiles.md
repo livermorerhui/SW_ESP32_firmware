@@ -1,5 +1,7 @@
 # ESP32-S3 Pin Profiles
 
+> 状态：当前参考（2026-12-01 文档整理补标，依据文档自述与最后修改日期；未逐条对照源码）
+
 本文件是 ESP32-S3 N16R8 底座引脚切换的稳定入口。后续如果在新窗口继续协作，先读取本文件，再修改 `src/config/GlobalConfig.h` 与同步文档。
 
 ## 当前 active profile：新底座
@@ -34,7 +36,7 @@
 每次切换后至少执行：
 
 ```bash
-~/.platformio/penv/bin/pio run -e esp32s3
+~/.platformio/penv/bin/pio run -e esp32s3_unified
 ```
 
 真机验证进入硬件阶段后再执行：
