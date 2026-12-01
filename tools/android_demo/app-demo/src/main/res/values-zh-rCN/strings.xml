@@ -267,9 +267,6 @@
     <string name="value_motion_sampling_measurement_invalid">告警 / 不可用</string>
     <string name="label_motion_sampling_runtime_context">运行态/波形态/安全原因：%1$s / %2$s / %3$s</string>
     <string name="label_motion_sampling_session_summary">会话回看</string>
-    <string name="section_legacy_unattributed_sampling">旧采样历史（未归属）</string>
-    <string name="hint_legacy_unattributed_sampling">旧记录没有设备和传感器归属，只供查看；不进入当前采样会话、曲线或导出。</string>
-    <string name="label_legacy_unattributed_sampling_row">+%1$.2f 秒 | 距离 %2$s mm</string>
     <string name="label_motion_sampling_no_session">还没有运动安全采样会话。开始采样后会创建一个可在应用内回看的内存会话。</string>
     <string name="label_motion_sampling_no_session_compact">暂无采样会话</string>
     <string name="label_motion_sampling_session_compact">会话：%1$d 行 | %2$s Hz / 强度 %3$s</string>
@@ -387,9 +384,6 @@
     <string name="label_calibration_flow_start">开始</string>
     <string name="label_calibration_flow_record">记录</string>
     <string name="label_calibration_flow_data">采集数据</string>
-    <string name="section_legacy_unattributed_calibration">旧校准历史（未归属）</string>
-    <string name="hint_legacy_unattributed_calibration">旧记录没有设备和传感器归属，只供查看；不参与当前拟合或模型写入。</string>
-    <string name="label_legacy_unattributed_point_count">旧校准点：%1$d 个</string>
     <string name="label_calibration_flow_chart">点与拟合曲线</string>
     <string name="label_calibration_flow_confirm">确认模型</string>
     <string name="action_start_calibration">开始校准</string>

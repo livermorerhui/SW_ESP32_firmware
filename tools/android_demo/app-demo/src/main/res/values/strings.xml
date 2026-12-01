@@ -270,9 +270,6 @@
     <string name="value_motion_sampling_measurement_invalid">warning / unavailable</string>
     <string name="label_motion_sampling_runtime_context">Runtime/Wave/Safety: %1$s / %2$s / %3$s</string>
     <string name="label_motion_sampling_session_summary">Session review</string>
-    <string name="section_legacy_unattributed_sampling">Legacy sampling history (unattributed)</string>
-    <string name="hint_legacy_unattributed_sampling">Read-only records with no device or sensor identity. They are excluded from the current sampling session, chart, and export.</string>
-    <string name="label_legacy_unattributed_sampling_row">+%1$.2fs | distance %2$s mm</string>
     <string name="label_motion_sampling_no_session">No motion-safety session yet. Start sampling to create an in-memory reviewable session.</string>
     <string name="label_motion_sampling_no_session_compact">No sampling session</string>
     <string name="label_motion_sampling_session_compact">Session: %1$d rows | %2$s Hz / intensity %3$s</string>
@@ -390,9 +387,6 @@
     <string name="label_calibration_flow_start">Start</string>
     <string name="label_calibration_flow_record">Record</string>
     <string name="label_calibration_flow_data">Captured Data</string>
-    <string name="section_legacy_unattributed_calibration">Legacy calibration history (unattributed)</string>
-    <string name="hint_legacy_unattributed_calibration">Read-only records with no device or sensor identity. They cannot enter the current fit or model write.</string>
-    <string name="label_legacy_unattributed_point_count">Legacy points: %1$d</string>
     <string name="label_calibration_flow_chart">Points and Fitted Curves</string>
     <string name="label_calibration_flow_confirm">Confirm Model</string>
     <string name="action_start_calibration">Start Calibration</string>

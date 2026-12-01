@@ -123,8 +123,6 @@ data class UiState(
     val latestModel: CalibrationModelUi? = null,
     val latestCalibrationPoint: CalibrationPointUi? = null,
     val calibrationPoints: List<CalibrationPointUi> = emptyList(),
-    val legacyUnattributedCalibrationPoints: List<CalibrationPointUi> = emptyList(),
-    val legacyUnattributedSamplingSession: MotionSamplingSessionUi? = null,
     val comparisonResult: CalibrationComparisonResult? = null,
     val selectedComparisonModel: CalibrationModelType = CalibrationModelType.LINEAR,
     val modelOptions: List<CalibrationModelOptionUi> = SUPPORTED_CALIBRATION_MODEL_TYPES.map { type ->
@@ -295,7 +293,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
     private var motionSamplingSessionStore: MotionSamplingSessionUi? = null
 
     init {
-        restorePersistedSessions()
         observeClient()
         refreshPermissionState()
         _uiState.update {
@@ -308,21 +305,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 ),
             )
-        }
-    }
-
-    private fun restorePersistedSessions() {
-        viewModelScope.launch {
-            val snapshot = withContext(Dispatchers.IO) {
-                demoSessionPersistence.loadLegacyUnattributed()
-            } ?: return@launch
-            _uiState.update { state ->
-                state.copy(
-                    legacyUnattributedCalibrationPoints = snapshot.calibrationPoints,
-                    legacyUnattributedSamplingSession = snapshot.samplingSession,
-                )
-            }
-            appendSystemLog("[PERSISTENCE] legacy_read_only calibration_points=${snapshot.calibrationPoints.size} sampling_rows=${snapshot.samplingSession?.rows?.size ?: 0}")
         }
     }
 

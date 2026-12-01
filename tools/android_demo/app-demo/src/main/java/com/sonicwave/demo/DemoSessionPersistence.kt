@@ -52,7 +52,6 @@ internal fun classifyProfileSessionRead(
  * connection and are rebuilt after reconnect.
  */
 internal class DemoSessionPersistence(context: Context) {
-    private val legacyFile = File(context.filesDir, LEGACY_FILE_NAME)
     private val profileDirectory = File(context.filesDir, PROFILE_DIRECTORY_NAME)
 
     /** New evidence is owned by a stable firmware ID and an explicit sensor profile. */
@@ -119,26 +118,6 @@ internal class DemoSessionPersistence(context: Context) {
                 },
             )
         }
-
-    /** Old v1/v2 history remains visible for review but is never assigned to a device. */
-    @Synchronized
-    fun loadLegacyUnattributed(): DemoSessionSnapshot? {
-        if (!legacyFile.exists()) return null
-        return runCatching { legacyFile.readText() }.getOrNull()?.let { text ->
-            parseSnapshot(text, expectedSchema = null)
-        }
-    }
-
-    @Deprecated("Legacy global history is read-only; use saveForProfile")
-    fun save(@Suppress("UNUSED_PARAMETER") snapshot: DemoSessionSnapshot): Nothing =
-        throw UnsupportedOperationException("Unattributed session history is read-only")
-
-    @Deprecated("Use loadLegacyUnattributed for read-only legacy history")
-    fun load(): DemoSessionSnapshot? = loadLegacyUnattributed()
-
-    @Deprecated("Legacy global history is read-only")
-    fun clear(): Nothing =
-        throw UnsupportedOperationException("Unattributed session history is read-only")
 
     private fun profileFile(deviceId: String, sensorProfile: String): File =
         File(profileDirectory, ProfileSessionFileKey.fileName(deviceId, sensorProfile))
@@ -361,7 +340,6 @@ internal class DemoSessionPersistence(context: Context) {
     private companion object {
         // AtomicFile handles interrupted writes; this lock prevents overlapping writers.
         val profileIoLock = Any()
-        const val LEGACY_FILE_NAME = "demo_session_state.json"
         const val PROFILE_DIRECTORY_NAME = "demo_sessions"
         const val PROFILE_SCHEMA = "demo_session_v3"
         const val PREVIOUS_SCHEMA = "demo_session_v2"
