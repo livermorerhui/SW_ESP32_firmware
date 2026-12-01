@@ -1826,10 +1826,10 @@ void test_hub_ack_builder_safety_contracts() {
   encoded = HubAckBuilder::fallStop(true, "ABNORMAL_STOP");
   expect_reason(encoded.c_str(), "ACK:FALL_STOP enabled=1 mode=ABNORMAL_STOP");
 
-  encoded = HubAckBuilder::leaveProtection(true, "RECOVERABLE_PAUSE");
+  encoded = HubAckBuilder::leaveProtection(true, "ENABLED_PAUSE");
   expect_reason(
       encoded.c_str(),
-      "ACK:LEAVE_PROTECTION enabled=1 supported=1 effect=RECOVERABLE_PAUSE");
+      "ACK:LEAVE_PROTECTION enabled=1 supported=1 effect=ENABLED_PAUSE");
 
   encoded = HubAckBuilder::leaveProtection(false, "WARNING_ONLY");
   expect_reason(
