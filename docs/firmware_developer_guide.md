@@ -52,23 +52,33 @@ Android App 是上位机控制端：
 Android App
    | BLE Command
    v
-BleTransport -> ProtocolCodec::parseCommand -> CommandBus -> HubHandler(main.cpp)
-                                                     |                |
-                                                     |                +-> WaveModule
-                                                     |                +-> LaserModule
-                                                     |                +-> SystemStateMachine
+BleTransport(RX 回调 -> 队列 -> BleCtrl 任务，校验会话)
+   -> CommandDecoder::decode -> CommandBus -> LegacyCommandAdapter
+   -> 命令服务（services/）：
+        WaveCommandService            -> SystemStateMachine -> WaveModule
+        CalibrationCommandService     -> LaserModule
+        DeviceConfigCommandService    -> LaserModule(配置 owner) / SystemStateMachine / BLE 广播名
+        MeasurementStreamCommandService -> LaserModule
+        ProtectionCommandService      -> SystemStateMachine
+        CapabilityCommandService      -> SystemStateMachine / LaserModule / 身份与安全版本
 
-LaserTask(Modbus sample) -> SystemStateMachine (onUserOn/off/onSensorErr/onFallSuspected)
-LaserTask -> EventBus::publish -> BleTransport::onEvent -> BLE notify -> Android App
+LaserTask(485 Modbus / CYD IIC 采样) -> LaserStatePort(SystemStateMachine)
+LaserTask -> EventBus::publish -> BleTransport::onEvent -> EventEncoder::encode -> BleTx 任务 notify -> Android App
 ```
 
+完整功能分区见 [固件架构](firmware_architecture.md)。`src/core/ProtocolCodec` 是遗留封装，当前没有其他源码引用，不要在其中新增逻辑。
+
 ### 2.3 初始化顺序（setup）
-1. `g_fsm.begin(&g_eventBus)`
-2. `g_ble.begin(&g_cmdBus)`
-3. `g_eventBus.setSink(&g_ble)`
-4. `g_cmdBus.setHandler(&g_handler)`
-5. `g_wave.begin()`
-6. `g_laser.begin(...)` + `g_laser.startTask()`
+以 `src/main.cpp` 的 `setup()` 为准：
+1. 串口、`FirmwareDiagnostics::begin()`、启动诊断日志
+2. `g_fsm.begin(&g_eventBus, &g_wave)`
+3. `FirmwareRollbackConfirmation::confirmIfPending()`（新镜像可启动性不依赖传感器状态）
+4. `g_wave.begin(&g_eventBus)`
+5. `g_laser.begin(&g_eventBus, &g_fsm, &g_wave)` → `g_fsm.attachMeasurementFacts(&g_laser)` → `g_laser.startTask()`
+6. `g_cmdBus.setHandler(&g_handler)`（`LegacyCommandAdapter`）
+7. `g_ble.setDisconnectSink(&g_bleLifecycle)`、`g_ble.setPlatformSnapshotOwner(&g_fsm)`
+8. 等待测量启动结果，按已保存型号确定广播名
+9. `g_ble.begin(...)` → `g_eventBus.setSink(&g_ble)`（启动期样本由 `SNAPSHOT` 补齐）
 
 ## 3. 线程与核心分布
 
@@ -213,7 +223,7 @@ void EegModule::taskLoop() {
 ### 7.2 如何接入 EventBus
 1. 在模块持有 `EventBus*`。
 2. 在合适时机构造 `Event` 并 `publish`。
-3. 在 `ProtocolCodec::encodeEvent` 增加新事件编码。
+3. 在 `EventEncoder::encode`（`src/core/EventEncoder.cpp`）增加新事件编码。
 
 示例：
 ```cpp
@@ -278,7 +288,7 @@ wave->setEnable(true);
 
 ### 9.2 模块划分原则
 - 单一职责：采样、控制、通信、状态治理分离。
-- 统一入口：控制流经 `CommandBus + HubHandler`。
+- 统一入口：控制流经 `CommandBus + LegacyCommandAdapter + services/` 命令服务。
 - 统一出口：事件流经 `EventBus`。
 
 ### 9.3 跨模块调用约束
@@ -327,7 +337,7 @@ wave->setEnable(true);
 # 或 PATH 已配置时
 pio run
 ```
-通过标准：输出包含 `[SUCCESS]`，生成 `.pio/build/esp32s3/firmware.bin`。
+通过标准：输出包含 `[SUCCESS]`，生成 `.pio/build/esp32s3_unified/firmware.bin`（默认环境 `esp32s3_unified`）。
 
 ### 11.2 烧录固件
 ```bash
@@ -336,7 +346,7 @@ pio run -t upload --upload-port <PORT>
 通过标准：烧录成功，无 `Timed out waiting for packet header` 等错误。
 
 ### 11.3 验证 BLE
-1. 手机 App 连接设备 `SonicWave_Hub`。
+1. 手机 App 连接设备 `SonicWave_Base` / `SonicWave_Plus` 等（按已保存型号；未配置型号时为 `SonicWave_Service`）。
 2. 发送 `CAP?`，应收到 `ACK:CAP fw=... proto=...`。
 3. 发送 `WAVE:SET freq=40 amp=80`，应收到 `ACK:OK`。
 4. 发送 `WAVE:START`，状态事件应出现 `EVT:STATE RUNNING`。
@@ -385,10 +395,12 @@ pio run -t upload --upload-port <PORT>
 ## 13. 常见维护任务
 
 ### 13.1 修改 BLE 协议：需要改哪些文件
-- 指令解析：`src/core/ProtocolCodec.h`
+- 指令解析：`src/core/CommandDecoder.cpp`
 - 命令类型定义：`src/core/CommandBus.h`
-- 命令处理分发：`src/main.cpp`（`HubHandler::handle`）
-- 事件编码：`src/core/ProtocolCodec.h`（`encodeEvent`）
+- 命令处理分发：`src/services/LegacyCommandAdapter.cpp` → 对应 `src/services/*CommandService.cpp`
+- ACK/NACK 构造：`src/HubAckBuilder.h`
+- 事件编码：`src/core/EventEncoder.cpp`（`encode` / `encodeSnapshot`）
+- 改动前先按 [BLE 重构冻结清单](system/esp32_ble_safe_refactor_freeze_checklist.md) 判断是否属于正式协议变更
 - BLE 传输实现：`src/transport/ble/BleTransport.cpp/.h`
 
 ### 13.2 新增硬件模块：如何接入 EventBus
@@ -397,17 +409,17 @@ pio run -t upload --upload-port <PORT>
 3. 在 `setup()` 中初始化并启动任务。
 4. 若新增事件类型，更新：
    - `src/core/EventBus.h`（`EventType`）
-   - `src/core/ProtocolCodec.h`（编码）
+   - `src/core/EventEncoder.cpp`（编码）
 
 ### 13.3 修改 I2S 音频参数：需要改哪些文件
 - 参数与引脚：`src/config/GlobalConfig.h`（`SAMPLE_RATE/BUFFER_LEN/I2S_*_PIN`）
 - 驱动配置与合成逻辑：`src/modules/wave/WaveModule.cpp/.h`
-- 若涉及协议控制范围：`src/core/ProtocolCodec.h`（参数校验）
+- 若涉及协议控制范围：`src/core/CommandDecoder.cpp`（参数解析）与 `src/services/WaveCommandService.cpp`
 - 修改前必须先阅读 [ESP32 到 PCM5102A 输出幅值设计说明](audio_output_amplitude_design.md)，其中记录了强度范围、`MAX_AMPLITUDE=8826`、0.8V 峰值推导、I2S 封装差异和硬件测量边界。
 
 ### 13.4 新增状态机事件：需要改哪些文件
 - 状态与故障枚举：`src/core/Types.h`
 - 状态迁移逻辑：`src/core/SystemStateMachine.h/.cpp`
 - 事件定义与发布：`src/core/EventBus.h`
-- 事件编码与上报：`src/core/ProtocolCodec.h` + `src/transport/ble/BleTransport.cpp`
-- 如需外部控制入口：`src/core/CommandBus.h` + `src/main.cpp`
+- 事件编码与上报：`src/core/EventEncoder.cpp` + `src/transport/ble/BleTransport.cpp`
+- 如需外部控制入口：`src/core/CommandBus.h` + `src/core/CommandDecoder.cpp` + `src/services/`（新服务需在 `src/main.cpp` 装配）
