@@ -1,6 +1,6 @@
 # SonicWave ESP32 固件架构：功能分区与模块
 
-> 状态：当前参考｜固件功能分区、各模块设计、并发模型、状态转换与调用链路总入口，含 Demo APP 对应关系｜核对：2026-12-01 按 main@b7a61d2 逐文件核对；第 5、6 节与第 10 节按 main@4beda74 核对；第 8 节（由运行架构并入）按 main@14070cf 核对并修正
+> 状态：当前参考｜固件功能分区、各模块设计、并发模型、状态转换与调用链路总入口，含 Demo APP 对应关系｜核对：2026-12-01 按 main@b7a61d2 逐文件核对；第 5、6 节与第 10 节按 main@4beda74 核对；第 8 节（由运行架构并入）按 main@14070cf 核对并修正；第 6.4 节为 M11 并发测试结论
 
 > 本文回答五件事：固件分成哪几个功能区、每个区由哪些源码模块组成、每个模块怎么设计、任务之间怎么并发、Demo APP 在调试中用到哪些区。
 > 协议字段细节、开始就绪规则、OTA 合同等不在本文重复，见文末“专题文档”。
@@ -230,7 +230,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 
 `DiagnosticLog` 任务使用静态分配的栈和缓冲（优先级 1，不绑核），业务任务只把日志放进缓冲，不等待串口。`FirmwareLogPolicy` 按类别限频；`GlobalConfig.h` 的诊断 profile（0 普通中文、1 全部详细、2 波形、3 测量、4 BLE、5 OTA）决定输出范围。规则见[日志策略](08_dev_test/firmware_log_policy.md)。
 
-## 6. 并发模型【代码已证实；风险待验证】
+## 6. 并发模型【代码已证实；风险已由主机测试确认】
 
 ### 6.1 任务一览
 
@@ -254,11 +254,22 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | **状态机内部字段** | `BleCtrl` 与 `LaserTask` | 两者 + `BleOta` | **无锁** ⚠️ |
 | **`LaserModule` 对外事实**（`isUserPresent`、`baselineReady`、`laserAvailable` 等） | `LaserTask` | 状态机在 `BleCtrl` 中读取 | **无锁** ⚠️ |
 
-### 6.3 已识别的风险【待验证】
+### 6.3 已识别的风险【已由 6.4 测试确认】
 
 两个任务都在 core 1。`BleCtrl` 优先级高于 `LaserTask`，可以在 `LaserTask` 执行状态机方法到一半时抢占，再调用 `requestStart()` 等方法；`requestStart()` 还会读取 `LaserModule` 正在更新的字段。理论上可能出现“判定离台的暂停刚设置一半时开始被放行”或快照字段不一致。
 
-当前没有日志或测试证明这种交错实际发生过，也没有测试证明它不会发生。处理建议见第 10 节第 1 项：状态机单线程单测已补（第 10 节第 3 项），下一步补并发场景测试，再决定采用“状态机输入统一进一个队列”或“公开方法加互斥锁”。
+### 6.4 并发测试结论（2026-12-01，M11，主机测试）
+
+运行 `python3 tools/run_state_machine_concurrency_tests.py`（不改固件源码）：
+
+1. **数据竞争已确认。** 用 ThreadSanitizer 让两个线程按两个任务的方式调用状态机，报告 9 处数据竞争，涉及 `requestStart`、`requestStop`、`snapshot`、`onUserOff`、`applyFallSuspectedAction`、`onBleDisconnected`、`setSensorHealthy` 等 15 个方法。
+2. **按真实抢占方向做交错测试。** 设备上是 `BleCtrl`（优先级 3）打断 `LaserTask`（优先级 2）。测试在 `LaserTask` 侧调用的每个外部调用点插入一次完整的 `BleCtrl` 侧调用，共 13 组场景、135 种交错，与两种先后顺序的结果对比：
+   - **问题 A：开始被悄悄撤销。** 用户刚站稳（`setStartReadiness(true)` 把状态从 `IDLE` 推向 `ARMED`）时收到 `WAVE:START`：21 个交错点中有 19 个结果不同于任何先后顺序。其中 18 个是 `requestStart` 已返回成功、APP 收到 ACK、波形已开始，随后 `LaserTask` 继续执行把状态改回 `ARMED` 并停波，不发停止原因；1 个是状态停在 `RUNNING` 但波形已停（“只有 RUNNING 才输出”被破坏）。
+   - **问题 B：暂停原因被覆盖。** 律动中用户离台的同时 BLE 断开：1 个交错点结果为暂停原因 `USER_LEFT_PLATFORM`，而两种先后顺序都是 `BLE_DISCONNECTED`。波形已停，但重连后不会自动解除这个暂停，需等用户重新站稳。
+   - 其余 11 组场景（离台/摔倒/测量不可用/配置故障 与 开始、停止、保护开关）全部与某种先后顺序一致。所有交错中**没有出现“非 RUNNING 却在输出”或“暂停/故障期间被放行开始”**。
+3. **未覆盖：** 两条普通语句之间的抢占、`BleCtrl` 因等待而让出 CPU 的情况、真机时序。问题 A 只在“刚站稳”这一刻收到开始命令时出现，窗口很窄。
+
+结论：并发问题真实存在，目前测到的后果是对外状态不一致（APP 以为已开始、实际已停；或暂停原因错），没有测到物理安全方向的失效。修复方案仍是第 10 节第 1 项：状态机输入统一进一个队列，或给公开方法加互斥锁。
 
 事件发布是同步的：`EventBus::publish()` 在发布方任务里直接调用 `BleTransport::onEvent()` 编码并入队，`SNAPSHOT` 类事件还会在发布方任务中读取状态机快照。
 
@@ -370,9 +381,9 @@ Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`�
 
 | # | 差距 | 现状（代码已证实） | 建议 |
 |---|---|---|---|
-| 1 | 状态机无并发保护 | `SystemStateMachine` 内无锁，被 `BleCtrl`（优先级 3）和 `LaserTask`（优先级 2）同时调用，见第 6.3 节 | 先补测试；再把状态机输入统一进一个队列，或给公开方法加互斥锁；`LaserModule` 对外事实改为加锁快照 |
+| 1 | 状态机无并发保护（**已测出问题**） | `SystemStateMachine` 内无锁，被 `BleCtrl`（优先级 3）和 `LaserTask`（优先级 2）同时调用；M11 测试确认数据竞争，并测出“开始被悄悄撤销”“暂停原因被覆盖”两类不一致，见第 6.4 节 | 把状态机输入统一进一个队列，或给公开方法加互斥锁；`LaserModule` 对外事实改为加锁快照；修复后 `run_state_machine_concurrency_tests.py` 应通过 |
 | 2 | `LaserModule` 过大 | `LaserModule.cpp` 3315 行，定义约 114 个成员函数，横跨 ⑥⑦⑧，并直接打开 NVS | 拆出“测量运行时”“判定运行时”“配置运行时”，`LaserModule` 只做调度 |
-| 3 | 核心状态机单测（**已补单线程部分**） | 2026-12-01 新增 `python3 tools/run_state_machine_unit_tests.py`：原样编译 `SystemStateMachine.cpp`，23 个场景、147 项检查，覆盖开始门禁、离台/摔倒/断连/测量不可用、降级路径、故障恢复计时、“只有 RUNNING 才输出”不变式；5 个人为注入的缺陷均被测出。仍未覆盖：多任务并发、真机时序；`LaserModule`、`BleTransport`、`WaveModule` 仍无主机测试 | 下一步补第 1 项的并发场景测试 |
+| 3 | 核心状态机单测（**已补单线程与并发检测**） | 2026-12-01 新增 `python3 tools/run_state_machine_unit_tests.py`：原样编译 `SystemStateMachine.cpp`，23 个场景、147 项检查，覆盖开始门禁、离台/摔倒/断连/测量不可用、降级路径、故障恢复计时、“只有 RUNNING 才输出”不变式；5 个人为注入的缺陷均被测出。仍未覆盖：多任务并发、真机时序；`LaserModule`、`BleTransport`、`WaveModule` 仍无主机测试 | 并发检测见第 6.4 节；修复第 1 项后用同一测试验证 |
 | 4 | 开始就绪写入点分散 | `LaserModule.cpp` 内 13 处 `setStartReadiness` | 收敛为一个就绪事实出口，④ 仍是最终裁决 |
 | 5 | 配置集中在一个文件 | `GlobalConfig.h` 240 行，混放引脚、阈值、UUID、安全策略 | 按功能区拆分，安全策略单独成文件 |
 | 6 | 命名与死代码 | `LegacyCommandAdapter` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；`HubAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
