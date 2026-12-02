@@ -115,6 +115,7 @@ python3 tools/test_runner/run_tests.py --config tools/test_runner/config/targets
 | 命令 | 测什么 |
 |---|---|
 | `python3 tools/run_state_machine_unit_tests.py` | `SystemStateMachine`：开始门禁、就绪转换、离台/摔倒/断连/测量不可用的动作、故障恢复计时（单线程） |
+| `python3 tools/run_state_machine_concurrency_tests.py` | 状态机并发：交错注入与 ThreadSanitizer 双线程压测。**当前预期失败**，记录已知问题（固件架构 §6.4）；`--report` 只打印不失败 |
 | `python3 tools/run_evaluator_unit_tests.py` | 纯判定组件、编解码、协议 golden frames、OTA 管理、身份标签等 |
 | `python3 tools/run_device_config_store_unit_tests.py` | 型号/传感器配置的 NVS 事务、迁移与断电切点 |
 | `python3 tools/run_laser_reader_unit_tests.py` | 统一测距 reader（485 / IIC）切换与读取 |
