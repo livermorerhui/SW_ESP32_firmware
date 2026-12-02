@@ -1,6 +1,6 @@
 # SonicWave Android Demo
 
-当前维护入口：[ESP32、Demo APP 与工厂交付维护说明](../../docs/system/esp32_demo_release_maintenance.md)。本文负责 Demo APP 的操作和协议入口；历史蓝图、源码事实与验收范围按该维护入口核对。
+当前维护入口：[ESP32、Demo APP 与工厂交付维护说明](../../docs/05_release_ota/esp32_demo_release_maintenance.md)。本文负责 Demo APP 的操作和协议入口；历史蓝图、源码事实与验收范围按该维护入口核对。
 
 ## Requirements
 - Android Studio (latest stable)
@@ -102,9 +102,9 @@ cd tools/android_demo
 4. 型号读取失败时点「重新读取」。重读只查询设备，避免重复写入。若已经读到型号但还缺运行状态，重读只查询运行状态。
 5. ESP32 独立判断 `start_ready`。型号页不参与设备的开始授权。
 
-六个目标版本、历史源码、旧机日志与本轮验证记录见[型号兼容施工蓝图](../../docs/system/demo_model_compatibility.md)。CYD 保护策略及各版本真机验收以对应记录为准。
+六个目标版本、历史源码、旧机日志与本轮验证记录见[型号兼容施工蓝图](../../docs/06_demo_app/demo_model_compatibility.md)。CYD 保护策略及各版本真机验收以对应记录为准。
 
-详细规则见 [Start Readiness Contract](../../docs/start-readiness-contract.md)。
+详细规则见 [Start Readiness Contract](../../docs/02_safety_state/start-readiness-contract.md)。
 
 ## Main Screen Notes
 - Connection status is always one of `Disconnected`, `Scanning`, `Connecting`, `Connected`.

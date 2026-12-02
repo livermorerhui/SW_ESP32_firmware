@@ -192,7 +192,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 
 | 项 | 设计 |
 |---|---|
-| 状态 | 顶层 `IDLE/ARMED/RUNNING/FAULT_STOP`；另有阻断故障、可恢复暂停、仅告警三个原因字段。转换条件见 [运行架构 §2](architecture_runtime.md) |
+| 状态 | 顶层 `IDLE/ARMED/RUNNING/FAULT_STOP`；另有阻断故障、可恢复暂停、仅告警三个原因字段。转换条件见 [运行架构 §2](00_overview/architecture_runtime.md) |
 | 输入 | 测量侧经 `LaserStatePort`（在台、就绪、离台、摔倒、传感器健康、体重样本）；命令侧经公开方法（开始、停止、保护开关、运动采样）；连接侧经 `BleLifecycleCoordinator` |
 | 输出闸门 | `requestStart()` 是开始律动的唯一入口；`setState()` 是唯一调用 `WaveControl::start/stopSoft` 的地方 |
 | 策略 | 离台、断连、摔倒、测量不可用的处理方式是 `GlobalConfig.h` 中的编译期常量（`SAFETY_POLICY_*`）；离台/摔倒的具体决策委托给 `RuntimeProtectionPolicy`、`SafetyActionContractEvaluator` 两个纯函数类 |
@@ -204,7 +204,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | 项 | 设计 |
 |---|---|
 | 任务 | `I2S_Audio`，core 1，优先级 4（全系统最高），持续写 I2S DMA，靠 `i2s_write` 阻塞节拍 |
-| 合成 | 256 点正弦查找表 + 32 位相位累加器（DDS），采样率 16kHz；最大幅值 `MAX_AMPLITUDE=8826`，推导见[输出幅值设计](audio_output_amplitude_design.md) |
+| 合成 | 256 点正弦查找表 + 32 位相位累加器（DDS），采样率 16kHz；最大幅值 `MAX_AMPLITUDE=8826`，推导见[输出幅值设计](03_wave_output/audio_output_amplitude_design.md) |
 | 渐变 | 起振 `RAMP_START_TIME_MS=800`、软停 `RAMP_STOP_TIME_MS=500`、每 10ms 更新；变频每步 0.5Hz |
 | 交接 | 外部只写目标值（相位增量、强度、运行请求），用 `portMUX` 临界区和 `volatile` 交给音频任务，不在音频任务里等锁 |
 | 提示音 | 连接/断开提示音在同一任务里合成，按 BLE 会话去重；律动输出时拒绝提示音，`isOutputActive()` 只表示律动 |
@@ -223,11 +223,11 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 
 ### 5.7 ⑨ OTA 与设备身份
 
-`FirmwareOtaManager` 状态：`IDLE → PREPARED → RECEIVING → VERIFYING → READY_TO_REBOOT → REBOOTING`，任一步失败进入 `FAILED`；律动运行中拒绝开始（`BUSY_RUNNING`），断连终止传输。启动时 `FirmwareRollbackConfirmation` 在传感器初始化之前确认新镜像，保证可回滚判断不受外部传感器影响。身份与安全版本由 `FirmwareDeviceIdentityProvider`、`FirmwareSecurityVersionProvider` 提供。合同见 [BLE OTA 合同](system/esp32_ble_firmware_ota_contract.md)。
+`FirmwareOtaManager` 状态：`IDLE → PREPARED → RECEIVING → VERIFYING → READY_TO_REBOOT → REBOOTING`，任一步失败进入 `FAILED`；律动运行中拒绝开始（`BUSY_RUNNING`），断连终止传输。启动时 `FirmwareRollbackConfirmation` 在传感器初始化之前确认新镜像，保证可回滚判断不受外部传感器影响。身份与安全版本由 `FirmwareDeviceIdentityProvider`、`FirmwareSecurityVersionProvider` 提供。合同见 [BLE OTA 合同](05_release_ota/esp32_ble_firmware_ota_contract.md)。
 
 ### 5.8 ⑩ 诊断与日志
 
-`DiagnosticLog` 任务使用静态分配的栈和缓冲（优先级 1，不绑核），业务任务只把日志放进缓冲，不等待串口。`FirmwareLogPolicy` 按类别限频；`GlobalConfig.h` 的诊断 profile（0 普通中文、1 全部详细、2 波形、3 测量、4 BLE、5 OTA）决定输出范围。规则见[日志策略](system/firmware_log_policy.md)。
+`DiagnosticLog` 任务使用静态分配的栈和缓冲（优先级 1，不绑核），业务任务只把日志放进缓冲，不等待串口。`FirmwareLogPolicy` 按类别限频；`GlobalConfig.h` 的诊断 profile（0 普通中文、1 全部详细、2 波形、3 测量、4 BLE、5 OTA）决定输出范围。规则见[日志策略](08_dev_test/firmware_log_policy.md)。
 
 ## 6. 并发模型【代码已证实；风险待验证】
 
@@ -310,20 +310,20 @@ Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`�
 | 6 | 命名与死代码 | `LegacyCommandAdapter` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；`HubAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
 | 7 | 目录不反映分区 | ⑥⑦⑧ 的 30 多个文件都在 `modules/laser/`；`core/` 混放协议、裁决、诊断、接口 | 分到 `modules/measurement/`、`judgement/`、`storage/` 与 `core/` 子目录；等 1.1.5 分支去留确定后再做 |
 
-第 2–7 项属于内部重构：不改 BLE 命令、回包字段、事件含义，按 [BLE 重构冻结清单](system/esp32_ble_safe_refactor_freeze_checklist.md) 审计后分批施工，每批用 `esp32s3_unified` 构建和主机单测验证。
+第 2–7 项属于内部重构：不改 BLE 命令、回包字段、事件含义，按 [BLE 重构冻结清单](01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md) 审计后分批施工，每批用 `esp32s3_unified` 构建和主机单测验证。
 
 ## 11. 专题文档（按功能区）
 
 | 区 | 文档 |
 |---|---|
-| ① BLE 通信 | [BLE 初始化合同](ble-init-contract.md)、[BLE 重构冻结清单](system/esp32_ble_safe_refactor_freeze_checklist.md) |
-| ② 协议 | [Demo APP 协议](demo_app_protocol.md)、[SW APP 通讯语义](system/esp32_app_communication_semantics.md)、[实时流订阅合同](system/esp32_realtime_stream_subscription_contract.md) |
-| ④ 安全与状态 | [开始就绪合同](start-readiness-contract.md)、[固件安全行为](system/firmware_safety_behavior.md) |
-| ⑤ 律动输出 | [音频输出幅度设计](audio_output_amplitude_design.md) |
-| ⑥⑦ 测量与判定 | [激光测量语义](system/laser_measurement_semantics.md)、[稳定体重定义](system/stable_weight_definition.md)、[运动安全框架](system/motion_safety_framework.md) |
-| ⑧ 校准与配置 | [校准边界](system/esp32_calibration_boundary.md)、[型号兼容](system/demo_model_compatibility.md) |
-| ⑨ OTA | [BLE OTA 合同](system/esp32_ble_firmware_ota_contract.md) |
-| ⑩ 日志 | [日志策略](system/firmware_log_policy.md) |
-| 硬件 | [硬件说明](hardware.md)、[引脚 profile](system/esp32s3_pin_profiles.md) |
-| 任务与线程细节 | [运行架构](architecture_runtime.md) |
-| 构建与交付 | [产品构建与工厂导出](system/product_build_and_factory_export.md)、[维护入口](system/esp32_demo_release_maintenance.md) |
+| ① BLE 通信 | [BLE 初始化合同](01_ble_protocol/ble-init-contract.md)、[BLE 重构冻结清单](01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md) |
+| ② 协议 | [Demo APP 协议](06_demo_app/demo_app_protocol.md)、[SW APP 通讯语义](01_ble_protocol/esp32_app_communication_semantics.md)、[实时流订阅合同](01_ble_protocol/esp32_realtime_stream_subscription_contract.md) |
+| ④ 安全与状态 | [开始就绪合同](02_safety_state/start-readiness-contract.md)、[固件安全行为](02_safety_state/firmware_safety_behavior.md) |
+| ⑤ 律动输出 | [音频输出幅度设计](03_wave_output/audio_output_amplitude_design.md) |
+| ⑥⑦ 测量与判定 | [激光测量语义](04_measurement/laser_measurement_semantics.md)、[稳定体重定义](archive/04_measurement/stable_weight_definition.md)、[运动安全框架](02_safety_state/motion_safety_framework.md) |
+| ⑧ 校准与配置 | [校准边界](archive/04_measurement/esp32_calibration_boundary.md)、[型号兼容](06_demo_app/demo_model_compatibility.md) |
+| ⑨ OTA | [BLE OTA 合同](05_release_ota/esp32_ble_firmware_ota_contract.md) |
+| ⑩ 日志 | [日志策略](08_dev_test/firmware_log_policy.md) |
+| 硬件 | [硬件说明](07_hardware/hardware.md)、[引脚 profile](07_hardware/esp32s3_pin_profiles.md) |
+| 任务与线程细节 | [运行架构](00_overview/architecture_runtime.md) |
+| 构建与交付 | [产品构建与工厂导出](05_release_ota/product_build_and_factory_export.md)、[维护入口](05_release_ota/esp32_demo_release_maintenance.md) |

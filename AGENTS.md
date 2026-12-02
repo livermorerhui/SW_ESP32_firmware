@@ -61,9 +61,9 @@
 
 ## 当前协作新增长期规则
 
-- 维护 Demo 型号设置、Base/Plus 持久化、独立 `start_ready`、默认 Upload 或工厂包时，先读 [ESP32 与 Demo 交付维护入口](docs/system/esp32_demo_release_maintenance.md)。当前 `SystemStateMachine` 是最终就绪 Owner；旧 `DEGRADED_START_SET` 只兼容回包，不得重新接入授权门禁。源码/主机测试、用户反馈、双端日志、精确固件哈希和工厂首件验收分层记录，旧版本通过不自动覆盖新构建。
+- 维护 Demo 型号设置、Base/Plus 持久化、独立 `start_ready`、默认 Upload 或工厂包时，先读 [ESP32 与 Demo 交付维护入口](docs/05_release_ota/esp32_demo_release_maintenance.md)。当前 `SystemStateMachine` 是最终就绪 Owner；旧 `DEGRADED_START_SET` 只兼容回包，不得重新接入授权门禁。源码/主机测试、用户反馈、双端日志、精确固件哈希和工厂首件验收分层记录，旧版本通过不自动覆盖新构建。
 
-- 产品版本与默认环境以 `firmware_release.json` 为唯一入口；日常 VSCode Upload 与工厂导出统一使用 `esp32s3_unified`。工厂/OTA 复用同次产品构建的应用二进制，不改环境重新编译。导出前必须通过 `tools/product_build_contract.py` 校验当前源码摘要、实际 component 配置、镜像身份与哈希；`product_build.json` 只证明构建来源，不代替真机验收。详见 [产品构建与工厂导出](docs/system/product_build_and_factory_export.md)。
+- 产品版本与默认环境以 `firmware_release.json` 为唯一入口；日常 VSCode Upload 与工厂导出统一使用 `esp32s3_unified`。工厂/OTA 复用同次产品构建的应用二进制，不改环境重新编译。导出前必须通过 `tools/product_build_contract.py` 校验当前源码摘要、实际 component 配置、镜像身份与哈希；`product_build.json` 只证明构建来源，不代替真机验收。详见 [产品构建与工厂导出](docs/05_release_ota/product_build_and_factory_export.md)。
 
 - 对外状态语义必须区分：
   - 正式合同
@@ -89,8 +89,8 @@
   - disconnect / reconnect 语义
   - `CAP? / SNAPSHOT / WAVE:* / EVT:*` 的正式字段、字段名和消费含义
   - Demo APP / SW APP 已正式依赖的兼容桥接输出
-- 涉及 BLE 重构时，必须先对照 `docs/system/esp32_ble_safe_refactor_freeze_checklist.md` 审计，再决定哪些只允许做内部抽取、哪些属于正式协议变更
-- 涉及 Demo APP / 正式 SW APP 对实时测量流 `EVT:STREAM` 的差异化需求时，必须按 `docs/system/esp32_realtime_stream_subscription_contract.md` 执行：
+- 涉及 BLE 重构时，必须先对照 `docs/01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md` 审计，再决定哪些只允许做内部抽取、哪些属于正式协议变更
+- 涉及 Demo APP / 正式 SW APP 对实时测量流 `EVT:STREAM` 的差异化需求时，必须按 `docs/01_ble_protocol/esp32_realtime_stream_subscription_contract.md` 执行：
   - 是否上行实时流必须通过 `STREAM:SET enabled=<0|1>,rate_hz=<1..20>` 显式订阅表达
   - `ACK:CAP stream_control_supported=1` 只能表示静态协议能力，不表示当前已开启实时流
   - 当前订阅状态只能看 `ACK:STREAM` 或设备侧 `[STREAM_CONTROL]` 执行证据
@@ -126,8 +126,8 @@
 - 真机 capture 复核实时流订阅链路时，如果未采到 Demo TX 原始行，但已经有 `ACK:STREAM enabled=1` 与 ESP32 `[STREAM_CONTROL] action=set enabled=1`，不得直接判握手失败；ACK 和设备侧执行日志足以证明订阅完成。若 UI 消费层缺结构化日志，应标记为消费层 evidence gap，而不是继续扩大固件协议或校准算法改动。
 - 修改串口采集、PlatformIO monitor、烧录、真机日志、BLE 回放等工具链前，AI 必须先搜索并审计成熟方案，优先使用 PlatformIO / 官方工具 / 项目既有脚本；禁止未经对比就自写底层串口或采集器并让用户反复真机试错
 - 如确需自写工具，必须先说明官方方案为何不适用、替代哪一层能力、如何验证、如何回退
-- 涉及 ESP32-S3 N16R8 底座引脚切换时，必须先读取 `docs/system/esp32s3_pin_profiles.md`：
-  - 新底座已切换为 active profile；任何引脚变化都必须同步 `src/config/GlobalConfig.h`、`docs/hardware.md`、`esp32s3_pin_profiles.md` 与架构图文案。
+- 涉及 ESP32-S3 N16R8 底座引脚切换时，必须先读取 `docs/07_hardware/esp32s3_pin_profiles.md`：
+  - 新底座已切换为 active profile；任何引脚变化都必须同步 `src/config/GlobalConfig.h`、`docs/07_hardware/hardware.md`、`esp32s3_pin_profiles.md` 与架构图文案。
   - MAX485 `RXD/TXD` 必须先区分模块丝印视角与 ESP32 `Serial1` 视角，禁止按通用模块丝印规则推断 `RX_PIN/TX_PIN`；本项目 PCB 标记下的实测接法以 `esp32s3_pin_profiles.md` 为准。
 
 ## 验证
