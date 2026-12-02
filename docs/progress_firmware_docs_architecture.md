@@ -23,7 +23,7 @@
 | M6 | 文档整理 | 各模块设计与并发模型 | 已完成 | `firmware_architecture.md` 第 5、6 节，main `641b5af` |
 | M7 | 架构评估 | 架构评价与 7 项调整建议 | 已完成 | `firmware_architecture.md` 第 10 节，main `641b5af` |
 | M8 | 文档整理 | `docs/system/` 按功能区分子目录，README 导航按功能区重排；同步修正 SW 仓引用 | 已完成 | 固件 `7e03d50`（随 `docs/firmware-docs-zone-layout` 合入 main）；SW main `d5d234b90`（50 个文件） |
-| M9 | 文档整理 | 合并同主题重复文档（架构 5 份、运动安全 6 份等），保留历史版本入口 | 进行中（待合并） | 固件分支 `docs/m9-merge-duplicates`；SW 同名分支 |
+| M9 | 文档整理 | 合并同主题重复文档（架构 5 份、运动安全 6 份等），保留历史版本入口 | 进行中（待合并） | 固件分支 `docs/m9-merge-duplicates` `61d20d1`；SW 仓无引用这 5 个归档路径，无需修改 |
 | M10 | 测试 | 状态机单线程单元测试 | 已完成 | `tools/run_state_machine_unit_tests.py`，main `9d212a9`；23 场景 / 147 检查，5 个注入缺陷均被测出 |
 | M11 | 测试 | 状态机并发场景测试，验证 `BleCtrl` 与 `LaserTask` 交错调用的风险（第 10 节第 1 项） | 未开始 | — |
 
