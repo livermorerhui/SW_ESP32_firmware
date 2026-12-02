@@ -107,8 +107,8 @@ v1.0 不包含（超范围）：
 - 系统架构：[`docs/archive/00_overview/architecture.md`](architecture.md)
 - 协议定义：[`docs/archive/01_ble_protocol/protocol.md`](../01_ble_protocol/protocol.md)
 - 安全设计：[`docs/archive/02_safety_state/safety_design.md`](../02_safety_state/safety_design.md)
-- 测试计划：[`docs/08_dev_test/test_plan.md`](../../08_dev_test/test_plan.md)
-- 自动化测试：[`docs/08_dev_test/testing_automation.md`](../../08_dev_test/testing_automation.md)
+- 测试计划：[`docs/archive/08_dev_test/test_plan.md`](../08_dev_test/test_plan.md)
+- 自动化测试：[`docs/archive/08_dev_test/testing_automation.md`](../08_dev_test/testing_automation.md)
 - DevOps 流程：[`docs/08_dev_test/devops.md`](../../08_dev_test/devops.md)
 
 ## 6. 变更控制

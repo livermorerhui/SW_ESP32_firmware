@@ -1,8 +1,8 @@
 # SonicWave 固件维护与开发指南
 
-> 状态：当前参考｜维护与开发指南；部分章节仍含历史架构描述｜核对：2026-12-01 修正第 2 节命令链与初始化顺序、第 13 节文件清单，其余未逐条对照源码
+> 状态：当前参考｜维护与开发指南：构建、开发、调试与常见维护任务；架构与线程见 firmware_architecture.md｜核对：2026-12-01 修正第 2 节命令链与初始化顺序、第 13 节文件清单，并移除与固件架构重复的第 2–3 节；其余未逐条对照源码
 
-> 当前 owner 边界和后续重构优先级以 `docs/archive/00_overview/esp32_firmware_optimization_priority_table.md`、`docs/archive/00_overview/esp32_firmware_owner_boundary_audit.md`、`docs/01_ble_protocol/esp32_app_communication_semantics.md` 为准。本文仍可作为项目入门和操作参考，但涉及 safety、measurement、legacy protocol、BLE truth source 的章节必须对照当前 system 文档确认。
+> 当前架构、owner 边界和调整建议以 [固件架构](../firmware_architecture.md) 为准，BLE 语义以 `docs/01_ble_protocol/esp32_app_communication_semantics.md` 为准。本文仍可作为项目入门和操作参考，但涉及 safety、measurement、legacy protocol、BLE truth source 的章节必须对照当前 system 文档确认。
 
 ## 1. 项目概览
 
@@ -27,74 +27,11 @@ Android App 是上位机控制端：
 
 ## 2. 系统架构
 
-### 2.1 模块职责
-- `LaserModule`：
-  - 通过 `Serial1 + ModbusMaster` 读取距离寄存器。
-  - 执行零点/比例系数校准。
-  - 计算重量、稳定性判定、用户在位/离位、跌倒怀疑触发。
-  - 向 `EventBus` 发布 `PARAMS/STABLE/STREAM`。
-- `WaveModule`：
-  - 配置 I2S 驱动、DMA、查表合成音频。
-  - 平滑频率与强度，避免突变。
-  - 根据启停状态输出波形或静音。
-- `BleTransport`：
-  - 建立 BLE GATT 服务（RX 写入，TX notify）。
-  - 解析命令并分发到 `CommandBus`。
-  - 将 `EventBus` 事件编码后发送给 App。
-- `SystemStateMachine`：
-  - 管理 `IDLE/ARMED/RUNNING/FAULT_STOP`。
-  - 执行启动条件校验、故障锁定、清故障窗口。
-- `EventBus`：
-  - 事件分发总线，目前单 sink（`BleTransport`）。
-
-### 2.2 调用关系（主链路）
-```text
-Android App
-   | BLE Command
-   v
-BleTransport(RX 回调 -> 队列 -> BleCtrl 任务，校验会话)
-   -> CommandDecoder::decode -> CommandBus -> LegacyCommandAdapter
-   -> 命令服务（services/）：
-        WaveCommandService            -> SystemStateMachine -> WaveModule
-        CalibrationCommandService     -> LaserModule
-        DeviceConfigCommandService    -> LaserModule(配置 owner) / SystemStateMachine / BLE 广播名
-        MeasurementStreamCommandService -> LaserModule
-        ProtectionCommandService      -> SystemStateMachine
-        CapabilityCommandService      -> SystemStateMachine / LaserModule / 身份与安全版本
-
-LaserTask(485 Modbus / CYD IIC 采样) -> LaserStatePort(SystemStateMachine)
-LaserTask -> EventBus::publish -> BleTransport::onEvent -> EventEncoder::encode -> BleTx 任务 notify -> Android App
-```
-
-完整功能分区见 [固件架构](../firmware_architecture.md)。`src/core/ProtocolCodec` 是遗留封装，当前没有其他源码引用，不要在其中新增逻辑。
-
-### 2.3 初始化顺序（setup）
-以 `src/main.cpp` 的 `setup()` 为准：
-1. 串口、`FirmwareDiagnostics::begin()`、启动诊断日志
-2. `g_fsm.begin(&g_eventBus, &g_wave)`
-3. `FirmwareRollbackConfirmation::confirmIfPending()`（新镜像可启动性不依赖传感器状态）
-4. `g_wave.begin(&g_eventBus)`
-5. `g_laser.begin(&g_eventBus, &g_fsm, &g_wave)` → `g_fsm.attachMeasurementFacts(&g_laser)` → `g_laser.startTask()`
-6. `g_cmdBus.setHandler(&g_handler)`（`LegacyCommandAdapter`）
-7. `g_ble.setDisconnectSink(&g_bleLifecycle)`、`g_ble.setPlatformSnapshotOwner(&g_fsm)`
-8. 等待测量启动结果，按已保存型号确定广播名
-9. `g_ble.begin(...)` → `g_eventBus.setSink(&g_ble)`（启动期样本由 `SNAPSHOT` 补齐）
+本节原有的模块职责、调用关系和初始化顺序与固件架构重复，已于 2026-12-01 移除（M9）。请看 [固件架构](../firmware_architecture.md)：功能分区与模块清单（第 3–4 节）、各模块设计（第 5 节）、启动装配顺序（第 7 节）、状态转换与调用链路（第 8 节）。
 
 ## 3. 线程与核心分布
 
-### 3.1 FreeRTOS 任务
-- 主任务（Arduino `setup/loop`）：默认运行于 Arduino 主任务上下文（ESP32 Arduino 通常在 Core1）。
-- `I2S_Audio`（`WaveModule`）：`xTaskCreatePinnedToCore(..., priority=4, core=1)`。
-- `LaserTask`（`LaserModule`）：`xTaskCreatePinnedToCore(..., priority=2, core=1)`。
-- BLE 回调：由 BLE 协议栈任务触发（具体核心由栈/SDK调度决定，不应假设固定核心）。
-
-### 3.2 当前核心分布解读
-- 业务任务基本集中在 Core1，易造成同核竞争。
-- 典型风险：状态机与参数跨任务并发访问，目前缺少统一互斥。
-
-### 3.3 建议
-- 中期将“通信/事件发送”与“传感采样”做任务隔离（可考虑部分迁移到 Core0）。
-- 为状态机与共享参数增加互斥或队列化访问。
+本节原有内容已移除，见 [固件架构第 6 节“并发模型”](../firmware_architecture.md)：任务、核、优先级、共享数据与锁。
 
 ## 4. 安全机制
 
@@ -390,7 +327,7 @@ pio run -t upload --upload-port <PORT>
 | `MIN_WEIGHT` | `5.0f` | 判定“用户在位”起始阈值，高于该值才进入有效载荷判定。 | 建议与 `LEAVE_TH` 保持滞回（`MIN_WEIGHT > LEAVE_TH`），避免状态抖动。 |
 | `STD_TH` | `0.20f` | 稳定体重判定的标准差阈值，小于该值认为稳定。 | 现场噪声大时可适度放宽；放宽过多会降低稳定判定可信度。 |
 | `WINDOW_N` | `10` | 稳定性判定窗口样本数。 | 增大可提升稳定性但会增加判定延迟；减小会更灵敏但更易误报。 |
-| `FALL_DW_DT_SUSPECT_TH` | `25.0f` (kg/s) | 跌倒怀疑阈值，重量变化率超过该值触发可疑跌倒。 | 需基于真实人群与场景标定；建议分机型维护基线并逐步收敛。 |
+| `FALL_DW_DT_SUSPECT_TH` | `25.0f` (kg/s) | **当前未使用**：只剩定义，无任何代码读取（2026-12-01 核对，见进度表 S5e）。当前摔倒判定见[固件安全行为](../02_safety_state/firmware_safety_behavior.md)。 | 需基于真实人群与场景标定；建议分机型维护基线并逐步收敛。 |
 
 ## 13. 常见维护任务
 

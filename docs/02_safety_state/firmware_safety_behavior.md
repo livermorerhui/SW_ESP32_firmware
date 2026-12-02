@@ -1,6 +1,6 @@
 # Firmware Safety Behavior
 
-> 状态：当前参考｜固件安全行为｜核对：未逐条对照源码（2026-12-01 补标）
+> 状态：当前参考｜固件安全行为：离台、摔倒、断连、测量不可用的运行结果与对外信号｜核对：2026-12-01 新增“当前摔倒判定路径”并按源码核对，其余未逐条对照源码
 
 ## Final Runtime Behavior
 
@@ -28,6 +28,20 @@
   - wave stops
   - state becomes `FAULT_STOP`
   - blocking cooldown / recovery logic remains active
+
+#### 当前摔倒判定路径（2026-12-01 按源码核对）
+
+- 判定 owner：`RhythmStateJudge`（`src/modules/laser/RhythmStateJudge.cpp`）只给出证据；动作 owner 是 `SystemStateMachine`。
+- 何时评估：律动中（`RUNNING`）、用户在台、样本有效，并以已锁定的稳定基线为参照。
+- 怎么算：最近 12 个样本的滑动平均与稳定基线比较。
+  - 体重模式：偏离比 = |平均体重 − 基线体重| ÷ 基线体重；安全带 `safeBandRatio=0.16`，危险带 `dangerBandRatio=0.28`（`src/config/RhythmStateConfig.h`）。
+  - 距离模式（激光启用距离状态链时）：偏离 = |平均距离 − 基线距离|；安全带 / 危险带写在 `LaserModule.cpp`：CYD 为 0.10 / 0.30，J100 为 0.01 / 0.03。
+- 何时触发：
+  - 偏离超过危险带并持续 `dangerHoldTimeMs=700ms` → 停止原因 `RATIO_EXCEEDS_DANGER_BAND_HOLD`；
+  - 偏离在安全带与危险带之间、超过 `abnormalRecoveryTimeMs=1500ms` 仍未恢复，再持续 700ms → 停止原因 `ABNORMAL_UNRECOVERED_HOLD_TIMEOUT`。
+- 动作：`LaserModule::handleFallStopCandidate()` → `SystemStateMachine::decideFallSuspectedAction()` → `applyFallSuspectedAction()`。摔倒保护开启时进入 `FAULT_STOP`（`ABNORMAL_STOP`）；关闭时只发 `EVT:SAFETY reason=FALL_SUSPECTED effect=WARNING_ONLY`。
+- 已不使用：`GlobalConfig.h` 的 `FALL_DW_DT_SUSPECT_TH` 与 `SystemStateMachine::onFallSuspected()` 无调用方（见进度表 S5e）。旧版“单帧体重变化率”说明已归档到 `docs/archive/02_safety_state/fall_detection_logic.md`。
+- 测试：状态机侧的摔倒动作与恢复由 `python3 tools/run_state_machine_unit_tests.py` 覆盖；`RhythmStateJudge` 的判定本身目前没有主机单测。
 
 ### BLE Disconnected
 

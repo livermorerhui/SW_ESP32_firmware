@@ -1,6 +1,6 @@
 # SonicWave ESP32 固件架构：功能分区与模块
 
-> 状态：当前参考｜固件功能分区、各模块设计与并发模型总入口，含 Demo APP 对应关系｜核对：2026-12-01 按 main@b7a61d2 逐文件核对；第 5、6 节与第 10 节第 1–7 项按 main@4beda74 核对
+> 状态：当前参考｜固件功能分区、各模块设计、并发模型、状态转换与调用链路总入口，含 Demo APP 对应关系｜核对：2026-12-01 按 main@b7a61d2 逐文件核对；第 5、6 节与第 10 节按 main@4beda74 核对；第 8 节（由运行架构并入）按 main@14070cf 核对并修正
 
 > 本文回答五件事：固件分成哪几个功能区、每个区由哪些源码模块组成、每个模块怎么设计、任务之间怎么并发、Demo APP 在调试中用到哪些区。
 > 协议字段细节、开始就绪规则、OTA 合同等不在本文重复，见文末“专题文档”。
@@ -192,7 +192,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 
 | 项 | 设计 |
 |---|---|
-| 状态 | 顶层 `IDLE/ARMED/RUNNING/FAULT_STOP`；另有阻断故障、可恢复暂停、仅告警三个原因字段。转换条件见 [运行架构 §2](00_overview/architecture_runtime.md) |
+| 状态 | 顶层 `IDLE/ARMED/RUNNING/FAULT_STOP`；另有阻断故障、可恢复暂停、仅告警三个原因字段。转换条件见第 8.1 节 |
 | 输入 | 测量侧经 `LaserStatePort`（在台、就绪、离台、摔倒、传感器健康、体重样本）；命令侧经公开方法（开始、停止、保护开关、运动采样）；连接侧经 `BleLifecycleCoordinator` |
 | 输出闸门 | `requestStart()` 是开始律动的唯一入口；`setState()` 是唯一调用 `WaveControl::start/stopSoft` 的地方 |
 | 策略 | 离台、断连、摔倒、测量不可用的处理方式是 `GlobalConfig.h` 中的编译期常量（`SAFETY_POLICY_*`）；离台/摔倒的具体决策委托给 `RuntimeProtectionPolicy`、`SafetyActionContractEvaluator` 两个纯函数类 |
@@ -208,6 +208,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | 渐变 | 起振 `RAMP_START_TIME_MS=800`、软停 `RAMP_STOP_TIME_MS=500`、每 10ms 更新；变频每步 0.5Hz |
 | 交接 | 外部只写目标值（相位增量、强度、运行请求），用 `portMUX` 临界区和 `volatile` 交给音频任务，不在音频任务里等锁 |
 | 提示音 | 连接/断开提示音在同一任务里合成，按 BLE 会话去重；律动输出时拒绝提示音，`isOutputActive()` 只表示律动 |
+| 数据链 | `WaveModule → DDS/LUT → I2S DMA → PCM5102A → TPA3255 → 平台` |
 | 约束 | 只有状态机调用 `start/stopSoft`；`setEnable/setWave` 是旧兼容接口，当前无调用方 |
 
 ### 5.6 ⑥⑦⑧ 测量、判定、存储：`LaserTask` 单循环流水线
@@ -270,13 +271,80 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 5. 等待测量启动结果，按型号确定广播名
 6. `BleTransport.begin` → 事件总线接到 BLE（启动期样本由 `SNAPSHOT` 补齐）
 
-## 8. 三条主链路
+## 8. 状态转换与关键调用链路【代码已证实，main@14070cf】
 
-**律动启动**：APP `WAVE:SET` + `WAVE:START` → ① `BleCtrl` → ② 解码 → ③ `WaveCommandService` → ④ `requestStart()` 检查故障锁、配置完整、保护策略、就绪 → 放行则 ⑤ 输出 → ② 回 `ACK`，④ 发 `EVT:STATE`；拒绝则回 `NACK:<原因>`。
+本节由原运行架构文档并入（原文已归档到 `archive/00_overview/architecture_runtime.md`），调用链路按当前源码修正。状态转换由主机单测覆盖：`python3 tools/run_state_machine_unit_tests.py`。
 
-**测量与保护**：⑥ `LaserTask` 读样本 → ⑦ 判定在台/稳定/异常 → `LaserStatePort` 通知 ④ → ④ 决定暂停/停止并控制 ⑤ → 事件经 ② ① 上报。
+### 8.1 状态与转换条件（`src/core/SystemStateMachine.cpp`）
 
-**断连**：① 断连回调 → `BleLifecycleCoordinator` → ④ 停止律动（重连不自动恢复）、⑤ 播提示音。
+顶层状态 `TopState`（`src/core/Types.h`）：`IDLE`、`ARMED`、`RUNNING`、`FAULT_STOP`。`ARMED` 表示“已具备开始条件”，`IDLE` 表示未就绪或处于可恢复暂停。顶层状态之外还有三类原因：阻断故障（`blocking_fault_code`，对应 `FAULT_STOP`）、可恢复暂停（`pause_reason_code`，停波但不进入 `FAULT_STOP`）、仅告警（`warning_fault_code`，不停波）。
+
+- `IDLE ↔ ARMED`（`syncReadyState()`）：无阻断故障、无可恢复暂停，且 `runtime_ready`（激光判定用户在台）与有效 `start_ready`（就绪证据、配置完整、保护策略准入，见 `effectiveStartReady()`）同时成立 → `ARMED`；否则 → `IDLE`
+- `IDLE/ARMED → RUNNING`：`requestStart()` 通过开始门禁：无阻断故障、型号/传感器配置完整、保护策略可用、就绪成立。拒绝时回 `NACK` 原因码，见[开始就绪合同](02_safety_state/start-readiness-contract.md)
+- `RUNNING → ARMED/IDLE`：`requestStop()`（手动停止、配置故障停止 `stopForConfigurationFault()`，或进入可恢复暂停时内部调用）；目标按 `canEnterArmedState()` 决定
+- `任意 → FAULT_STOP`（`enterBlockingFault()`）：
+  - 疑似摔倒：摔倒保护开启且 `SAFETY_POLICY_FALL_ABNORMAL_STOP=true`（默认）；开关关闭时只发 `WARNING_ONLY`
+  - BLE 断连：仅当 `SAFETY_POLICY_BLE_DISCONNECT_WAVE_POLICY=BLOCKING_FAULT`（当前默认不是）
+  - 用户离台：仅当 `SAFETY_POLICY_USER_LEFT_RECOVERABLE_PAUSE=false`（当前默认不是）
+- 可恢复暂停（停波，进入 `IDLE`；`enterRecoverablePause()`）：
+  - 用户离台：律动中、离台保护开启且满足条件时（默认）；保护关闭只告警，不在律动中不动作（`decideUserLeftAction()`）
+  - BLE 断连：当前默认 `RECOVERABLE_PAUSE`；重连后清除，不自动恢复律动
+  - 恢复：离台暂停在 `runtime_ready=1` 且 `start_ready=1` 时清除
+- 测量不可用：只标记传感器不健康；默认 `SAFETY_POLICY_MEASUREMENT_UNAVAILABLE_STOPS_WAVE=false`，只告警不停波
+- `FAULT_STOP → ARMED/IDLE`（`maybeClearBlockingFault()`）：故障后至少 `FAULT_COOLDOWN_MS`（3000ms），且满足该故障的恢复条件（`recoveryConditionMet()`：离台需重新在台且就绪；摔倒需用户已离台；测量故障需传感器恢复），再持续 `CLEAR_CONFIRM_MS`（1000ms）后清除；由 `onWeightSample()`、`setRuntimeReady()` 或下一次 `requestStart()` 触发检查
+- 输出闸门：`setState()` 是唯一启停波形的地方，进入 `RUNNING` 调 `WaveControl::start()`，其他状态调 `stopSoft()`
+
+### 8.2 关键调用链路
+
+```text
+开始律动
+APP WAVE:SET + WAVE:START → BLE RX 回调入控制队列 → BleCtrl 校验会话
+→ CommandDecoder::decode → CommandBus → LegacyCommandAdapter → WaveCommandService
+→ SystemStateMachine::requestStart（开始门禁）→ setState(RUNNING) → WaveModule::start
+→ BleTx 回 ACK（拒绝时回 NACK:<原因>）
+
+停止律动
+APP WAVE:STOP → …同上… → WaveCommandService → SystemStateMachine::requestStop
+→ setState(ARMED 或 IDLE) → WaveModule::stopSoft → BleTx 回 ACK
+
+用户离台
+LaserTask 每样本 → DistanceStateChain 判定在台 → 不在台
+→ LaserStatePort::onUserOff → SystemStateMachine::onUserOff → decideUserLeftAction
+→ 默认：可恢复暂停 → requestStop → WaveModule::stopSoft
+
+疑似摔倒（详见固件安全行为“当前摔倒判定路径”）
+LaserTask → RhythmStateJudge 偏离超出并持续 → LaserModule::handleFallStopCandidate
+→ SystemStateMachine::decideFallSuspectedAction → applyFallSuspectedAction
+→ 默认：FAULT_STOP → WaveModule::stopSoft；摔倒保护关闭时只发 WARNING_ONLY
+
+BLE 断开
+BLE onDisconnect 回调 → 记录 sessionId/connId，投递控制队列 → BleCtrl 校验仍属当前会话
+→ BleLifecycleCoordinator::onBleDisconnect：
+   1. LaserModule::resetStreamSubscription（取消实时流订阅）
+   2. SystemStateMachine::onBleDisconnected → 默认可恢复暂停 → WaveModule::stopSoft
+   3. WaveModule::requestCue(DISCONNECT) → I2S_Audio 软停后播放断开提示音
+
+BLE 连接
+BLE onConnect 回调 → 投递控制队列 → BleCtrl 校验当前连接
+→ BleLifecycleCoordinator::onBleConnected：
+   1. LaserModule::resetStreamSubscription
+   2. WaveModule::resetCuesForNewSession → requestCue(CONNECT)
+   3. SystemStateMachine::onBleConnected（清除断连暂停，不自动恢复律动）
+```
+
+`AUDIO:CUE id=CONNECT` 仍是旧 APP 的兼容入口；固件按当前 `sessionId` 去重，重复请求返回 `DUPLICATE`，不重复发声。
+
+### 8.3 关键接口索引
+
+| 用途 | 接口 |
+|---|---|
+| 编解码 | `CommandDecoder::decode`、`EventEncoder::encode` / `encodeSnapshot`（`ProtocolCodec` 为无引用遗留封装，见第 10 节第 6 项） |
+| 命令分派 | `CommandBus::dispatch` → `LegacyCommandAdapter` → `services/*CommandService::handle` |
+| 事件 | `EventBus::publish` → `BleTransport::onEvent` |
+| 连接生命周期 | `BleLifecycleCoordinator::onBleConnected` / `onBleDisconnect` |
+| 状态机 | `requestStart` / `requestStop` / `onUserOff` / `setRuntimeReady` / `setStartReadiness` / `decideFallSuspectedAction` / `applyFallSuspectedAction` / `onBleConnected` / `onBleDisconnected` / `setSensorHealthy` / `snapshot` |
+| 输出 | `WaveControl::start` / `stopSoft`、`WaveModule::requestCue` |
+| 测量循环 | `LaserModule::taskLoop`、`handleFallStopCandidate` |
 
 ## 9. Demo APP 与固件功能区的对应【代码已证实】
 
@@ -314,16 +382,16 @@ Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`�
 
 ## 11. 专题文档（按功能区）
 
+三个文档入口各管一件事：[README](../README.md) 管目录导航和常用入口；[固件架构第 11 节](firmware_architecture.md) 管每个功能区有哪些文档；[维护与证据入口](05_release_ota/esp32_demo_release_maintenance.md) 管交付、验收与证据。本节只列各功能区的现行文档；历史与记录在 `archive/` 对应子目录。
+
 | 区 | 文档 |
 |---|---|
-| ① BLE 通信 | [BLE 初始化合同](01_ble_protocol/ble-init-contract.md)、[BLE 重构冻结清单](01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md) |
-| ② 协议 | [Demo APP 协议](06_demo_app/demo_app_protocol.md)、[SW APP 通讯语义](01_ble_protocol/esp32_app_communication_semantics.md)、[实时流订阅合同](01_ble_protocol/esp32_realtime_stream_subscription_contract.md) |
-| ④ 安全与状态 | [开始就绪合同](02_safety_state/start-readiness-contract.md)、[固件安全行为](02_safety_state/firmware_safety_behavior.md) |
-| ⑤ 律动输出 | [音频输出幅度设计](03_wave_output/audio_output_amplitude_design.md) |
-| ⑥⑦ 测量与判定 | [激光测量语义](04_measurement/laser_measurement_semantics.md)、[稳定体重定义](archive/04_measurement/stable_weight_definition.md)、[运动安全框架](02_safety_state/motion_safety_framework.md) |
-| ⑧ 校准与配置 | [校准边界](archive/04_measurement/esp32_calibration_boundary.md)、[型号兼容](06_demo_app/demo_model_compatibility.md) |
-| ⑨ OTA | [BLE OTA 合同](05_release_ota/esp32_ble_firmware_ota_contract.md) |
-| ⑩ 日志 | [日志策略](08_dev_test/firmware_log_policy.md) |
+| 总览 | [开发指南](00_overview/firmware_developer_guide.md)、[重构蓝图](00_overview/firmware_refactor_blueprint.md)（蓝图） |
+| ①② BLE 通信与协议 | [SW APP 通讯语义](01_ble_protocol/esp32_app_communication_semantics.md)、[实时流订阅合同](01_ble_protocol/esp32_realtime_stream_subscription_contract.md)（正式合同）、[BLE 初始化](01_ble_protocol/ble-init-contract.md)、[BLE 重构冻结清单](01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md)、[Demo APP 协议](06_demo_app/demo_app_protocol.md) |
+| ④ 安全与状态 | [开始就绪合同](02_safety_state/start-readiness-contract.md)、[固件安全行为](02_safety_state/firmware_safety_behavior.md)；研究线（蓝图，未接入 runtime）：[运动安全框架](02_safety_state/motion_safety_framework.md) |
+| ⑤ 律动输出 | [输出幅值设计](03_wave_output/audio_output_amplitude_design.md)、[连接提示音蓝图](03_wave_output/esp32连接提示音施工蓝图.md) |
+| ⑥⑦⑧ 测量、判定、校准 | [激光测量语义](04_measurement/laser_measurement_semantics.md)、[校准记录归属](04_measurement/calibration_recording_ownership.md)；施工蓝图见 `04_measurement/` |
+| ⑨ 发布与 OTA | [BLE OTA 合同](05_release_ota/esp32_ble_firmware_ota_contract.md)（正式合同）、[产品构建与工厂导出](05_release_ota/product_build_and_factory_export.md)、[维护与证据入口](05_release_ota/esp32_demo_release_maintenance.md) |
+| Demo APP | [Demo APP 协议](06_demo_app/demo_app_protocol.md)、[型号兼容](06_demo_app/demo_model_compatibility.md)、[校准指南](06_demo_app/demo_app_calibration_guide_zh.md)、[工程控制台](06_demo_app/demo_app_engineering_console.md) |
 | 硬件 | [硬件说明](07_hardware/hardware.md)、[引脚 profile](07_hardware/esp32s3_pin_profiles.md) |
-| 任务与线程细节 | [运行架构](00_overview/architecture_runtime.md) |
-| 构建与交付 | [产品构建与工厂导出](05_release_ota/product_build_and_factory_export.md)、[维护入口](05_release_ota/esp32_demo_release_maintenance.md) |
+| ⑩ 日志与开发测试 | [日志策略](08_dev_test/firmware_log_policy.md)、[CI 与测试清单](08_dev_test/devops.md) |

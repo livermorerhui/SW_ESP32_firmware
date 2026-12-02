@@ -348,9 +348,19 @@ Recommended sequence:
 6. land modular fall logic in firmware
 7. validate and refine with field data
 
+## 阅读顺序（2026-12-01 补充，M9）
+
+运动安全研究线目前分三份蓝图，均**未接入 runtime**；现行运行行为只看 [固件安全行为](firmware_safety_behavior.md)。
+
+1. 本文（框架）：目标、原则、分层和 Demo 采样落地。
+2. [检测器合同](motion_safety_detector_contract.md)：离台 / 摔倒检测器的输入、特征、仲裁与验证矩阵。
+3. [影子回放切口](motion_safety_shadow_replay_cut_plan.md)：离线回放与 C++ 影子运行时的实施和验收结果。
+
+研究记录（历史，不是 runtime 规则）：[阶段结论](../archive/02_safety_state/motion_safety_current_stage_conclusion.md)、[危险状态定义](../archive/02_safety_state/motion_safety_danger_state_definition.md)、[规则工作版 v03](../archive/02_safety_state/motion_safety_rule_working_version_v03.md)。早期摔倒判定说明见 [fall_detection_logic（已归档）](../archive/02_safety_state/fall_detection_logic.md)。
+
 ## Related Documents
 
-- `docs/02_safety_state/fall_detection_logic.md`
 - `docs/02_safety_state/firmware_safety_behavior.md`
+- `docs/archive/02_safety_state/fall_detection_logic.md`（历史）
 - `docs/archive/02_safety_state/task4_safety_contract.md`
 - `reports/design_motion_safety_framework/`

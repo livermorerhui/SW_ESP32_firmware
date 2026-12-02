@@ -1,6 +1,6 @@
 # SonicWave Runtime Architecture
 
-> 状态：当前参考｜任务、线程与状态转换细节；功能分区总览见 firmware_architecture.md｜核对：2026-12-01 按 main@dfa4379 复核 1.2 节与第 2 节，其余章节未逐条对照源码
+> 状态：历史｜原任务、线程与状态转换说明；内容已并入 firmware_architecture.md 第 5、6、8 节（2026-12-01，M9）｜核对：第 1.2 节与第 2 节曾按 main@dfa4379 复核；第 3 节调用链路在并入时按源码修正，本文未同步
 
 本文基于当前仓库源码（`src/`）提取真实运行结构，不使用假设模型。
 
@@ -51,7 +51,7 @@
 - `IDLE <-> ARMED`（`syncReadyState()`）
   - 无阻断故障、无可恢复暂停，且 `runtime_ready`（激光判定用户在台，`onUserOn()` 只置此位）与有效 `start_ready`（就绪证据、配置完整、保护策略准入，见 `effectiveStartReady()`）同时成立 → `ARMED`；否则 → `IDLE`
 - `IDLE/ARMED -> RUNNING`
-  - 条件：`requestStart()` 通过开始门禁：无阻断故障、型号/传感器配置完整、保护策略可用、就绪成立。拒绝时回 `NACK` 原因码，详见[开始就绪合同](../02_safety_state/start-readiness-contract.md)
+  - 条件：`requestStart()` 通过开始门禁：无阻断故障、型号/传感器配置完整、保护策略可用、就绪成立。拒绝时回 `NACK` 原因码，详见[开始就绪合同](../../02_safety_state/start-readiness-contract.md)
 - `RUNNING -> ARMED/IDLE`
   - 条件：`requestStop()`（手动停止、配置故障停止 `stopForConfigurationFault()`，或进入可恢复暂停时内部调用）；目标按 `canEnterArmedState()` 决定
 - `ANY -> FAULT_STOP`（`enterBlockingFault()`）

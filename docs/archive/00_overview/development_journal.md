@@ -424,7 +424,7 @@ Documentation notes:
 
 - updated `docs/archive/00_overview/project_status.md`
 - updated `docs/02_safety_state/motion_safety_framework.md`
-- updated `docs/02_safety_state/fall_detection_logic.md`
+- updated `docs/archive/02_safety_state/fall_detection_logic.md`
 - added the report pack under `reports/audit_motion_1c_leave_action_closure/`
 
 Verification:
@@ -596,7 +596,7 @@ Implementation notes:
 Documentation notes:
 
 - updated `docs/archive/00_overview/project_status.md`
-- updated `docs/02_safety_state/fall_detection_logic.md`
+- updated `docs/archive/02_safety_state/fall_detection_logic.md`
 - added `docs/02_safety_state/motion_safety_framework.md`
 - added the report pack under `reports/design_motion_safety_framework/`
 

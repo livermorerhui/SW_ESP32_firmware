@@ -1,6 +1,6 @@
 # SonicWave DevOps / CI-CD Guide
 
-> 状态：当前参考｜CI、夜间构建与测试｜核对：未逐条对照源码（2026-12-01 补标）
+> 状态：当前参考｜CI、夜间构建、BLE 自动化运行器与主机单元测试清单｜核对：2026-12-01 第 9、10 节对照 tools/ 复核，其余未逐条对照源码
 
 ## 1. Workflow 总览
 
@@ -91,3 +91,39 @@ Nightly 会上传：
 
 - 增加 SBOM/依赖漏洞扫描
 - 将 nightly 报告汇总为趋势面板
+
+## 9. BLE 自动化测试运行器（需真机）
+
+由原 `testing_automation.md` 并入（2026-12-01，M9，已对照 `tools/test_runner` 复核）。运行器通过 BLE 连接真实设备，依赖 `bleak`。
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r tools/test_runner/requirements.txt
+cp tools/test_runner/config/targets.example.yaml tools/test_runner/config/targets.yaml
+python3 tools/test_runner/run_tests.py --config tools/test_runner/config/targets.yaml --suite all
+```
+
+- `targets.yaml` 填写 `device_name`、`service_uuid`、`rx_char_uuid`、`tx_char_uuid`、`connect_timeout_s`、`reconnect_retry`、`notify_timeout_ms`、`optional_serial_port`（可选）；个人设备配置不要提交。
+- `--suite` 可选 `all`、`ble`、`wave`、`laser`、`safety`（用例在 `tools/test_runner/test_cases/`）。
+- 每次运行在 `tools/test_runner/reports/<时间戳>/` 生成 `results.md`、`raw_log.txt`、`session.json`。
+- `ci.yml` 用示例配置以 `--suite ble` 做一次无设备的运行器自检；`hw_integration.yml` 在自托管机器上以 `--suite safety` 连真机运行（第 6 节）。
+
+## 10. 主机单元测试清单（无需硬件）
+
+这些测试在电脑上直接编译生产源码（配假对象或桩），不烧录、不连设备。截至 2026-12-01，CI 只跑固件构建和 BLE 运行器自检，**这些主机单测尚未接入 CI**（进度表支线 S3）。
+
+| 命令 | 测什么 |
+|---|---|
+| `python3 tools/run_state_machine_unit_tests.py` | `SystemStateMachine`：开始门禁、就绪转换、离台/摔倒/断连/测量不可用的动作、故障恢复计时（单线程） |
+| `python3 tools/run_evaluator_unit_tests.py` | 纯判定组件、编解码、协议 golden frames、OTA 管理、身份标签等 |
+| `python3 tools/run_device_config_store_unit_tests.py` | 型号/传感器配置的 NVS 事务、迁移与断电切点 |
+| `python3 tools/run_laser_reader_unit_tests.py` | 统一测距 reader（485 / IIC）切换与读取 |
+| `python3 tools/run_firmware_log_policy_unit_tests.py` | 日志策略、诊断缓冲与 verbose 门控 |
+| `python3 tools/test_profile_empty_distance_store.py` | 按传感器画像保存的空载距离记录 |
+| `python3 tools/test_stage_b_stream_and_stop.py` | BLE 发送队列与停止流程（对生产方法配确定性假对象） |
+| `python3 tools/test_e8_legacy_bridge.py` | 旧机过桥维护镜像的 NVS 故障注入 |
+| `python3 tools/test_product_build_contract.py` | 产品构建凭据：旧镜像、缺失真实编译参数、失败构建 |
+| `python3 tools/test_release_build_contract.py` | 兼容发布构建边界 |
+| `python3 tools/test_esp32_demo_telemetry_calibration_audit.py` | Demo 遥测/校准日志审计脚本 |
+| `tools/test_bootchain_baseline_build_flags.py` | 回滚基线构建参数；依赖 PlatformIO 的 SCons，普通 Python 环境无法直接运行（支线 S9） |
+| `python3 tools/ble_contract_gap_audit.py` | 源码中的 BLE 命令/回包是否都登记在正式合同文档 |

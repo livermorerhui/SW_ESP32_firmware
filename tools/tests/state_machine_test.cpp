@@ -3,7 +3,7 @@
 // The production SystemStateMachine.cpp is compiled unchanged. WaveModule,
 // LaserModule and the BLE sink are replaced by fakes, and time is driven by
 // g_fakeNowMs. Expected values follow the current source and
-// docs/architecture_runtime.md §2; the default SAFETY_POLICY_* constants in
+// docs/firmware_architecture.md §8.1; the default SAFETY_POLICY_* constants in
 // src/config/GlobalConfig.h are assumed.
 
 #include <cstdarg>

@@ -263,7 +263,7 @@ CUE 的峰值目标使用 `MAX_AMPLITUDE=8826`，所以名义峰值与 WAVE 强�
 ### 包 4：验证、中文日志和长期文档（逻辑验证已完成）
 
 - 添加 parser/状态机/去重/顺序 focused tests。
-- 更新 `docs/archive/01_ble_protocol/protocol.md`、`docs/00_overview/architecture_runtime.md` 和幅度设计文档；只有代码和实测通过后才写入正式合同。
+- 更新 `docs/archive/01_ble_protocol/protocol.md`、`docs/archive/00_overview/architecture_runtime.md` 和幅度设计文档；只有代码和实测通过后才写入正式合同。
 - 形成 `reports/` 真机记录，记录 APP 日志、ESP32 日志、示波器读数和失败情况。
 
 ### 包 5：真机和硬件验收（待执行）
@@ -352,7 +352,7 @@ CUE 的峰值目标使用 `MAX_AMPLITUDE=8826`，所以名义峰值与 WAVE 强�
 - [BleTransport.cpp](../../src/transport/ble/BleTransport.cpp)：BLE 连接/断开事件投递路径。
 - [SystemStateMachine.cpp](../../src/core/SystemStateMachine.cpp)：WAVE 开始/停止和断开后的安全停波 owner。
 - [GlobalConfig.h](../../src/config/GlobalConfig.h)：I2S 端口、采样率、缓冲区和 WAVE 幅度限制。
-- [architecture_runtime.md](../00_overview/architecture_runtime.md)：`APP → BLE → 状态机 → WaveModule → I2S → PCM5102A` 运行链。
+- [architecture_runtime.md](../archive/00_overview/architecture_runtime.md)：`APP → BLE → 状态机 → WaveModule → I2S → PCM5102A` 运行链。
 - [esp32_plus_normal_delivery_freeze.md](../archive/05_release_ota/esp32_plus_normal_delivery_freeze.md)：APP 只有 `protocolReady=true` 才算连接完成。
 - [audio_output_amplitude_design.md](audio_output_amplitude_design.md)：`MAX_AMPLITUDE=8826` 和 0.8 Vpk 名义计算。
 - Android `SonicWaveSdkDeviceGateway.kt`：APP 侧 capability/snapshot 完成后才发布 `protocolReady`（位于同一工作区 `core-device-sonicwave`）。
