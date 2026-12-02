@@ -538,7 +538,7 @@ NVS施工建议：授权/额度更新写入非活动槽位，完成读回和完�
 
 ## 18. 文档同步事项
 
-`docs/00_overview/architecture_runtime.md` 当前有两处需要在后续文档施工中同步核实：
+`docs/archive/00_overview/architecture_runtime.md` 当前有两处需要在后续文档施工中同步核实：
 
 - 用户离位源码实际调用 `SystemStateMachine::onUserOff()`，不能写成 BLE 断连入口。
 - BLE 断连入口现在由 `BleLifecycleCoordinator`，不是旧的 `HubHandler`。

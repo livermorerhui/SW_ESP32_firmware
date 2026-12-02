@@ -47,7 +47,7 @@
 跨仓真相源：
 
 - 固件协议：`docs/archive/01_ble_protocol/protocol.md`
-- 固件运行结构：`docs/00_overview/architecture_runtime.md`
+- 固件运行结构：`docs/firmware_architecture.md`（第 5–8 节）
 - 固件与 APP 通讯语义：`docs/01_ble_protocol/esp32_app_communication_semantics.md`
 - 固件 start gate 合同：`docs/02_safety_state/start-readiness-contract.md`
 - SW 主仓 execution model 真相源：

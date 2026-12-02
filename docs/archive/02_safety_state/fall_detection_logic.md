@@ -1,6 +1,6 @@
 # Fall Detection Logic
 
-> 状态：待复核｜内容可能早于 2026-10 重构，引用前需对照源码与当前合同｜核对：未逐条对照源码（2026-12-01 补标）
+> 状态：历史｜早期摔倒判定说明；当前判定路径见 02_safety_state/firmware_safety_behavior.md“当前摔倒判定路径”｜核对：2026-12-01 对照源码确认已过时：文中“单帧体重变化率超过 FALL_DW_DT_SUSPECT_TH 即调用 onFallSuspected()”的路径已不存在，该常量与 onFallSuspected() 均无调用方
 
 ## Current Firmware Source of Truth
 

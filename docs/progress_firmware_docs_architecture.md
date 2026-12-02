@@ -23,7 +23,7 @@
 | M6 | 文档整理 | 各模块设计与并发模型 | 已完成 | `firmware_architecture.md` 第 5、6 节，main `641b5af` |
 | M7 | 架构评估 | 架构评价与 7 项调整建议 | 已完成 | `firmware_architecture.md` 第 10 节，main `641b5af` |
 | M8 | 文档整理 | `docs/system/` 按功能区分子目录，README 导航按功能区重排；同步修正 SW 仓引用 | 已完成 | 固件 `7e03d50`（随 `docs/firmware-docs-zone-layout` 合入 main）；SW main `d5d234b90`（50 个文件） |
-| M9 | 文档整理 | 合并同主题重复文档（架构 5 份、运动安全 6 份等），保留历史版本入口 | 下一步 | — |
+| M9 | 文档整理 | 合并同主题重复文档（架构 5 份、运动安全 6 份等），保留历史版本入口 | 进行中（待合并） | 固件分支 `docs/m9-merge-duplicates`；SW 同名分支 |
 | M10 | 测试 | 状态机单线程单元测试 | 已完成 | `tools/run_state_machine_unit_tests.py`，main `9d212a9`；23 场景 / 147 检查，5 个注入缺陷均被测出 |
 | M11 | 测试 | 状态机并发场景测试，验证 `BleCtrl` 与 `LaserTask` 交错调用的风险（第 10 节第 1 项） | 未开始 | — |
 
@@ -42,15 +42,15 @@
 |---|---|---|---|---|---|---|
 | S1 | 固件 1.1.5（Base 迁移、蓝牙型号修复）发布 | 集成分支 `integrate/1.1.5-model-repair` 已构建、单测通过；暂停，待真机验收 | P1 | 后续处理（单独一轮） | 是产品发布，需真机验收和跨仓发布流程，不宜混入文档主线；但它决定 S5f 目录调整能否开始 | |
 | S2 | 1.1.5 镜像 SHA（`06a4a5d6…`）与分支记录（`65bf87c0…`）不同，构建号相同 | 原因未查 | P1 | 随 S1 一起处理 | 发布验收要绑定实际镜像，原因不清会影响“同源构建”的可信度 | |
-| S3 | 主机单元测试接入 CI | CI 只跑固件构建 | P1 | 一并处理 | 成本低；保证 M10 及已有单测在每次提交都运行，防止回退 | |
+| S3 | 主机单元测试接入 CI | CI 只跑固件构建和 BLE 运行器自检 | P1 | 一并处理 | 成本低；保证 M10 及已有单测在每次提交都运行，防止回退 | |
 | S4 | Demo 校准页死代码清理分支 `fix/demo-calibration-dead-paths` | 未合并；与 main 无冲突，与 1.1.5 在 `DemoViewModel.kt` 冲突 | P2 | 后续处理，与 S1 一起定合并顺序 | 只影响 Demo APP；先后顺序决定谁来解决冲突 | |
 | S5a | 状态机并发保护（输入串行化或加锁） | 未施工；风险待 M11 验证 | P1 | 后续处理，视 M11 结论再定 | 影响安全裁决本身；M11 若测出交错问题，建议升为 P0 优先处理 | |
 | S5b | 拆分 `LaserModule`（测量 / 判定 / 配置运行时） | 未施工 | P2 | 后续处理 | 降低维护风险，但改动大，需完整回归 | |
 | S5c | 开始就绪写入收敛为单一出口 | 未施工 | P2 | 后续处理，可与 S5b 一起 | 13 处写入，漏复位会误判就绪 | |
-| S5d | `GlobalConfig.h` 按功能区拆分，安全策略单独成文件 | 未施工 | P3 | 后续处理 | 可读性和审查便利 | |
-| S5e | 命名与死代码：`LegacyCommandAdapter` 更名、删除 `ProtocolCodec` 与 `WaveModule::setEnable/setWave`、`HubAckBuilder.h` 归位 | 未施工 | P3 | 后续处理 | 降低误读；需同步主机测试里的引用 | |
+| S5d | `GlobalConfig.h` 按功能区拆分，安全策略单独成文件；`LaserModule.cpp` 中写死的距离模式安全带 / 危险带（CYD 0.10/0.30、J100 0.01/0.03）移入配置（M9 核对发现） | 未施工 | P3 | 后续处理 | 可读性和审查便利 | |
+| S5e | 命名与死代码：`LegacyCommandAdapter` 更名、删除 `ProtocolCodec` 与 `WaveModule::setEnable/setWave`、`HubAckBuilder.h` 归位；删除无用的 `FALL_DW_DT_SUSPECT_TH` 与 `SystemStateMachine::onFallSuspected()`（M9 核对发现） | 未施工 | P3 | 后续处理 | 降低误读；需同步主机测试里的引用 | |
 | S5f | `src/` 按功能区调整目录 | 未施工 | P2 | 后续处理，S1 定案后 | 与 1.1.5、授权分支大量冲突 | |
-| S6 | `LaserModule`、`BleTransport`、`WaveModule` 主机测试 | 未施工 | P2 | 后续处理，S5b 前补齐 | 拆分重构前需要安全网 | |
+| S6 | `LaserModule`、`BleTransport`、`WaveModule`、`RhythmStateJudge`（摔倒判定）主机测试 | 未施工 | P2 | 后续处理，S5b 前补齐 | 拆分重构前需要安全网 | |
 | S7 | 授权版固件分支 `codex/authorization-mvp-main-sync`、`codex/authorization-mvp-implementation` | 按 AGENTS 规则冻结 | P3 | 保持冻结 | 属于另一条产品线 | |
 | S8 | 清理已并入 main 的分支与工作树：`docs/ble-contract-gap-fill`（工作树 `.claude/worktrees/beautiful-sammet-2494c1`）、`claude/beautiful-sammet-2494c1` | 已确认均已并入 main | P3 | 随时可做 | 零风险清理 | |
 | S9 | `tools/test_bootchain_baseline_build_flags.py` 本机缺 SCons 无法运行 | main 上同样存在 | P3 | 后续处理 | 只影响本机能否跑这一项测试 | |
@@ -66,3 +66,4 @@
 - 2026-12-01：改为主线 / 支线结构；支线加优先级与建议；原 F1–F11 重编为 S1–S11，架构调整拆为 S5a–S5f。
 - 2026-12-01：M8 开始：90 份文档按功能区迁移，链接改写并校验。
 - 2026-12-01：M8 完成，两仓合并推送。
+- 2026-12-01：M9 开始：架构、摔倒、开始就绪、测试四组去重，5 份归档、1 份拆分；S5d、S5e、S6 补充核对发现。

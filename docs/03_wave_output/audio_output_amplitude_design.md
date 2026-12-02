@@ -42,7 +42,7 @@ TPA3255 功放
 振动平台
 ```
 
-项目文档中的正式数据链也是 `WaveModule -> DDS/LUT -> I2S DMA -> PCM5102A -> TPA3255 -> Platform`：[architecture_runtime.md](../00_overview/architecture_runtime.md#42-data-plane)。硬件拓扑说明见 [hardware.md](../07_hardware/hardware.md#4-音频链路)。
+项目文档中的正式数据链也是 `WaveModule -> DDS/LUT -> I2S DMA -> PCM5102A -> TPA3255 -> Platform`：[固件架构 §5.5](../firmware_architecture.md)。硬件拓扑说明见 [hardware.md](../07_hardware/hardware.md#4-音频链路)。
 
 ### 2.1 本文的测量点
 

@@ -8,11 +8,13 @@ Owner：ESP32 与 Demo APP 维护者。
 真相源：用户最终规则、当前 main、设备正式状态和配置持久化。
 证据源：下列源码/合同、SW 仓对应日志与发布凭据。
 
+> 三个文档入口各管一件事：[README](../../README.md) 管目录导航和常用入口；[固件架构第 11 节](../firmware_architecture.md) 管每个功能区有哪些文档；[维护与证据入口](esp32_demo_release_maintenance.md) 管交付、验收与证据。本页只负责交付与证据，不做全量文档导航。
+
 先看[跨仓维护总表](../../../SW/docs/system/firmware-release/esp32-demo-maintenance-entry.md)，再按任务进入本仓文件。总表负责当前剩余项；历史阶段报告不再担任当前状态入口。
 
 | 任务 | 本仓入口 |
 |---|---|
-| 了解重构与模块职责 | [重构蓝图](../00_overview/firmware_refactor_blueprint.md)、[运行架构](../00_overview/architecture_runtime.md)（任务/传输参考；其中旧状态转换条件以当前 ready 合同和源码为准） |
+| 了解重构与模块职责 | [重构蓝图](../00_overview/firmware_refactor_blueprint.md)、[固件架构](../firmware_architecture.md)（功能分区、模块设计、并发模型、状态转换） |
 | Demo 连接新旧设备、修改 Base/Plus、设置 Plus 参数 | [型号兼容施工蓝图与验收](../06_demo_app/demo_model_compatibility.md) |
 | 型号与开始就绪 | [自主判断施工蓝图](../02_safety_state/esp32_demo_start_ready_independent_judgment施工蓝图.md)、[开始就绪合同](../02_safety_state/start-readiness-contract.md) |
 | Demo 操作和实现 | [Demo README](../../tools/android_demo/README.md)、[工程控制台说明](../06_demo_app/demo_app_engineering_console.md) |

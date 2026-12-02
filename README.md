@@ -99,6 +99,8 @@ Disconnect note:
 
 “核对”说明这份文档是否、何时对照过源码。“未逐条对照源码”表示状态类别只按文档自述判断，内容本身未经核实。新增文档必须写这一行；改变类别时同步更新说明和核对。
 
+> 三个文档入口各管一件事：[README](README.md) 管目录导航和常用入口；[固件架构第 11 节](docs/firmware_architecture.md) 管每个功能区有哪些文档；[维护与证据入口](docs/05_release_ota/esp32_demo_release_maintenance.md) 管交付、验收与证据。
+
 ### 目录结构
 
 `docs/` 先按功能区分目录，再在目录内用状态行区分合同、参考和蓝图；历史与记录统一放在 `docs/archive/<功能区>/`，不参与日常查阅。
@@ -132,7 +134,7 @@ docs/
 | 改 BLE 命令、回包或事件 | [BLE 重构冻结清单](docs/01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md)、[通讯语义](docs/01_ble_protocol/esp32_app_communication_semantics.md)、[Demo APP 协议](docs/06_demo_app/demo_app_protocol.md) |
 | 改开始条件或保护逻辑 | [开始就绪合同](docs/02_safety_state/start-readiness-contract.md)、[固件安全行为](docs/02_safety_state/firmware_safety_behavior.md) |
 | 改引脚或接线 | [硬件说明](docs/07_hardware/hardware.md)、[引脚 profile](docs/07_hardware/esp32s3_pin_profiles.md) |
-| 开发入门、任务与线程细节 | [开发指南](docs/00_overview/firmware_developer_guide.md)、[运行架构](docs/00_overview/architecture_runtime.md) |
+| 开发入门、任务与线程细节 | [开发指南](docs/00_overview/firmware_developer_guide.md)、[固件架构第 5–8 节](docs/firmware_architecture.md) |
 
 每个功能区的完整文档清单见[固件架构第 11 节](docs/firmware_architecture.md)；历史文档在 `docs/archive/` 对应子目录中。
 
@@ -148,7 +150,7 @@ docs/
 
 - [公司固件发布交接](docs/05_release_ota/product_build_and_factory_export.md#公司固件发布交接)
 - [GitHub CI、夜间构建与测试](docs/08_dev_test/devops.md)
-- 自动化测试工具说明：[`docs/08_dev_test/testing_automation.md`](docs/08_dev_test/testing_automation.md)
+- BLE 自动化运行器与主机单元测试清单：[`docs/08_dev_test/devops.md`](docs/08_dev_test/devops.md) 第 9、10 节
 
 ## Roadmap
 

@@ -1,6 +1,6 @@
 # SonicWave Testing Automation Guide
 
-> 状态：待复核｜内容可能早于 2026-10 重构，引用前需对照源码与当前合同｜核对：未逐条对照源码（2026-12-01 补标）
+> 状态：历史｜BLE 自动化测试运行器用法；已并入 08_dev_test/devops.md 第 9 节（2026-12-01，M9）｜核对：并入时对照 tools/test_runner 复核
 
 ## 1. 依赖安装
 
