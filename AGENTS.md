@@ -98,7 +98,7 @@
   - 关闭实时流只影响 BLE `EVT:STREAM` 上行，不得被解释为停止 MAX485 测量、baseline、稳定体重或 safety 判断
 - Git 分支、worktree、发布来源和清理统一遵守 SW 仓 [Git 分支与 Worktree 管理规则](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/Git分支与Worktree管理规则.md)；本机入口是相邻 SW 仓 `docs/system/Git分支与Worktree管理规则.md`。
   - 开工先核仓库根、全部相关 worktree、分支/HEAD、staged/未暂存/未跟踪和主线关系；清理时追加 ignored 资产。main 同步不能代替工作树干净，文件名不能证明会话归属。
-  - 当前主工程默认保持 main；有并行修改时，从最新 origin/main 在 `/Volumes/MACminiSSD/SW_ESP3_Firmware_worktrees/<主题>` 建短期独立分支/工作树。禁止在他人脏目录盲目 switch、pull、stash 或 reset，也不强制重复检出同一分支。
+  - 当前主工程默认保持 main；有并行修改时，从最新 origin/main 在 `/Users/sonicwave/dev/SW_ESP32_firmware_worktrees/<主题>`（Mac Studio 开发机；Mac mini 只负责部署）建短期独立分支/工作树。禁止在他人脏目录盲目 switch、pull、stash 或 reset，也不强制重复检出同一分支。
   - 一个分支一个主题；跨仓任务使用同一主题后缀。本轮文件白名单、归属未知和其他任务修改分开核对，禁止混合暂存。
   - 完成必要实现、对应验证和文档后按主题提交。用户明确的仓库/主题合并推送授权持续有效，不重复要求固定“验收口令”；其他仓库、未审查业务包和生产发布不自动扩展授权。
   - 验证按实际范围和用户分工选择：文档包做差异、索引和链接检查；固件代码包按影响运行 focused gate，产品环境为 `esp32s3_unified`。不为纯 Git/文档治理机械构建或烧录。
