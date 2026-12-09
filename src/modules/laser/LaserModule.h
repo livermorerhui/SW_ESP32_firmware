@@ -107,7 +107,58 @@ public:
 
 private:
   static void taskThunk(void* arg);
+  // LaserTask loop state carried between iterations.
+  struct LoopState {
+    uint32_t lastReadMs = 0;
+    uint32_t lastStateEvalMs = 0;
+    uint32_t nextReadEligibleAtMs = 0;
+    uint32_t readerEpoch = 0;
+    bool diagBannerPrinted = false;
+  };
+  // One accepted distance sample as it moves through one iteration.
+  struct SampleContext {
+    uint32_t now = 0;
+    float distance = NAN;
+    float weight = NAN;
+    bool weightValid = false;
+    bool distanceStateEnabled = false;
+    TopState readAttemptTopState = TopState::IDLE;
+    TopState topStateAfterEvaluation = TopState::IDLE;
+  };
   void taskLoop();
+  uint32_t loopDelayMs(const LoopState& loop) const;
+  void runLoopIteration(LoopState& loop);
+  void publishPendingParams();
+  bool readDue(const LoopState& loop, uint32_t now) const;
+  void handleNoLaserConfigured(LoopState& loop, uint32_t now);
+  void observeProbeAfterRead(
+      uint32_t now,
+      bool transportOk,
+      const MeasurementReadResult& readResult,
+      TopState readAttemptTopState);
+  bool readValidDistance(
+      LoopState& loop,
+      uint32_t& now,
+      MeasurementReadResult& readResult,
+      TopState& readAttemptTopState);
+  void handleReadTransportFailure(
+      LoopState& loop,
+      const MeasurementReadResult& readResult,
+      uint32_t now,
+      TopState readAttemptTopState);
+  void handleInvalidDistanceRead(
+      const MeasurementReadResult& readResult,
+      uint32_t now,
+      TopState readAttemptTopState);
+  void acceptValidSample(const MeasurementReadResult& readResult, uint32_t now);
+  void handleNonFiniteDistance(
+      const MeasurementReadResult& readResult,
+      uint32_t now,
+      TopState readAttemptTopState);
+  void applySampleToPresence(const MeasurementReadResult& readResult, SampleContext& sample);
+  bool evaluateStableAndRhythm(SampleContext& sample);
+  void releaseAfterConfirmedLeave(const SampleContext& sample);
+  void logDistanceChange(const SampleContext& sample);
   void noteDistanceValidity(
       bool valid,
       uint16_t rawRegister,
