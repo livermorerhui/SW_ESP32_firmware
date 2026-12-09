@@ -138,6 +138,10 @@ private:
   static bool isCriticalEvent(EventType type);
 
   void controlTaskLoop();
+  void handleControlIdleTick(uint32_t nowMs);
+  void handleConnectedEvent(const ControlMsg& msg);
+  void handleDisconnectedEvent(const ControlMsg& msg);
+  void handleCommandLine(const ControlMsg& msg);
   void otaTaskLoop();
   void txTaskLoop();
   void logAdvertisingAction(const char* action, const char* reason) const;
