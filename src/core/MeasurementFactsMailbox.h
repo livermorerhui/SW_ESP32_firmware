@@ -36,8 +36,9 @@ struct MeasurementFactsSnapshot {
 // superseded values; the producer never waits for the consumer beyond the
 // state machine lock. publish() takes the state machine lock, so a single
 // state machine method never mixes facts from two publications. The getters
-// read without locking and must be called with that lock held; the state
-// machine is the only reader and always holds it.
+// read without locking and must be called with that lock held: the state
+// machine always holds it, and the boot-time wait in main.cpp takes it before
+// copying latest().
 //
 // Lock order is unchanged: the laser configuration lock may be held while
 // publish() takes the state machine lock, never the reverse.

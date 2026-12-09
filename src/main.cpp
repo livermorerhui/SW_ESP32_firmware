@@ -45,17 +45,24 @@ static void configureHumanSerialLog() {
   esp_log_level_set("phy_init", ESP_LOG_WARN);
 }
 
+// LaserTask is already running here, so read its facts from the mailbox under
+// the state machine lock like every other reader.
+static MeasurementFactsSnapshot publishedMeasurementFacts() {
+  const StateMachineLock::Guard guard(g_fsm.entryLock());
+  return g_measurementFacts.latest();
+}
+
 static MeasurementHealthState waitForMeasurementStartupResolved() {
   const uint32_t startedAt = millis();
-  MeasurementHealthState health = g_laser.measurementHealth();
-  while (!g_laser.measurementStartupResolved() &&
+  MeasurementHealthState health = publishedMeasurementFacts().measurementHealth;
+  while (!publishedMeasurementFacts().measurementStartupResolved &&
       millis() - startedAt < BLE_STARTUP_MEASUREMENT_READY_WAIT_MS) {
     delay(BLE_STARTUP_MEASUREMENT_READY_POLL_MS);
-    health = g_laser.measurementHealth();
+    health = publishedMeasurementFacts().measurementHealth;
   }
   SW_VERBOSE_SERIAL_PRINTF(
       "[BLE_STARTUP_GATE] result=%s health=%s wait_ms=%lu timeout_ms=%lu\n",
-      g_laser.measurementStartupResolved() ? "resolved" : "timeout",
+      publishedMeasurementFacts().measurementStartupResolved ? "resolved" : "timeout",
       measurementHealthStateName(health),
       static_cast<unsigned long>(millis() - startedAt),
       static_cast<unsigned long>(BLE_STARTUP_MEASUREMENT_READY_WAIT_MS));
