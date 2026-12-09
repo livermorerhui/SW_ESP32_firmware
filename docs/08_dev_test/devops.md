@@ -116,6 +116,8 @@ python3 tools/test_runner/run_tests.py --config tools/test_runner/config/targets
 |---|---|
 | `python3 tools/run_state_machine_unit_tests.py` | `SystemStateMachine`：开始门禁、就绪转换、离台/摔倒/断连/测量不可用的动作、故障恢复计时（单线程） |
 | `python3 tools/run_state_machine_concurrency_tests.py` | 状态机并发：交错注入（模拟遇锁阻塞）与 ThreadSanitizer 双线程压测；R2 加锁后应通过（固件架构 §6.5） |
+| `python3 tools/run_measurement_facts_mailbox_tests.py` | 测量事实信箱：往返、读取时判样本时效、发布等状态机锁、双线程不混读（含 ThreadSanitizer）；固件架构 §6.6 |
+| `python3 tools/test_archived_model_readers.py` | 1.1.5 修复型号后，原版 1.1.2–1.1.4 读取器仍读到正确型号 |
 | `python3 tools/run_command_decoder_unit_tests.py` | 全部 BLE 命令的解析结果与错误文案（特征测试，含旧 F/I/E 回退的已知怪癖） |
 | `python3 tools/run_rhythm_state_judge_unit_tests.py` | 律动判定：危险带停波、异常未恢复转危险、摔倒候选确认与排除 |
 | `python3 tools/run_evaluator_unit_tests.py` | 纯判定组件、编解码、协议 golden frames、OTA 管理、身份标签等 |
