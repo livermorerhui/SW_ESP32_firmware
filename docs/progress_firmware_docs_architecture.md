@@ -116,14 +116,18 @@
 | — | 重新登录、切网络、连服务器 | 不需要；本轮不采服务器日志 |
 | — | 设备 | Plus（J100 485 激光）一台。有 Base 的话，加测组 0、1、2、6 |
 
-**采集**：使用 SW 仓现成的 `scripts/device_test_capture.sh`，不自写采集器。在 Mac mini 的 SW 仓目录执行，下面用 `<SW仓>` 代替该路径（Mac mini 上的实际路径**待核实**）。
+**采集**：使用 SW 仓现成的 `scripts/device_test_capture.sh`，不自写采集器。在 Mac mini 的 SW 仓目录执行，下面用 `<SW仓>` 代替该路径（Mac mini 上的实际路径**待核实**）。开始前先在 SW 仓 `git pull`，拿到最新的采集脚本；并关闭 VS Code 的 PlatformIO Monitor 和其他串口终端，否则脚本会因为串口被占用而拒绝开始。
+
+先确认手机和 ESP32 串口都只认到一个：
 
 ```bash
 cd <SW仓> && scripts/device_test_capture.sh devices
 ```
 
+开始采集。`--esp32-mode` 必须用 `auto`：脚本会拒绝 `platformio`，那个模式只供人工看 Monitor，不做自动采集。
+
 ```bash
-cd <SW仓> && scripts/device_test_capture.sh start --profile esp32_plus_normal --app-package com.sonicwave.demo --esp32-mode platformio --scenario refactor_round2
+cd <SW仓> && scripts/device_test_capture.sh start --profile esp32_plus_normal --app-package com.sonicwave.demo --esp32-mode auto --scenario refactor_round2
 ```
 
 每组开始前打一个标记：
@@ -139,6 +143,14 @@ cd <SW仓> && scripts/device_test_capture.sh stop --result observe --summary "�
 ```
 
 组 12 测 SW APP 时，先 stop，再去掉 `--app-package` 重新 start（默认即 SW APP 包名）。
+
+**把日志交给 AI 复核**：采集结果在 Mac mini 的 `<SW仓>/.artifacts/device-test-captures/` 下，每轮一个目录。AI 在 Mac Studio 上，读不到 Mac mini 的文件，需要人工传过来：
+
+```bash
+cd <SW仓>/.artifacts/device-test-captures && ls -t | head -2
+```
+
+把列出的本轮目录（测了 SW APP 的话是两个）压缩，用 AirDrop 发到 Mac Studio 的“下载”文件夹，然后告诉 AI 文件名。
 
 **测试组**（用户操作并凭体感判断；AI 之后复核日志）
 
