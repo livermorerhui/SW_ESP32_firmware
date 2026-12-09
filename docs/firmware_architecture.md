@@ -1,6 +1,6 @@
 # SonicWave ESP32 固件架构：功能分区与模块
 
-> 状态：当前参考｜固件功能分区、各模块设计、并发模型、状态转换与调用链路总入口，含 Demo APP 对应关系｜核对：2026-12-01 按 main@b7a61d2 逐文件核对；第 5、6 节与第 10 节按 main@4beda74 核对；第 8 节（由运行架构并入）按 main@14070cf 核对并修正；第 6.4 节为 M11 并发测试结论
+> 状态：当前参考｜固件功能分区、各模块设计、并发模型、状态转换与调用链路总入口，含 Demo APP 对应关系｜核对：2026-12-01 按 main@b7a61d2 逐文件核对；第 5、6 节与第 10 节按 main@4beda74 核对；第 8 节（由运行架构并入）按 main@14070cf 核对并修正；第 6.4 节为 M11 并发测试结论；第 5、6、10 节随第二轮重构（分支 `refactor/complete-refactor-round2`，R2–R6）更新；1.1.5 合入与 R7（`LaserModule` 拆分、事实信箱、开始就绪单一出口）后再次更新第 4–7、10 节
 
 > 本文回答五件事：固件分成哪几个功能区、每个区由哪些源码模块组成、每个模块怎么设计、任务之间怎么并发、Demo APP 在调试中用到哪些区。
 > 协议字段细节、开始就绪规则、OTA 合同等不在本文重复，见文末“专题文档”。
@@ -89,11 +89,10 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | `core/CommandDecoder` | 文本命令 → `Command`（命令全集见 `CommandBus.h` 的 `CmdType`） |
 | `core/EventEncoder` | `Event` → `EVT:*` / `SNAPSHOT` 文本 |
 | `core/ProtocolSupport`、`ProtocolBoundary` | 查询类命令识别（如 `SNAPSHOT?`）、编解码统一入口 |
-| `HubAckBuilder.h` | `ACK:*` / `NACK:*` 文本构造 |
+| `services/CommandAckBuilder.h` | `ACK:*` / `NACK:*` 文本构造 |
 | `core/CommandBus`、`core/EventBus` | 命令分发、事件发布（当前单 sink = BLE） |
-| `core/ProtocolCodec` | **遗留**：当前无其他源码引用，待确认后删除 |
 
-### ③ 命令服务区（`LegacyCommandAdapter` 按命令类型只分派一次）
+### ③ 命令服务区（`CommandDispatcher` 按命令类型只分派一次）
 | 服务 | 命令 | 调用的区 |
 |---|---|---|
 | `WaveCommandService` | `WAVE:SET/START/STOP`、`AUDIO:CUE`、旧 F/I/E | ④ → ⑤ |
@@ -151,13 +150,25 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 `core/FirmwareDiagnostics*`（任务 `DiagnosticLog`）、`core/FirmwareLogPolicy`、`core/HumanReadableLog`、`core/VerboseSerial`、`core/LogMarkers`。
 
 ### 参数配置（横向）
-`config/GlobalConfig.h`（引脚、阈值、超时、UUID）、`config/LaserPhase2Config.h`（在台/稳定/零点阈值）、`config/RhythmStateConfig.h`（律动判定参数）。
+`config/GlobalConfig.h`（引脚、音频、测量与流参数，并包含下面两个文件）、`config/SafetyPolicyConfig.h`（故障冷却、离台/摔倒/断连/测量不可用策略）、`config/BleConfig.h`（GATT UUID、OTA 默认值）、`config/LaserPhase2Config.h`（在台/稳定/零点阈值）、`config/RhythmStateConfig.h`（律动判定参数）。
 
 ### 统筹者：`LaserModule`
 `LaserModule`（任务 `LaserTask`）把 ⑥⑦⑧ 串起来：读样本 → 判定 → 通过 `LaserStatePort` 把在台、就绪、故障告诉 ④ → 发布事件。
-它同时实现 `MeasurementFacts`（供 ④ 查询）和 `IDeviceConfigOwner`（供 ③ 写配置）。
+它实现 `IDeviceConfigOwner`（供 ③ 写配置），并把测量事实发布到 `core/MeasurementFactsMailbox`，④ 只从信箱读取（第 6.6 节）。
 
-## 5. 各模块设计【代码已证实，main@4beda74】
+2026-12-09（R7）起，`LaserModule` 仍是一个类，但定义按功能区分成五个文件，数据按所属运行时访问（不再有引用别名成员）：
+
+| 文件 | 内容 | 主要数据 |
+|---|---|---|
+| `LaserModule.cpp` | 生命周期、事实发布、`LaserTask` 循环（`taskLoop` → `runLoopIteration` 及各步骤） | `LoopState`、`SampleContext` |
+| `LaserModuleConfiguration.cpp` | 型号/传感器配置、校准模型、空载距离的命令与存储 | `configurationRuntime` |
+| `LaserModuleMeasurement.cpp` | 测量健康、测量平面、实时流 | `measurementRuntime` |
+| `LaserModuleStability.cpp` | 零点、稳定与在台判断、开始就绪合同 | `stabilityRuntime`、`runtimeZeroRuntime` |
+| `LaserModuleDecision.cpp` | 律动日志、摔倒候选、基线核验、运行摘要 | `decisionRuntime` |
+
+共享常量与工具（采样新鲜度时限、`ScopedSemaphore` 等）在私有头 `LaserModuleInternal.h`。
+
+## 5. 各模块设计【代码已证实，main@4beda74；R7 改动处按 `refactor/complete-refactor-round2` 更新】
 
 本节说明每个功能区内部怎么工作：运行在哪个任务、数据怎么流、状态存在哪里、靠什么保证正确。任务和锁的全局关系见第 6 节。
 
@@ -180,13 +191,13 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 |---|---|
 | 上行格式 | 每条消息一行文本，`\n` 结尾；APP 端按行重组 |
 | 解码 | `CommandDecoder::decode()` 把一行解析成统一的 `Command` 结构（`CmdType` + 各命令族载荷）。精确匹配的查询命令放在旧 `F/I/E` 子串解析之前，避免 `DEVICE:GET_CONFIG` 中的 `E:` 被误判 |
-| 编码 | `EventEncoder::encode/encodeSnapshot` 生成 `EVT:*` 与 `SNAPSHOT`；`HubAckBuilder.h` 生成 `ACK:*`/`NACK:*` |
+| 编码 | `EventEncoder::encode/encodeSnapshot` 生成 `EVT:*` 与 `SNAPSHOT`；`services/CommandAckBuilder.h` 生成 `ACK:*`/`NACK:*` |
 | 兼容 | 旧 `F/I/E`、`SCALE:*`、旧 ACK 形态在协议层保留，含义不得在固件侧单独改变（见 BLE 冻结清单） |
 | 合同检查 | `tools/ble_contract_gap_audit.py` 比对源码里的命令/回包与正式合同文档 |
 
 ### 5.3 ③ 命令服务：按命令族拆分，只调公开接口
 
-每个服务实现 `handles(type)` 与 `handle(command, outAck)`，由 `LegacyCommandAdapter` 对每条命令只分派一次（名字沿用历史，实际是主分派器）。服务持有状态机、`LaserModule`、`WaveModule` 的指针，只调用它们的公开接口，回包文本统一由 `HubAckBuilder` 构造。服务全部运行在 `BleCtrl` 任务里。
+每个服务实现 `handles(type)` 与 `handle(command, outAck)`，由 `CommandDispatcher`（R7 前名为 `LegacyCommandAdapter`）对每条命令只分派一次。服务持有状态机、`LaserModule`、`WaveModule` 的指针，只调用它们的公开接口，回包文本统一由 `CommandAckBuilder` 构造。服务全部运行在 `BleCtrl` 任务里。
 
 ### 5.4 ④ 安全与状态裁决：一个 Owner，三类原因
 
@@ -195,7 +206,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | 状态 | 顶层 `IDLE/ARMED/RUNNING/FAULT_STOP`；另有阻断故障、可恢复暂停、仅告警三个原因字段。转换条件见第 8.1 节 |
 | 输入 | 测量侧经 `LaserStatePort`（在台、就绪、离台、摔倒、传感器健康、体重样本）；命令侧经公开方法（开始、停止、保护开关、运动采样）；连接侧经 `BleLifecycleCoordinator` |
 | 输出闸门 | `requestStart()` 是开始律动的唯一入口；`setState()` 是唯一调用 `WaveControl::start/stopSoft` 的地方 |
-| 策略 | 离台、断连、摔倒、测量不可用的处理方式是 `GlobalConfig.h` 中的编译期常量（`SAFETY_POLICY_*`）；离台/摔倒的具体决策委托给 `RuntimeProtectionPolicy`、`SafetyActionContractEvaluator` 两个纯函数类 |
+| 策略 | 离台、断连、摔倒、测量不可用的处理方式是 `config/SafetyPolicyConfig.h` 中的编译期常量（`SAFETY_POLICY_*`）；离台/摔倒的具体决策委托给 `RuntimeProtectionPolicy`、`SafetyActionContractEvaluator` 两个纯函数类 |
 | 恢复 | 阻断故障至少冷却 `FAULT_COOLDOWN_MS`（3000ms），再连续满足恢复条件 `CLEAR_CONFIRM_MS`（1000ms） |
 | 对外 | `snapshot()` 生成 `PlatformSnapshot`；状态、故障、安全、停止事件经 `EventBus` 发布 |
 
@@ -209,7 +220,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | 交接 | 外部只写目标值（相位增量、强度、运行请求），用 `portMUX` 临界区和 `volatile` 交给音频任务，不在音频任务里等锁 |
 | 提示音 | 连接/断开提示音在同一任务里合成，按 BLE 会话去重；律动输出时拒绝提示音，`isOutputActive()` 只表示律动 |
 | 数据链 | `WaveModule → DDS/LUT → I2S DMA → PCM5102A → TPA3255 → 平台` |
-| 约束 | 只有状态机调用 `start/stopSoft`；`setEnable/setWave` 是旧兼容接口，当前无调用方 |
+| 约束 | 只有状态机调用 `start/stopSoft`；`setEnable` 为私有，只由 `start/stopSoft` 调用（`setWave` 已删除） |
 
 ### 5.6 ⑥⑦⑧ 测量、判定、存储：`LaserTask` 单循环流水线
 
@@ -230,7 +241,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 
 `DiagnosticLog` 任务使用静态分配的栈和缓冲（优先级 1，不绑核），业务任务只把日志放进缓冲，不等待串口。`FirmwareLogPolicy` 按类别限频；`GlobalConfig.h` 的诊断 profile（0 普通中文、1 全部详细、2 波形、3 测量、4 BLE、5 OTA）决定输出范围。规则见[日志策略](08_dev_test/firmware_log_policy.md)。
 
-## 6. 并发模型【代码已证实；风险已由主机测试确认】
+## 6. 并发模型【代码已证实；状态机并发问题已由 R2 修复，主机测试通过】
 
 ### 6.1 任务一览
 
@@ -251,8 +262,8 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | 波形目标参数 | 状态机（在 `BleCtrl` 或 `LaserTask` 中） | `I2S_Audio` | `portMUX` 临界区 + `volatile` ✅ |
 | 激光配置、传感器 reader | `BleCtrl`（配置/校准命令） | `LaserTask` | `profileTransitionMutex` ✅；reader 另有读写锁 |
 | BLE 发送队列 | 所有发布事件的任务 | `BleTx` | FreeRTOS 队列 ✅ |
-| **状态机内部字段** | `BleCtrl` 与 `LaserTask` | 两者 + `BleOta` | **无锁** ⚠️ |
-| **`LaserModule` 对外事实**（`isUserPresent`、`baselineReady`、`laserAvailable` 等） | `LaserTask` | 状态机在 `BleCtrl` 中读取 | **无锁** ⚠️ |
+| 状态机内部字段 | `BleCtrl` 与 `LaserTask` | 两者 + `BleOta` | 递归互斥锁 `StateMachineLock`，每个公开方法持有 ✅（R2） |
+| 测量事实（`isUserPresent`、`baselineReady`、`laserAvailable` 等） | `LaserTask`；配置命令期间的 `BleCtrl` | 状态机（两个任务） | `MeasurementFactsMailbox`：一次发布一整组，发布时持状态机锁 ✅（R7，第 6.6 节） |
 
 ### 6.3 已识别的风险【已由 6.4 测试确认】
 
@@ -269,7 +280,49 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
    - 其余 11 组场景（离台/摔倒/测量不可用/配置故障 与 开始、停止、保护开关）全部与某种先后顺序一致。所有交错中**没有出现“非 RUNNING 却在输出”或“暂停/故障期间被放行开始”**。
 3. **未覆盖：** 两条普通语句之间的抢占、`BleCtrl` 因等待而让出 CPU 的情况、真机时序。问题 A 只在“刚站稳”这一刻收到开始命令时出现，窗口很窄。
 
-结论：并发问题真实存在，目前测到的后果是对外状态不一致（APP 以为已开始、实际已停；或暂停原因错），没有测到物理安全方向的失效。修复方案仍是第 10 节第 1 项：状态机输入统一进一个队列，或给公开方法加互斥锁。
+结论：并发问题真实存在，目前测到的后果是对外状态不一致（APP 以为已开始、实际已停；或暂停原因错），没有测到物理安全方向的失效。
+
+### 6.5 修复（2026-12-09，R2）【代码已证实；主机测试通过；待真机验证】
+
+- `SystemStateMachine` 每个公开方法持有同一把 FreeRTOS 递归互斥锁（`src/core/StateMachineLock.h`，静态分配，`begin()` 时创建）。选锁而不选队列：队列会改变 `requestStart()` 同步返回原因码的行为，牵连 ACK 时序。
+- 递归的原因：公开方法互相调用（如 `requestStart` 调 `snapshot`），且状态机发布 `SNAPSHOT` 事件时 BLE 在同一任务里同步回读 `snapshot()`。
+- 锁顺序（防死锁）：可以先持 `LaserModule` 的 `profileTransitionMutex` 再取状态机锁，反过来不行。状态机持锁期间只调用无锁的 `MeasurementFacts` 读取、`WaveControl`（短临界区）和事件发布（BLE 入队最多等 10 ms），都不取激光配置锁。
+- 验证：`run_state_machine_concurrency_tests.py` 的交错测试改为模拟“高优先级任务遇锁阻塞、释放后立即运行”，135 种交错 0 个异常；ThreadSanitizer 双线程压测 0 个报告；单线程单测 147/147。
+- 交错测试的局限（独立审查，2026-12-09）：加锁后，所有协作者调用都发生在锁内，交错测试实际上只会走到“先 `LaserTask` 后 `BleCtrl`”这一种串行顺序。它能发现“某个方法漏了锁”，但不再探索真正的交错；跨多次调用的序列也不在它的覆盖范围内。审查据此找出“摔倒判定与执行分两次调用，中间可插入开关命令”，已合并为一次调用，并新增“保护关闭时摔倒 vs 打开保护”场景。
+- 未覆盖：真机上的锁等待时长与任务栈余量，需统一真机测试确认。
+
+### 6.6 测量事实信箱（2026-12-09，R7）【代码已证实；主机测试通过；待真机验证】
+
+R2 之后剩下的缺口：状态机在 `BleCtrl` 里读 `LaserModule` 的多个事实时，`LaserTask` 可能正改到一半，读到的组合在任何时刻都不曾同时成立。
+
+- 边界：`core/MeasurementFactsMailbox.h`。状态机只从信箱读事实；`LaserModule` 不再实现 `MeasurementFacts`，避免绕过信箱接线。
+- 发布时机：每轮 `LaserTask` 结束（含所有提前结束的分支，此时仍持配置锁）；每次调用状态机之前（`syncedStatePort()`，状态机看到的就是本任务正在依据的值）；每个持配置锁的方法结束时（`FactsPublishOnExit`）。
+- 策略：只保留最新一组，不排队，不阻塞发布方（除取状态机锁外）。发布时持状态机锁，所以一次状态机调用不会混读两次发布。`laserAvailable()` 的样本时效在读取时按发布的时限判断，与原实现一致。
+- 锁顺序不变：可先持配置锁再取状态机锁；状态机持锁时只读信箱，不取配置锁。
+- 与原行为的差别：`BleCtrl` 发起的状态机调用（开始、快照、断连）看到的是最近一次发布，最多晚一轮 `LaserTask`（20–250 ms），而原来是正在被改写的字段；`LaserTask` 发起的调用前先发布，与原来一致。
+- 开始就绪：9 处写入统一经 `LaserModule::writeStartReadiness()`，`[START_READY]` 日志与原来一致（原来不打日志的 2 处仍不打）。
+- 验证：`run_measurement_facts_mailbox_tests.py`（往返、读取时判时效、发布等锁、双线程 20 万次读取不混读，含 ThreadSanitizer；去掉锁的变异版本测出 138861 次混读）。`LaserModule` 本身不在主机上编译，所以“先发布再调用状态机”由源码门禁 `test_laser_facts_publish_gate.py` 检查：可变的 `LaserStatePort` 方法只能经 `syncedStatePort()` 调用；每处配置锁后紧跟 `FactsPublishOnExit`；植入违规时该脚本会失败。
+- 配置切换开始时（`configTransitionActive=true`）立即发布一次，读方在写 NVS 期间看到“配置无效”，与改信箱前一致（独立审查发现，2026-12-09 补）。
+
+### 6.7 跨任务边界一览（蓝图完成标准第 6 条）【代码已证实，2026-12-09】
+
+| 边界 | 机制 | 发送方是否等待 | 满或冲突时 |
+|---|---|---|---|
+| BLE 写回调（Arduino BLE 库） → `BleCtrl`（命令行） | `controlQueue`，深 8 | 不等待 | 回 `NACK:BUSY`；若发送队列也满，记 `rx_busy_nack` 发送失败 |
+| BLE 连接回调 → `BleCtrl` | 同上 | 不等待 | 记生命周期入队失败日志 |
+| BLE 断连回调 → `BleCtrl` | 同上，插到队首 | 不等待 | 丢弃最旧消息后再插入，断连优先（`disconnect_priority_recovered`） |
+| BLE OTA 写 → `BleOta` | `otaQueue`，深 8 | 不等待 | 数据包：OTA 以 `RX_QUEUE_FULL` 失败；控制包：记日志丢弃 |
+| 任意任务 → `BleTx`（ACK / NACK / 事件） | `txControlQueue`，深 64 | 最多 10 ms | 丢弃并计数（`[BLE TX] queue=control overflow=1`） |
+| `LaserTask` → `BleTx`（`EVT:STREAM`） | `txStreamQueue`，深 1 | 不等待 | 覆盖，只保留最新一帧 |
+| 事件总线 | 同步调用，无自身队列 | 在发布方任务执行 | 最终落入上面两条发送队列 |
+| 状态机 → `I2S_Audio`（波形目标、提示音） | `portMUX` 临界区，最新值 | 短自旋 | 覆盖 |
+| `BleCtrl` ↔ `LaserTask`（激光配置、读取器） | `profileTransitionMutex` | 无超时；`LaserTask` 不跨 `vTaskDelay` 持锁 | 配置命令等当前一轮测量结束 |
+| 任意任务 → 状态机 | `StateMachineLock` 递归互斥锁 | 无超时 | 每次调用整体执行（第 6.5 节）。跨多次调用的序列不是原子的；需要原子的“摔倒判定 + 执行”已合并为一次调用 `handleFallSuspected()` |
+| `LaserTask` / `BleCtrl` → 状态机（测量事实） | `MeasurementFactsMailbox`，最新值 | 只等状态机锁 | 覆盖（第 6.6 节）；启动等待也从这里读 |
+| `BleCtrl` → `LaserTask`（实时流订阅 `streamEnabled`、`streamRateHz`、`lastStreamPublishedAtMs`） | 字段直接读写，前两个为 `volatile`，无锁 | 不等待 | 最新值覆盖；开关与频率之间不保证同一时刻，最多影响一帧 `EVT:STREAM` 的节奏；不影响测量与安全判断 |
+| `I2S_Audio` → 其他任务（`WaveModule::isOutputActive()` 读 `run_state`） | 单个 `volatile bool` | 不等待 | 最新值；只用于“是否正在输出”的判断，例如配置命令拒绝 |
+| 启动时主任务读 `LaserModule` 配置（`main.cpp` 选广播名） | 直接读字段 | 不等待 | 此时 BLE 尚未启动，配置只会被 BLE 配置命令改写，所以没有并发写入方 |
+| 任意任务 → `DiagnosticLog` | 环形队列 + 关键事件预留 | 不等待 | 普通 / 关键事件分别丢弃计数（`[诊断状态] normal_dropped / critical_dropped`） |
 
 事件发布是同步的：`EventBus::publish()` 在发布方任务里直接调用 `BleTransport::onEvent()` 编码并入队，`SNAPSHOT` 类事件还会在发布方任务中读取状态机快照。
 
@@ -277,8 +330,8 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 
 1. 串口与诊断日志
 2. `SystemStateMachine.begin` → 回滚确认（新镜像可启动性不依赖传感器）
-3. `WaveModule.begin` → `LaserModule.begin` → 状态机挂接测量事实 → 启动 `LaserTask`
-4. 命令总线挂接 `LegacyCommandAdapter`；BLE 挂接断连协调器和快照源
+3. `WaveModule.begin` → `LaserModule.begin` → 信箱绑定状态机锁 → `LaserModule` 挂接信箱并首次发布 → 状态机挂接信箱 → 启动 `LaserTask`
+4. 命令总线挂接 `CommandDispatcher`；BLE 挂接断连协调器和快照源
 5. 等待测量启动结果，按型号确定广播名
 6. `BleTransport.begin` → 事件总线接到 BLE（启动期样本由 `SNAPSHOT` 补齐）
 
@@ -310,7 +363,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 ```text
 开始律动
 APP WAVE:SET + WAVE:START → BLE RX 回调入控制队列 → BleCtrl 校验会话
-→ CommandDecoder::decode → CommandBus → LegacyCommandAdapter → WaveCommandService
+→ CommandDecoder::decode → CommandBus → CommandDispatcher → WaveCommandService
 → SystemStateMachine::requestStart（开始门禁）→ setState(RUNNING) → WaveModule::start
 → BleTx 回 ACK（拒绝时回 NACK:<原因>）
 
@@ -349,8 +402,8 @@ BLE onConnect 回调 → 投递控制队列 → BleCtrl 校验当前连接
 
 | 用途 | 接口 |
 |---|---|
-| 编解码 | `CommandDecoder::decode`、`EventEncoder::encode` / `encodeSnapshot`（`ProtocolCodec` 为无引用遗留封装，见第 10 节第 6 项） |
-| 命令分派 | `CommandBus::dispatch` → `LegacyCommandAdapter` → `services/*CommandService::handle` |
+| 编解码 | `CommandDecoder::decode`、`EventEncoder::encode` / `encodeSnapshot` |
+| 命令分派 | `CommandBus::dispatch` → `CommandDispatcher` → `services/*CommandService::handle` |
 | 事件 | `EventBus::publish` → `BleTransport::onEvent` |
 | 连接生命周期 | `BleLifecycleCoordinator::onBleConnected` / `onBleDisconnect` |
 | 状态机 | `requestStart` / `requestStop` / `onUserOff` / `setRuntimeReady` / `setStartReadiness` / `decideFallSuspectedAction` / `applyFallSuspectedAction` / `onBleConnected` / `onBleDisconnected` / `setSensorHealthy` / `snapshot` |
@@ -381,13 +434,13 @@ Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`�
 
 | # | 差距 | 现状（代码已证实） | 建议 |
 |---|---|---|---|
-| 1 | 状态机无并发保护（**已测出问题**） | `SystemStateMachine` 内无锁，被 `BleCtrl`（优先级 3）和 `LaserTask`（优先级 2）同时调用；M11 测试确认数据竞争，并测出“开始被悄悄撤销”“暂停原因被覆盖”两类不一致，见第 6.4 节 | 把状态机输入统一进一个队列，或给公开方法加互斥锁；`LaserModule` 对外事实改为加锁快照；修复后 `run_state_machine_concurrency_tests.py` 应通过 |
-| 2 | `LaserModule` 过大 | `LaserModule.cpp` 3315 行，定义约 114 个成员函数，横跨 ⑥⑦⑧，并直接打开 NVS | 拆出“测量运行时”“判定运行时”“配置运行时”，`LaserModule` 只做调度 |
-| 3 | 核心状态机单测（**已补单线程与并发检测**） | 2026-12-01 新增 `python3 tools/run_state_machine_unit_tests.py`：原样编译 `SystemStateMachine.cpp`，23 个场景、147 项检查，覆盖开始门禁、离台/摔倒/断连/测量不可用、降级路径、故障恢复计时、“只有 RUNNING 才输出”不变式；5 个人为注入的缺陷均被测出。仍未覆盖：多任务并发、真机时序；`LaserModule`、`BleTransport`、`WaveModule` 仍无主机测试 | 并发检测见第 6.4 节；修复第 1 项后用同一测试验证 |
-| 4 | 开始就绪写入点分散 | `LaserModule.cpp` 内 13 处 `setStartReadiness` | 收敛为一个就绪事实出口，④ 仍是最终裁决 |
-| 5 | 配置集中在一个文件 | `GlobalConfig.h` 240 行，混放引脚、阈值、UUID、安全策略 | 按功能区拆分，安全策略单独成文件 |
-| 6 | 命名与死代码 | `LegacyCommandAdapter` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；`HubAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
-| 7 | 目录不反映分区 | ⑥⑦⑧ 的 30 多个文件都在 `modules/laser/`；`core/` 混放协议、裁决、诊断、接口 | 分到 `modules/measurement/`、`judgement/`、`storage/` 与 `core/` 子目录；等 1.1.5 分支去留确定后再做 |
+| 1 | 状态机并发保护（**已修复，R2；待真机冒烟**） | 修复前：`SystemStateMachine` 内无锁，被 `BleCtrl`（优先级 3）和 `LaserTask`（优先级 2）同时调用；M11 测出“开始被悄悄撤销”“暂停原因被覆盖”。现状：每个公开方法持递归锁，测量事实经信箱读取（第 6.5、6.6 节） | 已按“给公开方法加锁”实施；输入队列方案未采用，因为会改变 `requestStart()` 同步返回原因码的 ACK 时序 |
+| 2 | `LaserModule` 过大（**部分完成，R7**：按功能区拆为五个文件、去掉 43 个引用别名、`taskLoop` 拆为按步骤命名的方法；仍是一个类） | main 上 `LaserModule.cpp` 3315 行；合入 1.1.5 后约 2840 行，横跨 ⑥⑦⑧，并直接打开 NVS | 拆出“测量运行时”“判定运行时”“配置运行时”，`LaserModule` 只做调度 |
+| 3 | 核心状态机单测（**已补单线程与并发检测**） | 2026-12-01 新增 `python3 tools/run_state_machine_unit_tests.py`：原样编译 `SystemStateMachine.cpp`，23 个场景、147 项检查，覆盖开始门禁、离台/摔倒/断连/测量不可用、降级路径、故障恢复计时、“只有 RUNNING 才输出”不变式；5 个人为注入的缺陷均被测出。2026-12-09 补充：并发检测已通过（第 6.5 节）；新增命令解析特征测试与 `RhythmStateJudge` 测试；全部主机测试经 `tools/run_host_tests.py` 接入 CI。仍未覆盖：真机时序；`LaserModule`、`BleTransport`、`WaveModule` 仍无主机测试 | 原计划在 `LaserModule` 拆分前补齐其主机测试；R7 实际未补（S6 仍未完成），改用逐行比对与独立审查确认行为不变。再拆成多个类前必须补齐 |
+| 4 | 开始就绪写入点分散（**已完成，R7**：统一经 `writeStartReadiness()`） | 1.1.5 合入后剩 9 处 `setStartReadiness` | 收敛为一个就绪事实出口，④ 仍是最终裁决 |
+| 5 | 配置集中在一个文件（**部分完成，R3 + R7**：安全策略与 BLE 标识已拆出；距离模式各带阈值移入 `RhythmStateConfig.h`；测量阈值仍在 `GlobalConfig.h`） | 原 `GlobalConfig.h` 240 行，混放引脚、阈值、UUID、安全策略；现 192 行。CYD 距离链预设仍写在 `LaserModuleConfiguration.cpp`（`configureDistanceStateChain`） | 按功能区拆分，安全策略单独成文件 |
+| 6 | 命名与死代码（**已完成，R3 + R7**：已删 `ProtocolCodec`、`setWave`、状态机三个空壳方法；`LegacyCommandAdapter` 更名 `CommandDispatcher`；`HubAckBuilder.h` 移到 `services/CommandAckBuilder.h`） | 原 `LegacyCommandAdapter` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；原 `HubAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
+| 7 | 目录不反映分区 | ⑥⑦⑧ 的 30 多个文件都在 `modules/laser/`；`core/` 混放协议、裁决、诊断、接口 | 分到 `modules/measurement/`、`judgement/`、`storage/` 与 `core/` 子目录；1.1.5 已合入；目录调整（S5f）不在第二轮范围，单独排期 |
 
 第 2–7 项属于内部重构：不改 BLE 命令、回包字段、事件含义，按 [BLE 重构冻结清单](01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md) 审计后分批施工，每批用 `esp32s3_unified` 构建和主机单测验证。
 

@@ -77,3 +77,21 @@ struct RhythmStateJudgeParams {
   RhythmStateBaselineParams baseline{};
   RhythmStateAdvisoryParams advisory{};
 };
+
+// Distance-mode bands, in runtime distance units, per sensor backend.
+// LaserTask copies one of these into RhythmStateJudgeInput when distance state
+// is enabled. CYD values are a provisional observation preset; protected CYD
+// starts stay blocked pending labelled data.
+struct RhythmDistanceBands {
+  float safeBand;
+  float dangerBand;
+  float advisoryBand;
+  float nearDangerBand;
+  float fallRateThreshold;
+  float minimumCumulativeDrop;
+};
+
+constexpr RhythmDistanceBands kRhythmDistanceBandsCyd3s1612{
+    0.10f, 0.30f, 0.20f, 0.25f, 0.30f, 0.30f};
+constexpr RhythmDistanceBands kRhythmDistanceBandsJ100{
+    0.01f, 0.03f, 0.02f, 0.025f, 0.10f, 0.10f};

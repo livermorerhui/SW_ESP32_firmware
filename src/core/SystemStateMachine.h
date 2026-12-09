@@ -7,13 +7,19 @@
 #include "LaserStatePort.h"
 #include "RuntimeProtectionPolicy.h"
 #include "SafetyActionContractEvaluator.h"
+#include "StateMachineLock.h"
 #include "config/GlobalConfig.h"
 
+// Thread safety: every public method takes lock_ (recursive). BleCtrl and
+// LaserTask may call any of them concurrently.
 class SystemStateMachine : public PlatformSnapshotOwner, public LaserStatePort {
 public:
   void begin(EventBus* eb, WaveControl* waveControl);
   void attachMeasurementFacts(const MeasurementFacts* measurementFacts);
-  static const SystemStateMachine* activeInstance();
+  // The lock that serialises every public method. Exposed only so
+  // MeasurementFactsMailbox::publish() can exclude a running state machine
+  // method; see StateMachineLock.h for the lock order.
+  StateMachineLock& entryLock() { return lock_; }
 
   TopState state() const override;
   bool isFaultLocked() const;
@@ -23,12 +29,9 @@ public:
   SafetySignalKind currentSafetyEffect() const;
   PlatformSnapshot snapshot() const override;
 
-  void onUserOn();
   void onUserOff() override;
   void onBleConnected();
   void onBleDisconnected();
-  void onFallSuspected();
-  void onSensorErr();
   void setFallStopEnabled(bool enabled);
   bool fallStopEnabled() const override;
   const char* fallStopModeName() const;
@@ -37,6 +40,7 @@ public:
   const char* leaveStopModeName() const;
   FallStopActionDecision decideFallSuspectedAction() const override;
   void applyFallSuspectedAction(const FallStopActionDecision& decision) override;
+  FallStopActionDecision handleFallSuspected(VerificationStopSource source) override;
   void setMotionSamplingMode(bool enabled);
   bool motionSamplingModeEnabled() const;
   void setDegradedStartAuthorized(bool enabled);
@@ -137,5 +141,6 @@ private:
   VerificationStopSource last_stop_source = VerificationStopSource::NONE;
   SafetySignalKind last_stop_safety_effect = SafetySignalKind::NONE;
 
-  static SystemStateMachine* active_instance;
+  // Every public method holds this lock; see StateMachineLock.h.
+  mutable StateMachineLock lock_;
 };

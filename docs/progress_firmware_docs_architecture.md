@@ -1,6 +1,6 @@
 # 固件仓主线任务与支线任务进度表
 
-> 状态：当前参考｜本轮主线（固件架构梳理、文档整理、架构评估、测试）与支线任务的进度和优先级｜核对：2026-12-01 按本地分支与 main@f79dd05 核对
+> 状态：当前参考｜本轮主线（固件架构梳理、文档整理、架构评估、测试）与支线任务的进度和优先级｜核对：2026-12-01 按本地分支与 main@f79dd05 核对；第二轮主线与支线状态 2026-12-09 按 `refactor/complete-refactor-round2` 更新
 
 ## 使用规则
 
@@ -29,6 +29,159 @@
 
 主线完成标准：M8、M9 完成后，文档可按功能区查找且无重复入口；M11 完成后，并发风险有测试结论（存在或不存在），据此决定是否把 S5 提为优先处理。
 
+## 第二轮主线：完整重构收尾
+
+**用户已定目标（2026-12-09）**：本轮达到[重构蓝图](00_overview/firmware_refactor_blueprint.md)第 10 节“完整重构完成标准”。AI 自动施工到可统一测试，用户最后统一做真机测试。
+
+**范围**：不改 BLE 外部合同（命令字、回包、`EVT:*`、`SNAPSHOT` 字段与含义），按 [BLE 重构冻结清单](01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md) 只做内部改动。2026-12-09 用户决定先把 1.1.5 合入本分支再做 R7（合并 `3a26e64`），统一测试一并覆盖 1.1.5；1.1.5 的正式发布、签名和分发（S1/S2）仍不在本轮。不含：授权开发（蓝图阶段 10）、授权分支（S7）、`src/` 目录调整（S5f）。
+
+**分支**：`refactor/complete-refactor-round2`，工作树 `/Users/sonicwave/dev/SW_ESP32_firmware_worktrees/complete-refactor-round2`，基于 main `3174668`。按蓝图第 11 节，真机统一测试通过前不合入 main。
+
+**基线**：`esp32s3_unified` 构建通过，RAM 49780 B（15.2%），Flash 1038169 B（15.8%）；5 套主机单测通过；并发检测报数据竞争（M11 结论）。
+
+| # | 任务 | 对应完成标准 / 支线 | 验收方法 | 状态 |
+|---|---|---|---|---|
+| R1 | 全部主机单测接入 CI | 标准 8；S3 | CI 新增 host-tests 任务；本地逐个运行通过 | 已完成 `6dfb6a9`（GitHub 上未实跑） |
+| R2 | 状态机并发保护：公开方法统一持有递归互斥锁；锁顺序 `profileTransitionMutex → 状态机锁`，状态机持锁期间不得取激光配置锁 | 标准 6；S5a | `run_state_machine_concurrency_tests.py` 两部分均无问题；单线程单测仍 147/147 | 已完成 `38e165a`；待真机验证 |
+| R3 | 死代码与命名：删 `ProtocolCodec`（核实无引用后）、`WaveModule::setWave`、`onFallSuspected`、`FALL_DW_DT_SUSPECT_TH`；`GlobalConfig.h` 拆出安全策略文件；距离安全带/危险带常量移入配置 | 标准 1–3；S5d、S5e | 构建通过；`git grep` 无残留引用；数值逐项对照不变 | 已完成 `9c550ac`；距离带常量随 R7a `bebd337` 完成 |
+| R4 | 补主机测试：`CommandDecoder` 全命令 golden、`RhythmStateJudge` | 标准 8；S6 | 新测试接入 CI | 已完成 `4c548cf`（77 + 70 项；合入 1.1.5 后解析测试为 87 项；审查后律动测试补正式 J100/CYD 阈值，为 101 项） |
+| R5 | 超长函数拆分：`WaveModule::audioTask`、`BleTransport::controlTaskLoop` | 可维护性 | 构建通过；独立逐路径比对；行为由真机统一测试确认 | 已完成：`audioTask` `9072aee`（独立审查无行为差异）；`controlTaskLoop` 随 R7b `ce91a87` |
+| R6 | 项目源码开启 `-Wall -Wextra` 并清零告警 | 代码质量 | 构建无项目源码告警 | 已完成 `3285fde`（原本即零告警，改为 `-Werror` 防回退） |
+| R7 | 合入 1.1.5 后：命名与归位（R7a）、`controlTaskLoop` 拆分（R7b）、测量事实信箱与开始就绪单一出口（R7c）、`LaserModule` 去别名 / 拆 `taskLoop` / 按功能区分文件（R7d） | 标准 2、5、6；S5b、S5c、S5d、S5e | 每步构建三个产品环境 + 全部主机测试；独立审查 | 已完成：合并 `3a26e64`，R7a `bebd337`，R7b `ce91a87`，R7c `ed917b0`，R7d `f1f2cec` `eab01e3` `f795aa1`，启动等待读信箱 `5aa2e2c`；待真机验证 |
+| R8 | 文档更新、产品构建、真机测试矩阵与日志采集脚本 | 标准 7、8 | 交付测试清单；用户统一真机测试后复核日志 | 进行中：文档与测试清单已完成，待真机统一测试 |
+
+### 蓝图第 10 节完成标准对照（2026-12-09）
+
+| # | 标准 | 现状 | 依据 |
+|---|---|---|---|
+| 1 | `main.cpp` 只负责初始化和依赖组装 | 代码已证实 | `loop()` 只有 `delay(20)`；其余为装配、启动等待、广播名选择 |
+| 2 | `HubHandler` 退化为旧协议兼容适配器 | 代码已证实 | `CommandDispatcher` 只按命令类型分派；旧 F/I/E 兼容在 `WaveCommandService` |
+| 3 | 协议解码、编码和兼容实现分离 | 代码已证实 | `CommandDecoder` / `EventEncoder` / `services/CommandAckBuilder.h`；旧格式怪癖由特征测试锁定 |
+| 4 | `SystemStateMachine` 是唯一启停和安全 Owner | 代码已证实；主机测试通过 | 公开方法持锁（R2）；`LaserModule` 只经 `LaserStatePort` 上报，配置故障停波也经状态机 |
+| 5 | `LaserModule` 不直接控制 Wave，不持有不必要的具体依赖 | 代码已证实 | 只持 `WaveObservation`（只读）、`LaserStatePort`、事实信箱、`EventBus`（发布事件） |
+| 6 | 所有跨任务边界都有队列、阻塞和丢失策略 | 代码已证实（独立审查后补全） | [固件架构 §6.7](firmware_architecture.md) 逐条列出。首版漏列实时流订阅、`isOutputActive()`、启动时读配置三处，已补，并写明为什么无锁可接受 |
+| 7 | 旧 APP 全部核心功能与重构前一致 | **待真机验证** | 下方统一测试清单（Demo 组 0–8、10–11、13–16；SW APP 组 12）；无改动前日志对照，组 8 只能凭体感 |
+| 8 | 编译、主机测试、目标板测试、烧录测试和 OTA 回滚证据齐全 | 编译与主机测试已完成；目标板、烧录**待真机验证**；OTA 回滚**未安排** | OTA 需 SW APP 与后端固件包，单独排期 |
+| 9 | 授权模块尚未加入旧功能路径 | 代码已证实 | 授权分支保持冻结（S7） |
+
+结论：第 1–6、9 条已在代码层面达到；第 7、8 条要靠统一真机测试和单独安排的 OTA 回滚测试。全部通过前，不能称为“完整重构完成”。
+
+### 独立审查（2026-12-09）
+
+两个独立代理分别审查了代码与文档。代码评为 B：没有发现行为回归或死锁，但完成度说法多于代码证据，关键不变式缺测试。处理结果：
+
+| 发现 | 处理 |
+|---|---|
+| 摔倒“判定”与“执行”分两次调用，中间可插入开关命令，导致漏停一次（原有问题，R2 未覆盖） | 新增 `handleFallSuspected()` 一次完成；单测 + 并发场景 |
+| “调用状态机前先发布事实”没有测试 | 新增源码门禁 `test_laser_facts_publish_gate.py`，含植入违规自检 |
+| `laserAvailable` 条件手抄两份 | 抽出 `laserAvailableIgnoringAge()` 共用 |
+| 配置写入期间信箱仍显示配置有效 | 切换开始即发布 |
+| 跨任务边界表漏三处 | 已补（架构 §6.7） |
+| J100 阈值两处定义；CYD 阈值无测试 | 只保留 `RhythmStateConfig.h` 一份；测试改用正式阈值，补 CYD |
+| 无用 `getWeightKg()`、`getDeviceConfig()`、`latestWeightKg`；OTA 分区检查放在共用头 | 已删除；移到唯一使用处 |
+| 交错测试加锁后只剩一种顺序 | 写入架构 §6.5 局限说明 |
+| `LaserModule` 拆分主要是挪代码 | 如实记录：仍是一个类、共享全部私有字段，收益主要在 `taskLoop` 拆步骤 |
+| 未处理 | `StateMachineLock::Guard` 未创建时静默不加锁（主机测试依赖此行为，改断言要先改测试）；`LaserModule` 事实读取函数仍公开（配置命令服务在用） |
+| GitHub CI 首跑（草稿 PR #1）：主机测试在 Linux gcc 下 7 项编译失败，Mac 上全部通过 | `strlcpy` 与 glibc 2.38 冲突、桩对象未使用告警、缺 `<cstdint>`、浅克隆缺历史提交，均已修；Lint 新增的 3 处为本轮文档所致，已修，其余 62 处为 main 原有 |
+
+### R7 未做与原因
+- 命令解析“按字段匹配”重写：旧命令用子串匹配，存在已记录的怪癖（如 `XE:1` 被当作旧版 F/I/E）。改写会改变畸形或旧格式输入的回包，违反 BLE 外部合同冻结；现状已由 87 项特征测试锁定。如要改，应作为协议变更与 APP 一起联调。
+- `LaserModule` 拆成独立的类：本轮做到了按功能区分文件、按运行时访问数据，但仍是一个类。再拆需要先给 `LaserModule` 补主机测试，单独排期。
+- `src/` 目录调整（S5f）：不在本轮范围。
+
+## 第二轮真机统一测试清单（R8）
+
+**进入真机验证阶段。** 真机测试在 **Mac mini** 上做，本机（Mac Studio）只改代码。分支 `refactor/complete-refactor-round2` 已推到远端。
+
+本轮重构不改 BLE 合同。合入的 1.1.5 新增了型号读取与修复命令：`DEVICE:INFO?`、`DEVICE:MODEL?`、`DEVICE:SET_MODEL`、`DEVICE:RESET_MODEL`。
+
+### 真机测试能证明什么、不能证明什么
+- **能证明**：拆分后的波形、测量、蓝牙控制循环在真实时序下正常；1.1.5 型号迁移与修复可用；没有看门狗或 panic 重启。
+- **不能证明**：R2 修掉的两个并发问题。手工操作打不中那几毫秒的窗口，而且 Demo 在设备就绪前不让点开始。这两个问题由主机并发测试覆盖：135 种交错、ThreadSanitizer。下面的组 3、5 只作冒烟测试。
+- **不能证明**：设备拒绝改型号（`NOT_IDLE`）这条固件路径。Demo 在律动中会把型号按钮置灰，命令根本发不出去；这条路径真机无法触发，**未覆盖**。
+
+### 前置条件（全部在 Mac mini 上）
+
+| 顺序 | 项 | 是否需要 |
+|---|---|---|
+| 1 | 拉取代码 | **需要**：在 Mac mini 的固件仓 `git fetch` 后检出 `refactor/complete-refactor-round2`。如有并行修改，按 Git 规则另开工作树 |
+| 2 | 烧录前记录 | **需要**：用当前 Demo 读一次型号页，或截图，记下板上现在的固件版本和型号。组 0 要对比 |
+| 3 | 烧录 ESP32 | **需要**：在该检出目录执行 `pio run -e esp32s3_unified -t upload`。**先烧录，再开始采集**：采集脚本会独占串口 |
+| 4 | 重装 Demo APP | **需要**：在 Mac mini 上用 Android Studio 打开同一检出目录下的 `tools/android_demo`，Run 到工作人员手机。1.1.5 型号修复页面在这个版本里 |
+| 5 | 手机连接 | **需要**：手机用 USB 接到 Mac mini，`adb devices` 能看到。采集脚本从这里抓 APP 日志 |
+| 6 | 清 APP 数据 | 一般**不需要**。例外：如果手机上的 Demo 是另一台电脑装的，签名会不同，Android Studio 会要求先卸载。卸载会清掉 Demo 的本地数据；设备里的配置不受影响 |
+| — | SW APP | 不需要重装（组 12 使用现有版本） |
+| — | 重启手机 | 不需要 |
+| — | 重启 ESP32 | 不需要，烧录后会自动重启。组 0、10 里的“断电重启”是测试步骤 |
+| — | 重新登录、切网络、连服务器 | 不需要；本轮不采服务器日志 |
+| — | 设备 | Plus（J100 485 激光）一台。有 Base 的话，加测组 0、1、2、6 |
+
+**采集**：使用 SW 仓现成的 `scripts/device_test_capture.sh`，不自写采集器。在 Mac mini 的 SW 仓目录执行，下面用 `<SW仓>` 代替该路径（Mac mini 上的实际路径**待核实**）。开始前先在 SW 仓 `git pull`，拿到最新的采集脚本；并关闭 VS Code 的 PlatformIO Monitor 和其他串口终端，否则脚本会因为串口被占用而拒绝开始。
+
+先确认手机和 ESP32 串口都只认到一个：
+
+```bash
+cd <SW仓> && scripts/device_test_capture.sh devices
+```
+
+开始采集。`--esp32-mode` 必须用 `auto`：脚本会拒绝 `platformio`，那个模式只供人工看 Monitor，不做自动采集。
+
+```bash
+cd <SW仓> && scripts/device_test_capture.sh start --profile esp32_plus_normal --app-package com.sonicwave.demo --esp32-mode auto --scenario refactor_round2
+```
+
+每组开始前打一个标记：
+
+```bash
+cd <SW仓> && scripts/device_test_capture.sh mark --note "组1 开始"
+```
+
+全部结束后停止采集：
+
+```bash
+cd <SW仓> && scripts/device_test_capture.sh stop --result observe --summary "第二轮重构统一测试"
+```
+
+组 12 测 SW APP 时，先 stop，再去掉 `--app-package` 重新 start（默认即 SW APP 包名）。
+
+**把日志交给 AI 复核**：采集结果在 Mac mini 的 `<SW仓>/.artifacts/device-test-captures/` 下，每轮一个目录。AI 在 Mac Studio 上，读不到 Mac mini 的文件，需要人工传过来：
+
+```bash
+cd <SW仓>/.artifacts/device-test-captures && ls -t | head -2
+```
+
+把列出的本轮目录（测了 SW APP 的话是两个）压缩，用 AirDrop 发到 Mac Studio 的“下载”文件夹，然后告诉 AI 文件名。
+
+**测试组**（用户操作并凭体感判断；AI 之后复核日志）
+
+| 组 | 操作 | 预期（操作者能看到或听到的） | 覆盖 |
+|---|---|---|---|
+| 0 | 烧录后首次启动，新 Demo 连接，打开型号页读取 | 显示固件 1.1.5；与烧录前记录比，原来是 Base 的板仍为 Base。原来在 1.1.4 上配成 Plus 的测试板，可能显示需要确认（**待核实**）；这时按实物确认 Plus + J100，回读一致后再做后续各组 | 1.1.5 迁移、启动时首次发布测量事实 |
+| 1 | Demo 连接；断开；再连接，重复 3 次 | 每次连接和断开都有提示音；蓝牙名称为 `SonicWave_Plus` | 提示音、连接生命周期、蓝牙控制循环拆分 |
+| 2 | 站上平台，站稳后点开始；30 秒内调频率和强度；点停止 | 站稳后开始按钮才可用；逐渐起振；调参平滑；停止时逐渐停下，无爆音 | 波形任务拆分、开始门禁 |
+| 3 | 刚站稳时立即点开始（重复 5 次） | 每次要么开始后持续输出，要么按钮不可用；不出现“APP 显示已开始但设备没有律动” | 冒烟；并发由主机测试覆盖 |
+| 4 | 律动中下平台 | 停止律动（可恢复暂停）；重新站稳后可再开始 | 离台保护、测量事实信箱 |
+| 5 | 律动中下平台的同时关闭手机蓝牙 | 停止律动；重连后 APP 显示的暂停原因合理，可再开始 | 冒烟；并发由主机测试覆盖 |
+| 6 | 律动中分别关闭、打开离台保护和摔倒保护开关；之后断连再重连 | 开关操作成功；断连即停止律动 | 保护命令、断连语义 |
+| 7 | 型号页读配置、记录空载距离；体重校准页清零、采点；采样页开关运动采样 | 每项操作 APP 都提示成功，回读值与刚设置的一致；设备不重启 | 命令解析、配置链路、配置路径栈余量 |
+| 8 | 律动中做大幅动作（单脚、下蹲），不下平台 | 不频繁误停。没有采集过改动前的对照，只能凭操作者对现有固件的体感比较 | 律动判定 |
+| 10 | 型号页“重置设备型号” → 回读 → 断电重启并重连 → 按实物设回 Plus + J100 → 回读 | 重置后为 Base，断电后仍为 Base；设回 Plus 后激光、空载、校准值与之前一致 | 1.1.5 现场验收 ② |
+| 11 | 律动中打开型号页 | 修改、重置型号的按钮不可用；律动不受影响 | Demo 侧运行保护（固件侧 `NOT_IDLE` 未覆盖，见上） |
+| 12 | 用 SW APP 连接，站稳后开始，律动 30 秒后停止；断连再重连 | 与 Demo 相同：能开始、能停止，断连即停止律动 | 正式 APP 核心链路（完成标准第 7 条） |
+| 13 | 断开 APP 并等待 1 分钟以上，再用手机搜索、连接 | 仍能搜到并连上 | 蓝牙控制循环空闲处理（超过 15 秒后放宽广播） |
+| 14 | 空闲时拔掉激光线，等 5 秒，观察 APP；再插回 | APP 显示测量不可用的告警（APP 显示方式**待核实**）；插回后告警消失。拔线期间能否开始，以日志中的 `[开始检查]` 为准（**待核实**） | 测量不可用、测量事实时效 |
+| 15 | 律动中拔掉激光线，再插回 | 当前策略只告警，不强制停止（`SAFETY_POLICY_MEASUREMENT_UNAVAILABLE_STOPS_WAVE=false`）；APP 显示告警；插回后告警消失 | 测量不可用策略 |
+| 16 | 点开始后、还在起振时立即点停止；停止后、还在减弱时立即再点开始 | 都能正常响应；不出现卡在中间状态 | 波形任务拆分的边界情况 |
+| 9 | （本轮不测）OTA 由 SW APP 发起，需要后端提供本次构建的固件包 | — | 本轮未改 `src/ota`。但 R7b 把“OTA 进行中拒绝命令”移到了 `handleCommandLine`，OTA 期间读快照也改为持 R2 的锁，所以 OTA 回归仍有必要，须单独安排 |
+
+**AI 复核要点**：产品镜像只打印中文人话日志，下列标签都以 `src/core/FirmwareDiagnosticBuffer.cpp` 为准。英文的 `[FSM]`、`[WAVE]`、`[BLE_CTRL_STACK]` 等属于详细日志，产品镜像不打印。
+- 每次启动：`[设备启动]` 的“重启原因”是正常上电或软件复位，不应出现看门狗或 panic。
+- 组 2–6、12、16：`[设备状态] 状态变化`、`[开始检查]`、`[波形输出] 已开始 / 已停止：原因=…`、`[安全保护]` 的先后顺序与操作一致。不出现“状态为律动中却没有 `[波形输出] 已开始`”。
+- 组 1、5、6、13：`[蓝牙] APP 已连接 / 已断开`、`[提示音]`；不出现 `[连接] …排队失败`。
+- 组 0、10：Demo 日志中的 `ACK:DEVICE_MODEL` / `ACK:DEVICE_INFO` 与 1.1.5 文档预期一致。
+- 组 14、15：`[测量]` 与告警的出现、消失时间与拔插一致。
+- 产品镜像看不到渐变过程和 BleCtrl 栈余量。如果需要这两项，用详细日志构建（`SERIAL_VERBOSE_DIAGNOSTICS=1`）另行补测：渐变看 `[WAVE]`，栈余量在 `DEVICE:SET_CONFIG` 时读 `[BLE_CTRL_STACK] min_free_bytes`。
+
 ## 支线任务
 
 优先级定义：
@@ -40,17 +193,17 @@
 
 | # | 支线任务 | 现状 | 优先级 | 建议 | 理由 | 用户决定 |
 |---|---|---|---|---|---|---|
-| S1 | 固件 1.1.5（Base 迁移、蓝牙型号修复）发布 | 集成分支 `integrate/1.1.5-model-repair` 已构建、单测通过；暂停，待真机验收 | P1 | 后续处理（单独一轮） | 是产品发布，需真机验收和跨仓发布流程，不宜混入文档主线；但它决定 S5f 目录调整能否开始 | |
+| S1 | 固件 1.1.5（Base 迁移、蓝牙型号修复）发布 | 代码已合入第二轮重构分支（`3a26e64`），随统一真机测试验收；正式发布、签名、分发未做 | P1 | 统一测试通过后单独一轮 | 产品发布需跨仓发布流程 | |
 | S2 | 1.1.5 镜像 SHA（`06a4a5d6…`）与分支记录（`65bf87c0…`）不同，构建号相同 | 原因未查 | P1 | 随 S1 一起处理 | 发布验收要绑定实际镜像，原因不清会影响“同源构建”的可信度 | |
-| S3 | 主机单元测试接入 CI | CI 只跑固件构建和 BLE 运行器自检 | P1 | 一并处理 | 成本低；保证 M10 及已有单测在每次提交都运行，防止回退 | |
+| S3 | 主机单元测试接入 CI | 已完成（R1 `6dfb6a9`）；草稿 PR #1 首次在 GitHub 实跑 | P1 | — | — | |
 | S4 | Demo 校准页死代码清理分支 `fix/demo-calibration-dead-paths` | 未合并；与 main 无冲突，与 1.1.5 在 `DemoViewModel.kt` 冲突 | P2 | 后续处理，与 S1 一起定合并顺序 | 只影响 Demo APP；先后顺序决定谁来解决冲突 | |
-| S5a | 状态机并发保护（输入串行化或加锁） | 未施工；M11 已测出“开始被悄悄撤销”“暂停原因被覆盖”两类问题 | **P0（建议上调）** | 优先处理 | 影响对外状态正确性：APP 收到开始 ACK 后设备实际停波、或状态 RUNNING 但无输出；未测到物理安全方向失效；`run_state_machine_concurrency_tests.py` 可直接验证修复 | |
-| S5b | 拆分 `LaserModule`（测量 / 判定 / 配置运行时） | 未施工 | P2 | 后续处理 | 降低维护风险，但改动大，需完整回归 | |
-| S5c | 开始就绪写入收敛为单一出口 | 未施工 | P2 | 后续处理，可与 S5b 一起 | 13 处写入，漏复位会误判就绪 | |
-| S5d | `GlobalConfig.h` 按功能区拆分，安全策略单独成文件；`LaserModule.cpp` 中写死的距离模式安全带 / 危险带（CYD 0.10/0.30、J100 0.01/0.03）移入配置（M9 核对发现） | 未施工 | P3 | 后续处理 | 可读性和审查便利 | |
-| S5e | 命名与死代码：`LegacyCommandAdapter` 更名、删除 `ProtocolCodec` 与 `WaveModule::setEnable/setWave`、`HubAckBuilder.h` 归位；删除无用的 `FALL_DW_DT_SUSPECT_TH` 与 `SystemStateMachine::onFallSuspected()`（M9 核对发现） | 未施工 | P3 | 后续处理 | 降低误读；需同步主机测试里的引用 | |
+| S5a | 状态机并发保护（输入串行化或加锁） | 已完成（R2 `38e165a`）：递归锁；主机并发测试 0 异常；待真机冒烟 | P0 | — | — | |
+| S5b | 拆分 `LaserModule`（测量 / 判定 / 配置运行时） | 部分完成（R7d）：去别名、拆 `taskLoop`、分五个文件；仍是一个类，再拆前须先做 S6 | P2 | 后续处理 | 降低维护风险 | |
+| S5c | 开始就绪写入收敛为单一出口 | 已完成（R7c `ed917b0`）：1.1.5 合入后剩 9 处，统一经 `writeStartReadiness()` | P2 | — | — | |
+| S5d | `GlobalConfig.h` 拆分；距离模式阈值移入配置 | 部分完成（R3、R7a）：安全策略、BLE 标识、距离带阈值已移出；测量阈值仍在 `GlobalConfig.h`；CYD 距离链预设仍写在 `LaserModuleConfiguration.cpp` | P3 | 后续处理 | 可读性 | |
+| S5e | 命名与死代码 | 已完成（R3、R7a）：删 `ProtocolCodec`、`setWave`、空壳方法与无用常量；`LegacyCommandAdapter`→`CommandDispatcher`；`HubAckBuilder.h`→`services/CommandAckBuilder.h` | P3 | — | — | |
 | S5f | `src/` 按功能区调整目录 | 未施工 | P2 | 后续处理，S1 定案后 | 与 1.1.5、授权分支大量冲突 | |
-| S6 | `LaserModule`、`BleTransport`、`WaveModule`、`RhythmStateJudge`（摔倒判定）主机测试 | 未施工 | P2 | 后续处理，S5b 前补齐 | 拆分重构前需要安全网 | |
+| S6 | `LaserModule`、`BleTransport`、`WaveModule`、`RhythmStateJudge`（摔倒判定）主机测试 | 部分完成：`RhythmStateJudge` 已补（R4）；其余未做。R7 拆 `LaserModule` 时没有这层安全网，改用逐行比对与独立审查代替 | P2 | 后续处理，S5b 再拆前必须补 | 拆分重构的安全网 | |
 | S7 | 授权版固件分支 `codex/authorization-mvp-main-sync`、`codex/authorization-mvp-implementation` | 按 AGENTS 规则冻结 | P3 | 保持冻结 | 属于另一条产品线 | |
 | S8 | 清理已并入 main 的分支与工作树：`docs/ble-contract-gap-fill`（工作树 `.claude/worktrees/beautiful-sammet-2494c1`）、`claude/beautiful-sammet-2494c1` | 已确认均已并入 main | P3 | 随时可做 | 零风险清理 | |
 | S9 | `tools/test_bootchain_baseline_build_flags.py` 本机缺 SCons 无法运行 | main 上同样存在 | P3 | 后续处理 | 只影响本机能否跑这一项测试 | |

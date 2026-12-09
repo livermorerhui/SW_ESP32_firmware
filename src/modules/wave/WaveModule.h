@@ -46,17 +46,71 @@ public:
   // Read-only snapshot used by firmware-side test summaries.
   void getSummaryParams(float& hz, int& intensity, float& intensityNormalized) override;
 
-  // Compatibility wrappers used by legacy command path.
+  // Used by the legacy F/I/E command path (WaveCommandService).
   void setFreq(float hz);        // 0..50
   void setIntensity(int inten);  // 0..120
-  void setEnable(bool en);
-  void setWave(float hz, int inten, bool en);
 
 private:
+  // Output enable is owned by start()/stopSoft(); only SystemStateMachine
+  // decides when those run.
+  void setEnable(bool en);
   enum class RampState : uint8_t { IDLE, RAMP_UP, RAMP_DOWN, RAMP_FREQ };
 
+  // Snapshot of the control fields written by other tasks under mux.
+  struct AudioTargets {
+    uint32_t phaseInc = 0;
+    int intensity = 0;
+    bool runRequested = false;
+    uint32_t startSequence = 0;
+    uint32_t startRequestedAtMs = 0;
+  };
+
+  // State owned by the I2S_Audio task only; never touched by other tasks.
+  struct AudioTaskState {
+    uint32_t phaseAcc = 0;
+    uint32_t currentPhaseInc = 0;
+    float currentAmplitude = 0.0f;
+    bool i2sActive = false;
+    bool lastRunState = false;
+    RampState lastLoggedAmpState = RampState::IDLE;
+    bool freqRampLogged = false;
+    uint32_t lastRampUpdateMs = 0;
+    uint32_t observedStartSequence = 0;
+    uint32_t activeStartSequence = 0;
+    uint32_t activeStartRequestedAtMs = 0;
+    uint32_t activeI2sStartedAtMs = 0;
+    uint32_t activeFirstEmitAtMs = 0;
+    bool startupPending = false;
+    bool startupFirstEmitLogged = false;
+    bool startupRampCompleteLogged = false;
+    uint32_t writeErrorCount = 0;
+    uint32_t shortWriteCount = 0;
+    uint32_t slowWriteCount = 0;
+    bool cueActive = false;
+    AudioCueId cueId = AudioCueId::CONNECT;
+    uint32_t cueSampleIndex = 0;
+    uint32_t cuePhaseAcc = 0;
+    uint32_t cueTotalSamples = 0;
+  };
+
   static void taskThunk(void* arg);
+  // One I2S block per iteration: cue, silence or wave. The helpers below are
+  // the steps of that loop, in order; they only run on the I2S_Audio task.
   void audioTask();
+  AudioTargets readAudioTargets();
+  void setAudioRunState(AudioTaskState& state, bool running);
+  void finishCue(AudioTaskState& state, bool complete, bool failed);
+  void playCueBlock(AudioTaskState& state, int16_t* buffer, size_t bufferBytes);
+  bool acceptPendingCue(AudioTaskState& state, bool runRequested);
+  void trackStartupRequest(AudioTaskState& state, const AudioTargets& targets);
+  void advanceRamps(AudioTaskState& state, const AudioTargets& targets,
+                    float target_amplitude, uint32_t now);
+  void startI2sIfNeeded(AudioTaskState& state, const AudioTargets& targets,
+                        float target_amplitude, bool should_emit, uint32_t now);
+  void writeSilenceBlock(AudioTaskState& state, bool runRequested,
+                         int16_t* buffer, size_t bufferBytes);
+  void emitWaveBlock(AudioTaskState& state, const AudioTargets& targets,
+                     float target_amplitude, int16_t* buffer, size_t bufferBytes);
 
   void initLut();
   void initI2S();

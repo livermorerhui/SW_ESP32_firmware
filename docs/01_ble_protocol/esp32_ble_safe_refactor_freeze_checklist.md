@@ -326,7 +326,7 @@
 
 在不破坏以上冻结项前提下，当前优先允许做：
 
-1. `ProtocolCodec` 严格输入校验
+1. `CommandDecoder` 严格输入校验
 2. `BleTransport` 内部 recovery / queue / task 拆分
 3. `LaserModule` 内部 owner 抽取，但不改外部命令/事件合同
 4. 启动失败路径和资源申请失败的 fail-fast / 显式错误处理

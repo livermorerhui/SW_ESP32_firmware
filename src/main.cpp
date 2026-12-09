@@ -5,6 +5,7 @@
 #include <string.h>
 #include "config/GlobalConfig.h"
 #include "core/EventBus.h"
+#include "core/MeasurementFactsMailbox.h"
 #include "core/CommandBus.h"
 #include "core/FirmwareDeviceIdentityProvider.h"
 #include "core/FirmwareSecurityVersionProvider.h"
@@ -12,7 +13,7 @@
 #include "core/BleLifecycleCoordinator.h"
 #include "core/VerboseSerial.h"
 #include "core/SystemStateMachine.h"
-#include "HubAckBuilder.h"
+#include "services/CommandAckBuilder.h"
 #include "modules/wave/WaveModule.h"
 #include "modules/laser/LaserModule.h"
 #include "ota/FirmwareRollbackConfirmation.h"
@@ -23,7 +24,7 @@
 #include "services/DeviceConfigCommandService.h"
 #include "services/MeasurementStreamCommandService.h"
 #include "services/ProtectionCommandService.h"
-#include "services/LegacyCommandAdapter.h"
+#include "services/CommandDispatcher.h"
 #include "transport/ble/BleDeviceConfigEffects.h"
 
 static EventBus g_eventBus;
@@ -32,6 +33,8 @@ static SystemStateMachine g_fsm;
 
 static WaveModule g_wave;
 static LaserModule g_laser;
+// SystemStateMachine reads measurement facts only from this mailbox.
+static MeasurementFactsMailbox g_measurementFacts;
 static BleTransport g_ble;
 static BleDeviceConfigEffects g_bleConfigEffects(&g_ble);
 
@@ -42,17 +45,24 @@ static void configureHumanSerialLog() {
   esp_log_level_set("phy_init", ESP_LOG_WARN);
 }
 
+// LaserTask is already running here, so read its facts from the mailbox under
+// the state machine lock like every other reader.
+static MeasurementFactsSnapshot publishedMeasurementFacts() {
+  const StateMachineLock::Guard guard(g_fsm.entryLock());
+  return g_measurementFacts.latest();
+}
+
 static MeasurementHealthState waitForMeasurementStartupResolved() {
   const uint32_t startedAt = millis();
-  MeasurementHealthState health = g_laser.measurementHealth();
-  while (!g_laser.measurementStartupResolved() &&
+  MeasurementHealthState health = publishedMeasurementFacts().measurementHealth;
+  while (!publishedMeasurementFacts().measurementStartupResolved &&
       millis() - startedAt < BLE_STARTUP_MEASUREMENT_READY_WAIT_MS) {
     delay(BLE_STARTUP_MEASUREMENT_READY_POLL_MS);
-    health = g_laser.measurementHealth();
+    health = publishedMeasurementFacts().measurementHealth;
   }
   SW_VERBOSE_SERIAL_PRINTF(
       "[BLE_STARTUP_GATE] result=%s health=%s wait_ms=%lu timeout_ms=%lu\n",
-      g_laser.measurementStartupResolved() ? "resolved" : "timeout",
+      publishedMeasurementFacts().measurementStartupResolved ? "resolved" : "timeout",
       measurementHealthStateName(health),
       static_cast<unsigned long>(millis() - startedAt),
       static_cast<unsigned long>(BLE_STARTUP_MEASUREMENT_READY_WAIT_MS));
@@ -91,7 +101,7 @@ static DeviceConfigCommandService g_deviceConfigCommands(
     &g_fsm);
 static MeasurementStreamCommandService g_streamCommands(&g_laser);
 static ProtectionCommandService g_protectionCommands(&g_fsm);
-static LegacyCommandAdapter g_handler(
+static CommandDispatcher g_dispatcher(
     &g_waveCommands, &g_capabilityCommands, &g_calibrationCommands,
     &g_deviceConfigCommands, &g_streamCommands, &g_protectionCommands);
 static BleLifecycleCoordinator g_bleLifecycle(
@@ -148,9 +158,11 @@ void setup() {
 
   g_wave.begin(&g_eventBus);
   g_laser.begin(&g_eventBus, &g_fsm, &g_wave);
-  g_fsm.attachMeasurementFacts(&g_laser);
+  g_measurementFacts.bindLock(&g_fsm.entryLock());
+  g_laser.attachFactsMailbox(&g_measurementFacts);
+  g_fsm.attachMeasurementFacts(&g_measurementFacts);
   g_laser.startTask();
-  g_cmdBus.setHandler(&g_handler);
+  g_cmdBus.setHandler(&g_dispatcher);
 
   g_ble.setDisconnectSink(&g_bleLifecycle);
   g_ble.setPlatformSnapshotOwner(&g_fsm);

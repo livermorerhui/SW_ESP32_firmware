@@ -1,11 +1,10 @@
 #pragma once
 #include <Arduino.h>
-#include <Preferences.h>
 #include <freertos/semphr.h>
 #include "config/LaserPhase2Config.h"
 #include "core/DeviceConfig.h"
 #include "core/DeviceConfigPorts.h"
-#include "core/MeasurementFacts.h"
+#include "core/MeasurementFactsMailbox.h"
 #include "core/LaserStatePort.h"
 #include "core/EventBus.h"
 #include "core/ProtocolSupport.h"
@@ -45,29 +44,31 @@ struct CalibrationCapture {
   bool validFlag = false;
 };
 
-class LaserModule : public IDeviceConfigOwner, public MeasurementFacts {
+class LaserModule : public IDeviceConfigOwner {
 public:
   void begin(EventBus* eb, LaserStatePort* statePort, WaveObservation* waveObservation);
   void startTask();
+  // The state machine reads measurement facts only through this mailbox.
+  // LaserModule publishes a coherent snapshot at the end of every LaserTask
+  // iteration, before every call into the state machine, and at the end of
+  // every method that holds the configuration lock.
+  void attachFactsMailbox(MeasurementFactsMailbox* mailbox);
 
   // Command hooks（由统一命令处理器调用）
-  void triggerZero();
   bool setParams(float zero, float factor, String& reason);
   void getParams(float &zero, float &factor) const;
-  float getWeightKg() const;
-  bool isUserPresent() const override;
-  bool baselineReady() const override;
-  float stableWeightKg() const override;
-  PlatformModel platformModel() const override;
-  bool laserInstalled() const override;
-  bool laserProfileConfigured() const override;
-  bool laserAvailable() const override;
-  MeasurementHealthState measurementHealth() const override;
-  bool measurementFaultConfirmed() const override;
-  bool measurementStartupResolved() const override;
-  bool configurationValid() const override;
+  bool isUserPresent() const;
+  bool baselineReady() const;
+  float stableWeightKg() const;
+  PlatformModel platformModel() const;
+  bool laserInstalled() const;
+  bool laserProfileConfigured() const;
+  bool laserAvailable() const;
+  MeasurementHealthState measurementHealth() const;
+  bool measurementFaultConfirmed() const;
+  bool measurementStartupResolved() const;
+  bool configurationValid() const;
   bool protectionDegraded() const;
-  void getDeviceConfig(DeviceConfigSnapshot& out) const;
   bool getProfileConfig(DeviceConfigSnapshot& out, String& reason) override;
   bool setProfileConfig(
       PlatformModel platformModel,
@@ -77,11 +78,17 @@ public:
       PlatformModel platformModel,
       bool laserInstalled,
       String& reason) override;
+  const char* activeConfigNamespace() const override;
+  bool getModelRecords(ModelRecordsSnapshot& out, String& reason) override;
+  bool setPlatformModel(PlatformModel target, String& reason) override;
   bool configOperational() const;
+  // laserAvailable() without the sample-age check; the age check is applied by
+  // laserAvailable() here and by MeasurementFactsMailbox at read time.
+  bool laserAvailableIgnoringAge() const;
   bool configIdentityValid() const;
-  bool startConfigurationComplete() const override;
-  bool protectedStartPolicyAvailable() const override;
-  bool getCalibrationModel(CalibrationModel& out) const;
+  bool startConfigurationComplete() const;
+  bool protectedStartPolicyAvailable() const;
+  bool readCalibrationModel(CalibrationModel& out, bool& ready, String& reason);
   bool setCalibrationModel(const CalibrationModel& model, String& reason);
   bool getEmptyDistance(EmptyDistanceRecord& out) const;
   bool getProfileEmptyDistance(ProfileEmptyDistanceRecord& out, String& reason);
@@ -101,7 +108,58 @@ public:
 
 private:
   static void taskThunk(void* arg);
+  // LaserTask loop state carried between iterations.
+  struct LoopState {
+    uint32_t lastReadMs = 0;
+    uint32_t lastStateEvalMs = 0;
+    uint32_t nextReadEligibleAtMs = 0;
+    uint32_t readerEpoch = 0;
+    bool diagBannerPrinted = false;
+  };
+  // One accepted distance sample as it moves through one iteration.
+  struct SampleContext {
+    uint32_t now = 0;
+    float distance = NAN;
+    float weight = NAN;
+    bool weightValid = false;
+    bool distanceStateEnabled = false;
+    TopState readAttemptTopState = TopState::IDLE;
+    TopState topStateAfterEvaluation = TopState::IDLE;
+  };
   void taskLoop();
+  uint32_t loopDelayMs(const LoopState& loop) const;
+  void runLoopIteration(LoopState& loop);
+  void publishPendingParams();
+  bool readDue(const LoopState& loop, uint32_t now) const;
+  void handleNoLaserConfigured(LoopState& loop, uint32_t now);
+  void observeProbeAfterRead(
+      uint32_t now,
+      bool transportOk,
+      const MeasurementReadResult& readResult,
+      TopState readAttemptTopState);
+  bool readValidDistance(
+      LoopState& loop,
+      uint32_t& now,
+      MeasurementReadResult& readResult,
+      TopState& readAttemptTopState);
+  void handleReadTransportFailure(
+      LoopState& loop,
+      const MeasurementReadResult& readResult,
+      uint32_t now,
+      TopState readAttemptTopState);
+  void handleInvalidDistanceRead(
+      const MeasurementReadResult& readResult,
+      uint32_t now,
+      TopState readAttemptTopState);
+  void acceptValidSample(const MeasurementReadResult& readResult, uint32_t now);
+  void handleNonFiniteDistance(
+      const MeasurementReadResult& readResult,
+      uint32_t now,
+      TopState readAttemptTopState);
+  void applySampleToPresence(const MeasurementReadResult& readResult, SampleContext& sample);
+  bool evaluateStableAndRhythm(SampleContext& sample);
+  void releaseAfterConfirmedLeave(const SampleContext& sample);
+  void logDistanceChange(const SampleContext& sample);
   void noteDistanceValidity(
       bool valid,
       uint16_t rawRegister,
@@ -125,10 +183,11 @@ private:
   bool measurementBypassActive() const;
   void logConfigTruth(const char* source, const char* reason = nullptr);
   void loadDeviceConfig();
+  bool adoptDeviceConfig(const DeviceConfigLoadResult& loaded, const char* source, String& reason);
   bool applyStoredConfigTransition(
       PlatformModel platformModel,
       SensorProfileId sensorProfile,
-      bool legacyReserved,
+      bool profileCommand,
       const char* source,
       String& reason);
   void applyDeviceConfigRuntimeEffects(const char* source);
@@ -138,7 +197,7 @@ private:
   void invalidateEmptyReferenceAfterStorageFailure(const char* source);
   void loadCalibrationModel();
   void loadEmptyDistance();
-  void saveCalibrationModel();
+  void applyEmptyRecord(const ProfileEmptyLoadResult& loaded);
   void syncLegacyParamsFromModel();
   bool applyCalibrationModel(const CalibrationModel& model, bool persist, const char* source, String& reason);
   float evaluateCalibrationWeight(float distance) const;
@@ -182,6 +241,31 @@ private:
       uint32_t now,
       const char* reason,
       const StableContractState& before) const;
+  MeasurementFactsSnapshot captureMeasurementFacts() const;
+  void publishMeasurementFacts();
+  // Publishes the current facts, then returns statePort, so the state machine
+  // sees exactly the values this task is acting on. Callers check statePort.
+  LaserStatePort* syncedStatePort();
+  // The single writer of start readiness into the state machine. logSource
+  // nullptr skips the [START_READY] writeback log (and topState/bridge).
+  void writeStartReadiness(
+      uint32_t now,
+      const char* logSource,
+      TopState topState,
+      bool ready,
+      float stableWeightKg,
+      const char* bridge);
+  // Publishes facts when a configuration-locked scope ends. Declare it right
+  // after the ScopedSemaphore so it runs while the lock is still held.
+  class FactsPublishOnExit {
+  public:
+    explicit FactsPublishOnExit(LaserModule& owner) : owner_(owner) {}
+    ~FactsPublishOnExit() { owner_.publishMeasurementFacts(); }
+    FactsPublishOnExit(const FactsPublishOnExit&) = delete;
+    FactsPublishOnExit& operator=(const FactsPublishOnExit&) = delete;
+  private:
+    LaserModule& owner_;
+  };
   void logStartReadyWriteback(
       uint32_t now,
       const char* source,
@@ -239,22 +323,12 @@ private:
 
   EventBus* bus = nullptr;
   LaserStatePort* statePort = nullptr;
+  MeasurementFactsMailbox* factsMailbox = nullptr;
   WaveObservation* waveObservation = nullptr;
 
   LaserMeasurementRuntime measurementRuntime;
-  LaserMeasurementReader& measurementReader = measurementRuntime.reader();
   DistanceStateChain distanceStateChain;
-  MeasurementPlane& measurementPlane = measurementRuntime.plane();
   LaserConfigurationRuntime configurationRuntime;
-  DeviceConfigStore& deviceConfigStore = configurationRuntime.deviceConfigStore;
-  CalibrationModelStore& calibrationModelStore = configurationRuntime.calibrationModelStore;
-  ProfileEmptyDistanceStore& profileEmptyDistanceStore = configurationRuntime.profileEmptyDistanceStore;
-  Preferences& preferences = configurationRuntime.preferences;
-  DeviceConfigSnapshot& deviceConfig = configurationRuntime.deviceConfig;
-  DeviceConfigStoreStatus& configStatus = configurationRuntime.configStatus;
-  bool& preferencesOpened = configurationRuntime.preferencesOpened;
-  volatile bool& configTransitionActive = configurationRuntime.configTransitionActive;
-  SemaphoreHandle_t& profileTransitionMutex = configurationRuntime.profileTransitionMutex;
   bool currentSampleValid = false;
   float currentSamplePhysicalMm = NAN;
   uint32_t currentSampleAtMs = 0;
@@ -265,54 +339,21 @@ private:
   LaserPhase2ThresholdConfig phase2Thresholds{};
 
   // 与你原固件保持一致
-  float& zeroDistance = configurationRuntime.zeroDistance;
-  float& scaleFactor = configurationRuntime.scaleFactor;
-  CalibrationModel& calibrationModel = configurationRuntime.calibrationModel;
-  EmptyDistanceRecord& emptyDistanceRecord = configurationRuntime.emptyDistanceRecord;
   // A cleared or never-written model must not be silently treated as a valid
   // weight calibration. Distance state can still run without it.
-  bool& calibrationModelReady = configurationRuntime.calibrationModelReady;
-  bool& emptyDistanceReady = configurationRuntime.emptyDistanceReady;
-  DualZeroState& dualZero = configurationRuntime.dualZero;
 
   LaserStabilityRuntime stabilityRuntime;
-  float (&weightBuffer)[WINDOW_N] = stabilityRuntime.weightBuffer;
-  float (&distanceBuffer)[WINDOW_N] = stabilityRuntime.distanceBuffer;
-  int& bufHead = stabilityRuntime.bufHead;
-  int& bufCount = stabilityRuntime.bufCount;
-  LaserStabilityRuntime::StableState& stableState = stabilityRuntime.stableState;
   // stable_weight 生命周期入口：
   // 仅在未律动且稳定站立时锁定，确认离台后才允许清空并重建。
-  float& stableBaselineDistance = stabilityRuntime.stableBaselineDistance;
-  float& stableBaselineDistanceMm = stabilityRuntime.stableBaselineDistanceMm;
-  float& stableBaselineWeight = stabilityRuntime.stableBaselineWeight;
-  uint32_t& stableLatchedAtMs = stabilityRuntime.stableLatchedAtMs;
-  uint8_t& invalidStableSamples = stabilityRuntime.invalidStableSamples;
-  uint8_t& stableConfirmCount = stabilityRuntime.stableConfirmCount;
-  uint32_t& stableCandidateStartedAtMs = stabilityRuntime.stableCandidateStartedAtMs;
-  bool& stableEarlyCheckpointLogged = stabilityRuntime.stableEarlyCheckpointLogged;
-  bool& stableFilterValid = stabilityRuntime.stableFilterValid;
-  float& stableFilteredDistance = stabilityRuntime.stableFilteredDistance;
-  float& stableFilteredWeight = stabilityRuntime.stableFilteredWeight;
   LaserRuntimeZeroRuntime runtimeZeroRuntime;
-  StableContractState& stableContract = stabilityRuntime.stableContract;
-  uint8_t& presenceEnterConfirmCount = stabilityRuntime.presenceEnterConfirmCount;
-  uint8_t& presenceExitConfirmCount = stabilityRuntime.presenceExitConfirmCount;
-  uint8_t& invalidPresenceSamples = stabilityRuntime.invalidPresenceSamples;
-  uint8_t& stableExitConfirmCount = stabilityRuntime.stableExitConfirmCount;
-  const char*& stableExitPendingReason = stabilityRuntime.stableExitPendingReason;
 
   // 静默日志
   float lastLogDist = -999.0f;
 
   // flags
-  volatile bool needZero = false;
   volatile bool needSendParams = false;
 
-  volatile float latestWeightKg = 0.0f;
   bool lastMeasurementValid = false;
-  MeasurementAvailabilityProbePolicy& measurementProbePolicy = measurementRuntime.probePolicy();
-  MeasurementHealthStateMachine& measurementHealthMachine = measurementRuntime.health();
   uint32_t lastValidityLogMs = 0;
   bool hasLoggedMeasurementBypassState = false;
   bool lastLoggedMeasurementBypassState = false;
@@ -324,12 +365,6 @@ private:
   // Primary Judgment Owner：
   // MA12 / deviation / ratio / main_state / duration 统一由 RhythmStateJudge 维护。
   LaserDecisionRuntime decisionRuntime;
-  RhythmStateJudge& rhythmStateJudge = decisionRuntime.rhythmStateJudge;
-  MotionSafetyShadowEvaluator& motionSafetyShadow = decisionRuntime.motionSafetyShadow;
-  RuntimeZeroObserver& runtimeZeroObserver = runtimeZeroRuntime.observer;
-  RunSummaryCollector& runSummaryCollector = decisionRuntime.runSummaryCollector;
-  BaselineContractDiagnostics& baselineContractDiagnostics =
-      decisionRuntime.baselineContractDiagnostics;
   TopState lastObservedTopState = TopState::IDLE;
   uint32_t startGateDiagWindowStartedAtMs = 0;
   uint32_t startGateDiagLastLogMs = 0;

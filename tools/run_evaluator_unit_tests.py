@@ -37,6 +37,11 @@ ARDUINO_STUB = r"""
 #define NAN __builtin_nanf("")
 #endif
 
+// The ESP32 Arduino core exposes the C math names globally (math.h). glibc's
+// <cmath> only guarantees std::isfinite / std::isnan, so mirror the core here.
+using std::isfinite;
+using std::isnan;
+
 using std::uint8_t;
 using std::uint16_t;
 using std::uint32_t;
@@ -177,7 +182,8 @@ struct SerialStub {
   void println(const String&) {}
 };
 
-static SerialStub Serial;
+// inline (C++17), not static: gcc -Werror rejects an unused static object.
+inline SerialStub Serial;
 
 inline void delay(unsigned long) {}
 
@@ -185,7 +191,7 @@ struct EspStub {
   void restart() {}
 };
 
-static EspStub ESP;
+inline EspStub ESP;
 """
 
 
@@ -356,10 +362,12 @@ TEST_MAIN = r"""
 #include <cstring>
 #include <iostream>
 
-#include "core/ProtocolCodec.h"
+#include "core/ProtocolBoundary.h"
+#include "core/ProtocolSupport.h"
 #include "GoldenFrames.h"
 #include "IdentityTagVectors.h"
-#include "HubAckBuilder.h"
+#include "services/CommandAckBuilder.h"
+#include "services/DeviceConfigCommandService.h"
 #include "core/FirmwareDeviceIdentityProvider.h"
 #include "core/FirmwareSecurityVersionProvider.h"
 #include "transport/ble/BleIdentityTag.h"
@@ -1327,102 +1335,178 @@ void test_protocol_parse_core_commands() {
   Command command{};
   String error;
 
-  assert(ProtocolCodec::parseCommand(" CAP? ", command, error));
+  assert(CommandDecoder::decode(" CAP? ", command, error));
   assert(command.type == CmdType::CAP_QUERY);
 
-  assert(ProtocolCodec::isSnapshotQuery(" SNAPSHOT?\r\n"));
+  assert(ProtocolSupport::isSnapshotQuery(" SNAPSHOT?\r\n"));
 
-  assert(ProtocolCodec::parseCommand("WAVE:SET f=40.5,i=80", command, error));
+  assert(CommandDecoder::decode("WAVE:SET f=40.5,i=80", command, error));
   assert(command.type == CmdType::WAVE_SET);
   assert(command.wave.freqHz > 40.49f && command.wave.freqHz < 40.51f);
   assert(command.wave.intensity == 80);
 
-  assert(ProtocolCodec::parseCommand("WAVE:SET freq=12.25 amp=30", command, error));
+  assert(CommandDecoder::decode("WAVE:SET freq=12.25 amp=30", command, error));
   assert(command.type == CmdType::WAVE_SET);
   assert(command.wave.freqHz > 12.24f && command.wave.freqHz < 12.26f);
   assert(command.wave.intensity == 30);
 
-  assert(ProtocolCodec::parseCommand("WAVE:START", command, error));
+  assert(CommandDecoder::decode("WAVE:START", command, error));
   assert(command.type == CmdType::WAVE_START);
 
-  assert(ProtocolCodec::parseCommand("WAVE:STOP", command, error));
+  assert(CommandDecoder::decode("WAVE:STOP", command, error));
   assert(command.type == CmdType::WAVE_STOP);
 
-  assert(ProtocolCodec::parseCommand("AUDIO:CUE id=CONNECT", command, error));
+  assert(CommandDecoder::decode("AUDIO:CUE id=CONNECT", command, error));
   assert(command.type == CmdType::AUDIO_CUE);
   assert(command.audioCue.id == AudioCueId::CONNECT);
-  assert(ProtocolCodec::parseCommand("AUDIO:CUE id=DISCONNECT", command, error));
+  assert(CommandDecoder::decode("AUDIO:CUE id=DISCONNECT", command, error));
   assert(command.audioCue.id == AudioCueId::DISCONNECT);
-  assert(!ProtocolCodec::parseCommand("AUDIO:CUE id=UNKNOWN", command, error));
+  assert(!CommandDecoder::decode("AUDIO:CUE id=UNKNOWN", command, error));
   expect_reason(error.c_str(), "INVALID_PARAM");
-  assert(!ProtocolCodec::parseCommand("AUDIO:CUE", command, error));
+  assert(!CommandDecoder::decode("AUDIO:CUE", command, error));
   expect_reason(error.c_str(), "INVALID_PARAM");
 
-  assert(ProtocolCodec::parseCommand("STREAM:SET enabled=1,rate_hz=10", command, error));
+  assert(CommandDecoder::decode("STREAM:SET enabled=1,rate_hz=10", command, error));
   assert(command.type == CmdType::STREAM_SET);
   assert(command.streamSubscription.enabled);
   assert(command.streamSubscription.rateHz == 10);
 
-  assert(ProtocolCodec::parseCommand("STREAM:SET enabled=off", command, error));
+  assert(CommandDecoder::decode("STREAM:SET enabled=off", command, error));
   assert(command.type == CmdType::STREAM_SET);
   assert(!command.streamSubscription.enabled);
-  assert(command.streamSubscription.rateHz == ProtocolCodec::kStreamDefaultRateHz);
+  assert(command.streamSubscription.rateHz == ProtocolSupport::kStreamDefaultRateHz);
 
-  assert(!ProtocolCodec::parseCommand("STREAM:SET enabled=1,rate_hz=0", command, error));
+  assert(!CommandDecoder::decode("STREAM:SET enabled=1,rate_hz=0", command, error));
   expect_reason(error.c_str(), "INVALID_PARAM");
 
-  assert(!ProtocolCodec::parseCommand("WAVE:SET f=60,i=80", command, error));
+  assert(!CommandDecoder::decode("WAVE:SET f=60,i=80", command, error));
   expect_reason(error.c_str(), "INVALID_PARAM");
+}
+
+void test_model_repair_commands() {
+  struct Config : IDeviceConfigOwner {
+    ModelRecordsSnapshot records{};
+    bool writable = false;
+    int writes = 0;
+    const char* activeConfigNamespace() const override { return "device_cfg"; }
+    bool getModelRecords(ModelRecordsSnapshot& out, String&) override {
+      out = records;
+      return true;
+    }
+    bool setPlatformModel(PlatformModel target, String& reason) override {
+      if (!writable) { reason = "BUSY"; return false; }
+      ++writes;
+      records.active = records.legacy = records.slot0 = records.slot1 =
+          ModelRecord{ModelRecordState::VALID, target};
+      records.synchronized = true;
+      records.laserState = ModelRecordState::ABSENT;
+      return true;
+    }
+    bool getProfileConfig(DeviceConfigSnapshot&, String&) override { assert(false); return false; }
+    bool setProfileConfig(PlatformModel, SensorProfileId, String&) override { assert(false); return false; }
+    bool setDeviceConfig(PlatformModel, bool, String&) override { assert(false); return false; }
+    PlatformModel platformModel() const override { return records.active.model; }
+    bool laserInstalled() const override { return false; }
+  } config;
+  struct Effects : IStreamFrameFence, IAdvertisingIdentityUpdater, PlatformSnapshotOwner {
+    int fences = 0;
+    int advertisements = 0;
+    PlatformModel last = PlatformModel::BASE;
+    void invalidatePendingStreamFrames() override { ++fences; }
+    void applyAdvertisingIdentity(PlatformModel model) override { ++advertisements; last = model; }
+    PlatformSnapshot snapshot() const override { return {}; }
+  } effects;
+  DeviceConfigCommandService service(&config, &effects, &effects, &effects);
+  Command command{};
+  String error, reply;
+  auto send = [&](const char* payload) {
+    assert(CommandDecoder::decode(payload, command, error));
+    assert(service.handles(command.type));
+    return service.handle(command, reply);
+  };
+  assert(CommandDecoder::decode("DEVICE:INFO?", command, error));
+  assert(command.type == CmdType::DEVICE_INFO_QUERY);
+  for (const char* malformed : {
+      "DEVICE:INFO? extra", "DEVICE:SET_MODEL platform_model=PRO",
+      "DEVICE:RESET_MODEL platform_model=PLUS", "DEVICE:MODEL? 1",
+      "DEVICE:SET_MODEL platform_model=BASE,platform_model=PLUS"}) {
+    assert(!CommandDecoder::decode(malformed, command, error));
+  }
+  config.records.legacy = {ModelRecordState::VALID, PlatformModel::BASE};
+  config.records.slot0.state = ModelRecordState::ABSENT;
+  config.records.slot1.state = ModelRecordState::INVALID;
+  assert(send("DEVICE:MODEL?"));
+  expect_reason(reply.c_str(),
+      "ACK:DEVICE_MODEL op=GET active=READ_FAILED legacy=BASE slot0=ABSENT slot1=INVALID sync=0 laser_state=READ_FAILED");
+  assert(!send("DEVICE:RESET_MODEL"));
+  expect_reason(reply.c_str(), "NACK:DEVICE_MODEL op=RESET reason=BUSY");
+  assert(config.writes == 0 && effects.advertisements == 0);
+  config.writable = true;
+  assert(send("DEVICE:SET_MODEL platform_model=PLUS"));
+  expect_reason(reply.c_str(), "ACK:DEVICE_MODEL op=SET platform_model=PLUS");
+  assert(send("DEVICE:MODEL?"));
+  expect_reason(reply.c_str(), "ACK:DEVICE_MODEL op=GET active=PLUS legacy=PLUS slot0=PLUS slot1=PLUS sync=1 laser_state=ABSENT");
+  assert(effects.last == PlatformModel::PLUS);
+  assert(send("DEVICE:RESET_MODEL"));
+  expect_reason(reply.c_str(), "ACK:DEVICE_MODEL op=RESET platform_model=BASE");
+  assert(send("DEVICE:MODEL?"));
+  expect_reason(reply.c_str(), "ACK:DEVICE_MODEL op=GET active=BASE legacy=BASE slot0=BASE slot1=BASE sync=1 laser_state=ABSENT");
+  assert(config.writes == 2 && effects.advertisements == 2 && effects.last == PlatformModel::BASE);
+  const uint32_t zero = 0;
+  expect_reason(CommandAckBuilder::deviceInfo("SW-ESP32-1.1.5", &zero, "device_cfg").c_str(),
+      "ACK:DEVICE_INFO fw=SW-ESP32-1.1.5 app_sv=0 config_ns=device_cfg model_repair=1");
+  expect_reason(CommandAckBuilder::deviceInfo("test", nullptr, nullptr).c_str(),
+      "ACK:DEVICE_INFO fw=test app_sv=READ_FAILED config_ns=READ_FAILED model_repair=1");
 }
 
 void test_protocol_parse_config_and_safety_commands() {
   Command command{};
   String error;
 
-  assert(ProtocolCodec::parseCommand("DEVICE:GET_CONFIG", command, error));
+  assert(CommandDecoder::decode("DEVICE:GET_CONFIG", command, error));
   assert(command.type == CmdType::DEVICE_GET_CONFIG);
-  assert(!ProtocolCodec::parseCommand("DEVICE:GET_CONFIG unexpected=1", command, error));
+  assert(!CommandDecoder::decode("DEVICE:GET_CONFIG unexpected=1", command, error));
   expect_reason(error.c_str(), "DEVICE_CONFIG op=GET reason=INVALID_PARAM");
 
-  assert(ProtocolCodec::parseCommand(
+  assert(CommandDecoder::decode(
       "DEVICE:SET_CONFIG platform_model=BASE,sensor_profile=NONE", command, error));
   assert(command.type == CmdType::DEVICE_SET_PROFILE_CONFIG);
   assert(command.deviceProfileConfig.platformModel == PlatformModel::BASE);
   assert(command.deviceProfileConfig.sensorProfile == SensorProfileId::NONE);
 
-  assert(ProtocolCodec::parseCommand(
+  assert(CommandDecoder::decode(
       "DEVICE:SET_CONFIG sensor_profile=J100_485,platform_model=PLUS", command, error));
   assert(command.type == CmdType::DEVICE_SET_PROFILE_CONFIG);
   assert(command.deviceProfileConfig.platformModel == PlatformModel::PLUS);
   assert(command.deviceProfileConfig.sensorProfile == SensorProfileId::J100_485);
 
-  assert(ProtocolCodec::parseCommand(
+  assert(CommandDecoder::decode(
       "DEVICE:SET_CONFIG platform_model=PLUS,sensor_profile=CYD3S1612_IIC", command, error));
   assert(command.deviceProfileConfig.sensorProfile == SensorProfileId::CYD3S1612_IIC);
 
-  assert(!ProtocolCodec::parseCommand(
+  assert(!CommandDecoder::decode(
       "DEVICE:SET_CONFIG platform_model=PRO,sensor_profile=NONE", command, error));
   expect_reason(error.c_str(), "DEVICE_CONFIG op=SET reason=UNSUPPORTED_MODEL");
-  assert(!ProtocolCodec::parseCommand(
+  assert(!CommandDecoder::decode(
       "DEVICE:SET_CONFIG platform_model=PLUS,sensor_profile=UNKNOWN", command, error));
   expect_reason(error.c_str(), "DEVICE_CONFIG op=SET reason=UNSUPPORTED_PROFILE");
-  assert(!ProtocolCodec::parseCommand(
+  assert(!CommandDecoder::decode(
       "DEVICE:SET_CONFIG platform_model=BASE,sensor_profile=J100_485", command, error));
   expect_reason(error.c_str(), "DEVICE_CONFIG op=SET reason=INVALID_COMBINATION");
-  assert(!ProtocolCodec::parseCommand(
+  assert(!CommandDecoder::decode(
       "DEVICE:SET_CONFIG platform_model=PLUS,sensor_profile=J100_485,laser_installed=1",
       command, error));
   expect_reason(error.c_str(), "DEVICE_CONFIG op=SET reason=INVALID_PARAM");
-  assert(!ProtocolCodec::parseCommand(
+  assert(!CommandDecoder::decode(
       "DEVICE:SET_CONFIG platform_model=PLUS,sensor_profile=J100_485,sensor_profile=NONE",
       command, error));
   expect_reason(error.c_str(), "DEVICE_CONFIG op=SET reason=INVALID_PARAM");
-  assert(!ProtocolCodec::parseCommand(
+  assert(!CommandDecoder::decode(
       "DEVICE:SET_CONFIG platform_model=PLUS,laser_installed=1,SENSOR_PROFILE=J100_485",
       command, error));
   expect_reason(error.c_str(), "DEVICE_CONFIG op=SET reason=INVALID_PARAM");
 
-  assert(ProtocolCodec::parseCommand(
+  assert(CommandDecoder::decode(
       "DEVICE:SET_CONFIG platform_model=PLUS,laser_installed=1",
       command,
       error));
@@ -1430,27 +1514,27 @@ void test_protocol_parse_config_and_safety_commands() {
   assert(command.deviceConfig.platformModel == PlatformModel::PLUS);
   assert(command.deviceConfig.laserInstalled);
 
-  assert(ProtocolCodec::parseCommand("EMPTY:SET_CURRENT", command, error));
+  assert(CommandDecoder::decode("EMPTY:SET_CURRENT", command, error));
   assert(command.type == CmdType::EMPTY_DISTANCE_SET_CURRENT);
-  assert(!ProtocolCodec::parseCommand("EMPTY:SET_CURRENT distance_mm=112.55", command, error));
+  assert(!CommandDecoder::decode("EMPTY:SET_CURRENT distance_mm=112.55", command, error));
   expect_reason(error.c_str(), "INVALID_PARAM");
-  assert(ProtocolCodec::parseCommand("EMPTY:SET distance_mm=112.55", command, error));
+  assert(CommandDecoder::decode("EMPTY:SET distance_mm=112.55", command, error));
   assert(command.type == CmdType::EMPTY_DISTANCE_SET);
   expect_float_close(command.emptyDistance.distanceMm, 112.55f);
 
-  assert(ProtocolCodec::parseCommand("DEBUG:DEGRADED_START enabled=true", command, error));
+  assert(CommandDecoder::decode("DEBUG:DEGRADED_START enabled=true", command, error));
   assert(command.type == CmdType::DEGRADED_START_SET);
   assert(command.degradedStart.enabled);
 
-  assert(ProtocolCodec::parseCommand("SAFETY:LEAVE_PROTECTION enabled=off", command, error));
+  assert(CommandDecoder::decode("SAFETY:LEAVE_PROTECTION enabled=off", command, error));
   assert(command.type == CmdType::LEAVE_PROTECTION_SET);
   assert(!command.leaveProtection.enabled);
 
-  assert(ProtocolCodec::parseCommand("DEBUG:FALL_STOP mode=disabled", command, error));
+  assert(CommandDecoder::decode("DEBUG:FALL_STOP mode=disabled", command, error));
   assert(command.type == CmdType::FALL_STOP_SET);
   assert(!command.fallStop.enabled);
 
-  assert(!ProtocolCodec::parseCommand("DEBUG:DEGRADED_START enabled=maybe", command, error));
+  assert(!CommandDecoder::decode("DEBUG:DEGRADED_START enabled=maybe", command, error));
   expect_reason(error.c_str(), "INVALID_PARAM");
 }
 
@@ -1458,20 +1542,20 @@ void test_protocol_parse_legacy_commands() {
   Command command{};
   String error;
 
-  assert(ProtocolCodec::parseCommand("F:40,I:90,E:1", command, error));
+  assert(CommandDecoder::decode("F:40,I:90,E:1", command, error));
   assert(command.type == CmdType::LEGACY_FIE);
   assert(command.wave.freqHz > 39.99f && command.wave.freqHz < 40.01f);
   assert(command.wave.intensity == 90);
   assert(command.wave.hasEnable);
   assert(command.wave.enable);
 
-  assert(ProtocolCodec::parseCommand("I:50", command, error));
+  assert(CommandDecoder::decode("I:50", command, error));
   assert(command.type == CmdType::LEGACY_FIE);
   assert(command.wave.freqHz == -1);
   assert(command.wave.intensity == 50);
   assert(!command.wave.hasEnable);
 
-  assert(ProtocolCodec::parseCommand("E:0", command, error));
+  assert(CommandDecoder::decode("E:0", command, error));
   assert(command.type == CmdType::LEGACY_FIE);
   assert(command.wave.freqHz == -1);
   assert(command.wave.intensity == -1);
@@ -1489,7 +1573,7 @@ void test_protocol_encode_snapshot_contract() {
   snapshot.degradedStartEnabled = true;
   snapshot.leaveStopEnabled = false;
 
-  const String encoded = ProtocolCodec::encodeSnapshot(snapshot);
+  const String encoded = EventEncoder::encodeSnapshot(snapshot);
   expect_contains(encoded, "SNAPSHOT:");
   expect_contains(encoded, "top_state=RUNNING");
   expect_contains(encoded, "start_ready=1");
@@ -1498,7 +1582,7 @@ void test_protocol_encode_snapshot_contract() {
   expect_contains(encoded, "degraded_start_available=1");
   expect_contains(encoded, "degraded_start_enabled=1");
   expect_contains(encoded, "leave_stop_enabled=0");
-  assert(encoded.length() + 1 <= ProtocolCodec::kConnectSnapshotPayloadBudgetBytes);
+  assert(encoded.length() + 1 <= ProtocolSupport::kConnectSnapshotPayloadBudgetBytes);
   expect_not_contains(encoded, "platform_model=");
   expect_not_contains(encoded, "laser_installed=");
   expect_not_contains(encoded, "runtime_ready=");
@@ -1516,7 +1600,7 @@ void test_protocol_snapshot_contract_spec_required_slim_fields() {
   snapshot.degradedStartEnabled = false;
   snapshot.leaveStopEnabled = true;
 
-  const String encoded = ProtocolCodec::encodeSnapshot(snapshot);
+  const String encoded = EventEncoder::encodeSnapshot(snapshot);
   expect_contains(encoded, "SNAPSHOT:");
   expect_contains(encoded, "top_state=FAULT_STOP");
   expect_contains(encoded, "start_ready=0");
@@ -1526,11 +1610,11 @@ void test_protocol_snapshot_contract_spec_required_slim_fields() {
   expect_contains(encoded, "degraded_start_enabled=0");
   expect_contains(encoded, "leave_stop_enabled=1");
   expect_no_laser_sensor_profile_fields(encoded);
-  assert(encoded.length() + 1 <= ProtocolCodec::kConnectSnapshotPayloadBudgetBytes);
+  assert(encoded.length() + 1 <= ProtocolSupport::kConnectSnapshotPayloadBudgetBytes);
 }
 
 void test_protocol_ack_cap_contract_stays_bootstrap_truth() {
-  const String encoded = HubAckBuilder::cap(
+  const String encoded = CommandAckBuilder::cap(
       "SW-HUB-1.0.0",
       "dev-local",
       "sonicwave_esp32s3_n16r8",
@@ -1553,12 +1637,12 @@ void test_protocol_ack_cap_contract_stays_bootstrap_truth() {
   expect_not_contains(encoded, "degraded_start_enabled=");
   expect_not_contains(encoded, "ota_slot=");
   expect_no_laser_sensor_profile_fields(encoded);
-  assert(encoded.length() + 1 <= ProtocolCodec::kCapTruthPayloadBudgetBytes);
+  assert(encoded.length() + 1 <= ProtocolSupport::kCapTruthPayloadBudgetBytes);
 }
 
 void test_protocol_golden_frame_fixture_core_cases() {
   {
-    const String encoded = HubAckBuilder::cap(
+    const String encoded = CommandAckBuilder::cap(
         "SW-HUB-1.0.0",
         "dev-local",
         "sonicwave_esp32s3_n16r8",
@@ -1577,7 +1661,7 @@ void test_protocol_golden_frame_fixture_core_cases() {
     snapshot.degradedStartAvailable = false;
     snapshot.degradedStartEnabled = false;
     snapshot.leaveStopEnabled = true;
-    const String encoded = ProtocolCodec::encodeSnapshot(snapshot);
+    const String encoded = EventEncoder::encodeSnapshot(snapshot);
     expect_reason(encoded.c_str(), GoldenFrames::snapshot_slim_ready_v1);
   }
 
@@ -1590,7 +1674,7 @@ void test_protocol_golden_frame_fixture_core_cases() {
     snapshot.degradedStartAvailable = true;
     snapshot.degradedStartEnabled = false;
     snapshot.leaveStopEnabled = true;
-    const String encoded = ProtocolCodec::encodeSnapshot(snapshot);
+    const String encoded = EventEncoder::encodeSnapshot(snapshot);
     expect_reason(encoded.c_str(), GoldenFrames::snapshot_slim_fault_v1);
   }
 
@@ -1602,7 +1686,7 @@ void test_protocol_golden_frame_fixture_core_cases() {
     stop.state = TopState::FAULT_STOP;
     std::snprintf(stop.stopReasonText, sizeof(stop.stopReasonText), "%s", "FALL_SUSPECTED");
     std::snprintf(stop.stopSourceText, sizeof(stop.stopSourceText), "%s", "BASELINE_MAIN_LOGIC");
-    const String encoded = ProtocolCodec::encodeEvent(stop);
+    const String encoded = EventEncoder::encode(stop);
     expect_reason(encoded.c_str(), GoldenFrames::evt_stop_fall_suspected_v1);
   }
 }
@@ -1616,7 +1700,7 @@ void test_protocol_encode_stream_contract() {
   event.ma12Ready = false;
   std::snprintf(event.measurementReason, sizeof(event.measurementReason), "%s", "READ_FAIL");
 
-  String encoded = ProtocolCodec::encodeEvent(event);
+  String encoded = EventEncoder::encode(event);
   expect_contains(encoded, "EVT:STREAM ");
   expect_contains(encoded, "seq=7");
   expect_contains(encoded, "ts_ms=1234");
@@ -1630,7 +1714,7 @@ void test_protocol_encode_stream_contract() {
   event.distance = 12.345f;
   event.weightKg = 67.891f;
   event.ma12WeightKg = 66.543f;
-  encoded = ProtocolCodec::encodeEvent(event);
+  encoded = EventEncoder::encode(event);
   expect_contains(encoded, "valid=1");
   expect_contains(encoded, "distance_mm=1234.50");
   expect_not_contains(encoded, "distance=");
@@ -1647,7 +1731,7 @@ void test_protocol_encode_stop_and_safety_contract() {
   safety.state = TopState::RUNNING;
   safety.waveStopped = true;
 
-  String encoded = ProtocolCodec::encodeEvent(safety);
+  String encoded = EventEncoder::encode(safety);
   expect_contains(encoded, "EVT:SAFETY ");
   expect_contains(encoded, "reason=USER_LEFT_PLATFORM");
   expect_contains(encoded, "code=100");
@@ -1663,7 +1747,7 @@ void test_protocol_encode_stop_and_safety_contract() {
   std::snprintf(stop.stopReasonText, sizeof(stop.stopReasonText), "%s", "FALL_SUSPECTED");
   std::snprintf(stop.stopSourceText, sizeof(stop.stopSourceText), "%s", "BASELINE_MAIN_LOGIC");
 
-  encoded = ProtocolCodec::encodeEvent(stop);
+  encoded = EventEncoder::encode(stop);
   expect_contains(encoded, "EVT:STOP ");
   expect_contains(encoded, "stop_reason=FALL_SUSPECTED");
   expect_contains(encoded, "stop_source=BASELINE_MAIN_LOGIC");
@@ -1673,62 +1757,62 @@ void test_protocol_encode_stop_and_safety_contract() {
 }
 
 void test_hub_ack_builder_core_contracts() {
-  String encoded = HubAckBuilder::cap("1.2.3", "build-1", "sonicwave_esp32s3_n16r8", 1, PlatformModel::PLUS, true);
+  String encoded = CommandAckBuilder::cap("1.2.3", "build-1", "sonicwave_esp32s3_n16r8", 1, PlatformModel::PLUS, true);
   expect_reason(encoded.c_str(), "ACK:CAP fw=1.2.3 build=build-1 board=sonicwave_esp32s3_n16r8 proto=1 platform_model=PLUS laser_installed=1 leave_stop_supported=1 stream_control_supported=1 cue_supported=1");
 
-  encoded = HubAckBuilder::cap("1.2.3", "build-1", "sonicwave_esp32s3_n16r8", 1, PlatformModel::BASE, false);
+  encoded = CommandAckBuilder::cap("1.2.3", "build-1", "sonicwave_esp32s3_n16r8", 1, PlatformModel::BASE, false);
   expect_reason(encoded.c_str(), "ACK:CAP fw=1.2.3 build=build-1 board=sonicwave_esp32s3_n16r8 proto=1 platform_model=BASE laser_installed=0 leave_stop_supported=1 stream_control_supported=1 cue_supported=1");
   expect_not_contains(encoded, "measurement_health=");
   expect_not_contains(encoded, "degraded_start_available=");
   expect_not_contains(encoded, "degraded_start_enabled=");
   expect_not_contains(encoded, "ota_slot=");
-  assert(encoded.length() + 1 <= ProtocolCodec::kCapTruthPayloadBudgetBytes);
+  assert(encoded.length() + 1 <= ProtocolSupport::kCapTruthPayloadBudgetBytes);
 
-  encoded = HubAckBuilder::deviceConfig(PlatformModel::BASE, false);
+  encoded = CommandAckBuilder::deviceConfig(PlatformModel::BASE, false);
   expect_reason(encoded.c_str(), "ACK:DEVICE_CONFIG platform_model=BASE laser_installed=0");
 
-  encoded = HubAckBuilder::deviceConfig(PlatformModel::PLUS, true);
+  encoded = CommandAckBuilder::deviceConfig(PlatformModel::PLUS, true);
   expect_reason(encoded.c_str(), "ACK:DEVICE_CONFIG platform_model=PLUS laser_installed=1");
 
-  encoded = HubAckBuilder::deviceProfileConfig(
+  encoded = CommandAckBuilder::deviceProfileConfig(
       "GET", PlatformModel::BASE, SensorProfileId::NONE, 0);
   expect_reason(encoded.c_str(),
       "ACK:DEVICE_CONFIG op=GET schema=1 platform_model=BASE sensor_profile=NONE laser_installed=0 generation=0");
-  assert(encoded.length() + 1 <= ProtocolCodec::kSingleNotifyPayloadBudget);
+  assert(encoded.length() + 1 <= ProtocolSupport::kSingleNotifyPayloadBudget);
 
-  encoded = HubAckBuilder::deviceProfileConfig(
+  encoded = CommandAckBuilder::deviceProfileConfig(
       "SET", PlatformModel::PLUS, SensorProfileId::CYD3S1612_IIC, UINT32_MAX);
   expect_reason(encoded.c_str(),
       "ACK:DEVICE_CONFIG op=SET schema=1 platform_model=PLUS sensor_profile=CYD3S1612_IIC laser_installed=1 generation=4294967295");
-  assert(encoded.length() + 1 <= ProtocolCodec::kSingleNotifyPayloadBudget);
+  assert(encoded.length() + 1 <= ProtocolSupport::kSingleNotifyPayloadBudget);
 
-  encoded = HubAckBuilder::deviceProfileConfigNack("SET", "INVALID_COMBINATION");
+  encoded = CommandAckBuilder::deviceProfileConfigNack("SET", "INVALID_COMBINATION");
   expect_reason(encoded.c_str(), "NACK:DEVICE_CONFIG op=SET reason=INVALID_COMBINATION");
-  encoded = HubAckBuilder::deviceProfileConfigNack("GET", "CONFIG_ERROR");
+  encoded = CommandAckBuilder::deviceProfileConfigNack("GET", "CONFIG_ERROR");
   expect_reason(encoded.c_str(), "NACK:DEVICE_CONFIG op=GET reason=CONFIG_ERROR");
 
   PlatformSnapshot snapshot{};
   snapshot.degradedStartEnabled = true;
   snapshot.degradedStartAvailable = true;
-  encoded = HubAckBuilder::degradedStart(snapshot);
+  encoded = CommandAckBuilder::degradedStart(snapshot);
   expect_reason(encoded.c_str(), "ACK:DEGRADED_START enabled=1 available=1");
 
   snapshot.degradedStartEnabled = false;
   snapshot.degradedStartAvailable = false;
-  encoded = HubAckBuilder::degradedStart(snapshot);
+  encoded = CommandAckBuilder::degradedStart(snapshot);
   expect_reason(encoded.c_str(), "ACK:DEGRADED_START enabled=0 available=0");
 
-  expect_reason(HubAckBuilder::ok().c_str(), "ACK:OK");
-  expect_reason(HubAckBuilder::unsupported().c_str(), "NACK:UNSUPPORTED");
-  expect_reason(HubAckBuilder::simpleNack("INVALID_PARAM").c_str(), "NACK:INVALID_PARAM");
-  expect_reason(HubAckBuilder::simpleNack("").c_str(), "NACK:");
-  expect_reason(HubAckBuilder::startRejected(FaultCode::FAULT_LOCKED).c_str(), "NACK:FAULT_LOCKED");
-  expect_reason(HubAckBuilder::startRejected(FaultCode::NOT_ARMED).c_str(), "NACK:NOT_ARMED");
+  expect_reason(CommandAckBuilder::ok().c_str(), "ACK:OK");
+  expect_reason(CommandAckBuilder::unsupported().c_str(), "NACK:UNSUPPORTED");
+  expect_reason(CommandAckBuilder::simpleNack("INVALID_PARAM").c_str(), "NACK:INVALID_PARAM");
+  expect_reason(CommandAckBuilder::simpleNack("").c_str(), "NACK:");
+  expect_reason(CommandAckBuilder::startRejected(FaultCode::FAULT_LOCKED).c_str(), "NACK:FAULT_LOCKED");
+  expect_reason(CommandAckBuilder::startRejected(FaultCode::NOT_ARMED).c_str(), "NACK:NOT_ARMED");
 
-  encoded = HubAckBuilder::deviceIdentity("sw1_b2de0cafc15d6c4e6c1bb70db34fafaf", 1);
+  encoded = CommandAckBuilder::deviceIdentity("sw1_b2de0cafc15d6c4e6c1bb70db34fafaf", 1);
   expect_reason(encoded.c_str(), GoldenFrames::ack_device_identity_v1);
 
-  encoded = HubAckBuilder::deviceSecurity(3, 2, 3, false);
+  encoded = CommandAckBuilder::deviceSecurity(3, 2, 3, false);
   expect_reason(encoded.c_str(), "ACK:DEVICE_SECURITY v=1 app_sv=3 efuse_sv=2 floor_sv=3 app_gate=0");
 }
 
@@ -1747,12 +1831,12 @@ void test_firmware_device_identity_contract() {
 
   Command command{};
   String error;
-  assert(ProtocolCodec::parseCommand("DEVICE:IDENTITY?", command, error));
+  assert(CommandDecoder::decode("DEVICE:IDENTITY?", command, error));
   assert(command.type == CmdType::DEVICE_IDENTITY_QUERY);
-  assert(!ProtocolCodec::parseCommand("DEVICE:IDENTITY? extra=1", command, error));
-  assert(ProtocolCodec::parseCommand("DEVICE:SECURITY?", command, error));
+  assert(!CommandDecoder::decode("DEVICE:IDENTITY? extra=1", command, error));
+  assert(CommandDecoder::decode("DEVICE:SECURITY?", command, error));
   assert(command.type == CmdType::DEVICE_SECURITY_QUERY);
-  assert(!ProtocolCodec::parseCommand("DEVICE:SECURITY? extra=1", command, error));
+  assert(!CommandDecoder::decode("DEVICE:SECURITY? extra=1", command, error));
 
   FirmwareSecurityVersionFacts securityFacts{};
   assert(FirmwareSecurityVersionProvider::read(securityFacts));
@@ -1783,7 +1867,7 @@ void test_ble_identity_tag_contract() {
 }
 
 void test_hub_ack_builder_calibration_contracts() {
-  String encoded = HubAckBuilder::calibrationPoint(
+  String encoded = CommandAckBuilder::calibrationPoint(
       3,
       1234,
       12.345f,
@@ -1802,50 +1886,50 @@ void test_hub_ack_builder_calibration_contracts() {
   model.coefficients[1] = 2.345678f;
   model.coefficients[2] = 3.456789f;
 
-  encoded = HubAckBuilder::calibrationModel(model);
+  encoded = CommandAckBuilder::calibrationModel(model);
   expect_reason(
       encoded.c_str(),
       "ACK:CAL_MODEL type=QUADRATIC ref=10.1235 c0=1.234567 c1=2.345678 c2=3.456789 ready=1");
 
-  encoded = HubAckBuilder::calibrationSetModel(model);
+  encoded = CommandAckBuilder::calibrationSetModel(model);
   expect_reason(
       encoded.c_str(),
       "ACK:CAL_SET_MODEL type=QUADRATIC ref=10.1235 c0=1.234567 c1=2.345678 c2=3.456789 ready=1");
 
-  encoded = HubAckBuilder::calibrationSetModelRejected(CalibrationModelType::LINEAR, "NON_MONOTONIC");
+  encoded = CommandAckBuilder::calibrationSetModelRejected(CalibrationModelType::LINEAR, "NON_MONOTONIC");
   expect_reason(encoded.c_str(), "NACK:CAL_SET_MODEL type=LINEAR reason=NON_MONOTONIC");
 
-  encoded = HubAckBuilder::calibrationSetModelRejected(CalibrationModelType::QUADRATIC, "");
+  encoded = CommandAckBuilder::calibrationSetModelRejected(CalibrationModelType::QUADRATIC, "");
   expect_reason(encoded.c_str(), "NACK:CAL_SET_MODEL type=QUADRATIC reason=");
 }
 
 void test_hub_ack_builder_safety_contracts() {
-  String encoded = HubAckBuilder::fallStop(false, "WARNING_ONLY");
+  String encoded = CommandAckBuilder::fallStop(false, "WARNING_ONLY");
   expect_reason(encoded.c_str(), "ACK:FALL_STOP enabled=0 mode=WARNING_ONLY");
 
-  encoded = HubAckBuilder::fallStop(true, "ABNORMAL_STOP");
+  encoded = CommandAckBuilder::fallStop(true, "ABNORMAL_STOP");
   expect_reason(encoded.c_str(), "ACK:FALL_STOP enabled=1 mode=ABNORMAL_STOP");
 
-  encoded = HubAckBuilder::leaveProtection(true, "ENABLED_PAUSE");
+  encoded = CommandAckBuilder::leaveProtection(true, "ENABLED_PAUSE");
   expect_reason(
       encoded.c_str(),
       "ACK:LEAVE_PROTECTION enabled=1 supported=1 effect=ENABLED_PAUSE");
 
-  encoded = HubAckBuilder::leaveProtection(false, "WARNING_ONLY");
+  encoded = CommandAckBuilder::leaveProtection(false, "WARNING_ONLY");
   expect_reason(
       encoded.c_str(),
       "ACK:LEAVE_PROTECTION enabled=0 supported=1 effect=WARNING_ONLY");
 
-  encoded = HubAckBuilder::motionSampling(true, true);
+  encoded = CommandAckBuilder::motionSampling(true, true);
   expect_reason(encoded.c_str(), "ACK:MOTION_SAMPLING enabled=1 fall_action_suppressed=1");
 
-  encoded = HubAckBuilder::motionSampling(false, false);
+  encoded = CommandAckBuilder::motionSampling(false, false);
   expect_reason(encoded.c_str(), "ACK:MOTION_SAMPLING enabled=0 fall_action_suppressed=0");
 
-  encoded = HubAckBuilder::streamSubscription(true, 10);
+  encoded = CommandAckBuilder::streamSubscription(true, 10);
   expect_reason(encoded.c_str(), "ACK:STREAM enabled=1 supported=1 rate_hz=10");
 
-  encoded = HubAckBuilder::streamSubscription(false, ProtocolCodec::kStreamDefaultRateHz);
+  encoded = CommandAckBuilder::streamSubscription(false, ProtocolSupport::kStreamDefaultRateHz);
   expect_reason(encoded.c_str(), "ACK:STREAM enabled=0 supported=1 rate_hz=10");
 }
 
@@ -1948,6 +2032,7 @@ int main() {
   test_degraded_start_policy_profiles();
   test_user_left_policy_actions();
   test_protocol_parse_core_commands();
+  test_model_repair_commands();
   test_protocol_parse_config_and_safety_commands();
   test_protocol_parse_legacy_commands();
   test_protocol_encode_snapshot_contract();
@@ -2199,10 +2284,10 @@ def run() -> None:
       "-I",
       str(ROOT / "src"),
       str(main_cpp),
-      str(ROOT / "src/core/ProtocolCodec.cpp"),
       str(ROOT / "src/core/ProtocolSupport.cpp"),
       str(ROOT / "src/core/ProtocolBoundary.cpp"),
       str(ROOT / "src/core/CommandDecoder.cpp"),
+      str(ROOT / "src/services/DeviceConfigCommandService.cpp"),
       str(ROOT / "src/core/EventEncoder.cpp"),
       str(ROOT / "src/modules/laser/PresenceContractEvaluator.cpp"),
       str(ROOT / "src/modules/laser/BaselineEvidenceEvaluator.cpp"),

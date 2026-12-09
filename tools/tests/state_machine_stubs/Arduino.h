@@ -13,7 +13,10 @@ using std::uint8_t;
 using std::uint16_t;
 using std::uint32_t;
 
-#if !defined(__APPLE__) && !defined(__FreeBSD__)
+// macOS/BSD and glibc 2.38+ declare strlcpy themselves; redefining it inline
+// there is a compile error with gcc (seen on the GitHub ubuntu runner).
+#if !defined(__APPLE__) && !defined(__FreeBSD__) && \
+    !(defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 38)))
 inline size_t strlcpy(char* dst, const char* src, size_t size) {
   const size_t len = std::strlen(src);
   if (size) {

@@ -87,7 +87,7 @@ struct TxMsg {
   char line[512]{};
   uint32_t enqueuedAtMs = 0;
   uint32_t streamGeneration = 0;
-  uint32_t streamSessionId = 0;
+  uint32_t sourceSessionId = 0;
 };
 struct FakeQueue { std::deque<TxMsg> messages; };
 using QueueHandle_t = FakeQueue*;
@@ -133,7 +133,8 @@ struct FakeOtaManager {
 class BleTransport {
 public:
   using TxMsg = ::TxMsg;
-  enum class TxFrameClass : uint8_t { STREAM_EVENT };
+  enum class TxFrameClass : uint8_t { STREAM_EVENT, ACK };
+  TxFrameClass classifyTxLine(const char*) const { return TxFrameClass::ACK; }
   FakeQueue control, stream;
   std::mutex mutex;
   QueueHandle_t txControlQueue = &control;
@@ -150,8 +151,9 @@ public:
   std::vector<std::string> skipped;
 
   void enqueueStream(const char* line) { assert(enqueueStreamTxLineRaw(line)); }
-  void enqueueControl(const char* line) {
+  void enqueueControl(const char* line, uint32_t sourceSessionId = 0) {
     TxMsg message{};
+    message.sourceSessionId = sourceSessionId;
     strlcpy(message.line, line, sizeof(message.line));
     assert(xQueueSend(txControlQueue, &message, 0) == pdTRUE);
   }
@@ -164,7 +166,7 @@ public:
   bool enqueueStreamTxLineRaw(const char* line);
   bool businessCommandBlockedByOta(const String& line) const;
   void txTaskLoop();
-  void sendLineNow(const char* line) { sent.emplace_back(line); }
+  void sendLineNow(const char* line, uint32_t) { sent.emplace_back(line); }
   void noteTxSendSkipped(TxFrameClass, const char*, const char* line) {
     skipped.emplace_back(line);
   }
@@ -183,12 +185,13 @@ int main() {
   transport.otaManager.blocking = true;
   for (const char* command : {
            "DEVICE:SET_CONFIG platform_model=PLUS,sensor_profile=J100_485",
+           "DEVICE:SET_MODEL platform_model=PLUS", "DEVICE:RESET_MODEL",
            "EMPTY:SET_CURRENT", "empty:set_current", "EMPTY:SET distance_mm=112.55",
            "EMPTY:CLEAR", "empty:clear", "SCALE:ZERO", "scale:zero",
            "SCALE:CAL 112.55,1.0", "CAL:ZERO"}) {
     assert(transport.businessCommandBlockedByOta(String(command)));
   }
-  for (const char* command : {"EMPTY:GET", "DEVICE:GET_CONFIG", "CAP?", "SNAPSHOT?"}) {
+  for (const char* command : {"EMPTY:GET", "DEVICE:GET_CONFIG", "DEVICE:INFO?", "DEVICE:MODEL?", "CAP?", "SNAPSHOT?"}) {
     assert(!transport.businessCommandBlockedByOta(String(command)));
   }
   transport.otaManager.blocking = false;
@@ -227,6 +230,14 @@ int main() {
   assert(transport.sent.size() == 3 &&
          transport.sent.back() == "EVT:STREAM latest");
   std::puts("PASS: production BLE stream generation and session fence");
+
+  transport.enqueueControl("ACK:DEVICE_MODEL op=GET old_device", transport.sessionId);
+  ++transport.sessionId;
+  transport.enqueueControl("ACK:DEVICE_MODEL op=GET new_device", transport.sessionId);
+  transport.drain();
+  assert(transport.sent.size() == 4 && transport.sent.back() == "ACK:DEVICE_MODEL op=GET new_device");
+  assert(transport.skipped.back() == "ACK:DEVICE_MODEL op=GET old_device");
+  std::puts("PASS: queued command reply belongs to the requesting BLE connection");
 }
 '''
 
@@ -271,8 +282,12 @@ struct StopEvent {
   std::string reason;
   VerificationStopSource source;
 };
+struct StateMachineLock {
+  struct Guard { explicit Guard(StateMachineLock&) {} };
+};
 class SystemStateMachine {
 public:
+  mutable StateMachineLock lock_;
   TopState st = TopState::IDLE;
   FaultCode blocking_fault_code = FaultCode::NONE;
   FaultCode pause_reason_code = FaultCode::NONE;
@@ -368,6 +383,7 @@ int main() {
 CAL_RESET_HARNESS = r'''
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 
@@ -375,9 +391,7 @@ using String = std::string;
 using std::isfinite;
 #define SW_VERBOSE_SERIAL_PRINTF(...) ((void)0)
 
-struct Preferences {};
-static bool bindingWriteOk = true;
-static bool clearModelBinding(Preferences&) { return bindingWriteOk; }
+
 struct ScopedSemaphore {
   explicit ScopedSemaphore(bool available) : available(available) {}
   bool held() const { return available; }
@@ -392,7 +406,9 @@ struct EmptyDistanceRecord {
 };
 struct FakeModelStore {
   bool clearOk = true;
-  bool clearModel(Preferences&) const { return clearOk; }
+  bool opened = true;
+  bool activeNamespace() const { return opened; }
+  bool clearWeightModel() const { return clearOk; }
 };
 struct FakeDistanceStateChain {
   void reset(const char*) {}
@@ -405,25 +421,39 @@ struct FakeStateMachine {
   void setRuntimeReady(bool) {}
   void setStartReadiness(bool, float) {}
 };
+enum class TopState { IDLE };
+inline uint32_t millis() { return 0; }
 class LaserModule {
 public:
-  bool profileTransitionMutex = true;
-  bool preferencesOpened = true;
+  int factsPublished = 0;
+  int startReadinessWrites = 0;
+  struct FactsPublishOnExit {
+    explicit FactsPublishOnExit(LaserModule& owner) : owner_(owner) {}
+    ~FactsPublishOnExit() { ++owner_.factsPublished; }
+    LaserModule& owner_;
+  };
+  FakeStateMachine* syncedStatePort() { ++factsPublished; return statePort; }
+  void writeStartReadiness(uint32_t, const char*, TopState, bool, float, const char*) {
+    ++startReadinessWrites;
+  }
   bool identityValid = true;
   bool mutationBlocked = false;
-  bool calibrationModelReady = true;
-  bool emptyDistanceReady = true;
   bool needSendParams = false;
-  float zeroDistance = 9.0f;
-  float scaleFactor = 3.0f;
-  struct { bool schema1Managed = true; } deviceConfig;
-  struct { float calibrationZeroDistance = 0.0f; } dualZero;
-  Preferences preferences;
-  CalibrationModel calibrationModel;
-  EmptyDistanceRecord emptyDistanceRecord{112.55f};
-  FakeModelStore calibrationModelStore;
+  // Mirrors LaserConfigurationRuntime / LaserDecisionRuntime field names.
+  struct {
+    bool profileTransitionMutex = true;
+    bool calibrationModelReady = true;
+    bool emptyDistanceReady = true;
+    float zeroDistance = 9.0f;
+    float scaleFactor = 3.0f;
+    struct { bool schema1Managed = true; } deviceConfig;
+    struct { float calibrationZeroDistance = 0.0f; } dualZero;
+    CalibrationModel calibrationModel;
+    EmptyDistanceRecord emptyDistanceRecord{112.55f};
+    FakeModelStore productStore;
+  } configurationRuntime;
+  struct { FakeRhythmStateJudge rhythmStateJudge; } decisionRuntime;
   FakeDistanceStateChain distanceStateChain;
-  FakeRhythmStateJudge rhythmStateJudge;
   FakeStateMachine* statePort = nullptr;
 
   bool configIdentityValid() const { return identityValid; }
@@ -446,7 +476,15 @@ int main() {
   {
     LaserModule laser;
     String reason;
-    bindingWriteOk = false;
+    laser.configurationRuntime.productStore.opened = false;
+    assert(!laser.clearCalibrationParameters(reason));
+    assert(reason == "CONFIG_ERROR");
+    assert(!laser.needSendParams);
+  }
+  {
+    LaserModule laser;
+    String reason;
+    laser.configurationRuntime.productStore.clearOk = false;
     assert(!laser.clearCalibrationParameters(reason));
     assert(reason == "NVS_WRITE_FAILED");
     assert(!laser.needSendParams);
@@ -454,21 +492,17 @@ int main() {
   {
     LaserModule laser;
     String reason;
-    bindingWriteOk = true;
-    laser.calibrationModelStore.clearOk = false;
-    assert(!laser.clearCalibrationParameters(reason));
-    assert(reason == "NVS_WRITE_FAILED");
-    assert(!laser.needSendParams);
-  }
-  {
-    LaserModule laser;
-    String reason;
-    bindingWriteOk = true;
+    FakeStateMachine fsm;
+    laser.statePort = &fsm;
     assert(laser.clearCalibrationParameters(reason));
     assert(laser.needSendParams);
-    assert(!laser.calibrationModelReady);
-    assert(laser.emptyDistanceReady);
-    assert(laser.emptyDistanceRecord.distanceRuntime == 112.55f);
+    // R7c: the clear writes start readiness through the single exit and
+    // publishes measurement facts before the configuration lock is released.
+    assert(laser.startReadinessWrites == 1);
+    assert(laser.factsPublished >= 2);
+    assert(!laser.configurationRuntime.calibrationModelReady);
+    assert(laser.configurationRuntime.emptyDistanceReady);
+    assert(laser.configurationRuntime.emptyDistanceRecord.distanceRuntime == 112.55f);
   }
   std::puts("PASS: production CAL:ZERO clear publishes PARAMS only after success");
 }
@@ -490,7 +524,7 @@ def compile_and_run(source: str, label: str, directory: Path) -> None:
 def main() -> None:
     ble = (ROOT / "src/transport/ble/BleTransport.cpp").read_text()
     state = (ROOT / "src/core/SystemStateMachine.cpp").read_text()
-    laser = (ROOT / "src/modules/laser/LaserModule.cpp").read_text()
+    laser = (ROOT / "src/modules/laser/LaserModuleConfiguration.cpp").read_text()
     ble_methods = "\n\n".join(
         method(ble, signature)
         for signature in (

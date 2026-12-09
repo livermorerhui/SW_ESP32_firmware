@@ -348,7 +348,7 @@ CUE 的峰值目标使用 `MAX_AMPLITUDE=8826`，所以名义峰值与 WAVE 强�
 
 - [WaveModule.h](../../src/modules/wave/WaveModule.h)：WAVE 频率/强度接口、I2S owner 的声明。
 - [WaveModule.cpp](../../src/modules/wave/WaveModule.cpp)：16 kHz/16-bit I2S、唯一 `audioTask`、WAVE ramp 和 `i2s_write` 路径。
-- [ProtocolCodec.h](../../src/core/ProtocolCodec.h)：现有 WAVE 命令和 `0..50 Hz`、`0..120` 解析限制。
+- `ProtocolCodec.h`（2026-12-09 已删除，见 `src/core/ProtocolSupport.h`）：现有 WAVE 命令和 `0..50 Hz`、`0..120` 解析限制。
 - [BleTransport.cpp](../../src/transport/ble/BleTransport.cpp)：BLE 连接/断开事件投递路径。
 - [SystemStateMachine.cpp](../../src/core/SystemStateMachine.cpp)：WAVE 开始/停止和断开后的安全停波 owner。
 - [GlobalConfig.h](../../src/config/GlobalConfig.h)：I2S 端口、采样率、缓冲区和 WAVE 幅度限制。

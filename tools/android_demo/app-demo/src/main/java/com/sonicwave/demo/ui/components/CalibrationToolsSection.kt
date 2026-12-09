@@ -382,6 +382,7 @@ private fun WeightModelSummary(uiState: UiState) {
         WeightModelStatusUi.NOT_SET -> R.string.weight_model_status_unset
         WeightModelStatusUi.PENDING -> R.string.weight_model_status_pending
         WeightModelStatusUi.SET -> R.string.weight_model_status_set
+        WeightModelStatusUi.READ_FAILED -> R.string.device_field_failed
         WeightModelStatusUi.INVALID -> R.string.weight_model_status_invalid
         WeightModelStatusUi.READBACK_MISMATCH -> R.string.weight_model_status_mismatch
     }

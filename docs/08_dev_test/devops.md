@@ -110,12 +110,17 @@ python3 tools/test_runner/run_tests.py --config tools/test_runner/config/targets
 
 ## 10. 主机单元测试清单（无需硬件）
 
-这些测试在电脑上直接编译生产源码（配假对象或桩），不烧录、不连设备。截至 2026-12-01，CI 只跑固件构建和 BLE 运行器自检，**这些主机单测尚未接入 CI**（进度表支线 S3）。
+这些测试在电脑上直接编译生产源码（配假对象或桩），不烧录、不连设备。`python3 tools/run_host_tests.py` 一次跑完下表中的测试脚本（表末 `test_bootchain_baseline_build_flags.py` 与 `ble_contract_gap_audit.py` 两行除外，需单独运行）；CI 的 `host-tests` 任务运行同一命令（2026-12-09，R1）。新增主机测试时把脚本加进 `tools/run_host_tests.py` 的列表。`tools/test_bootchain_baseline_build_flags.py` 名字像测试，实际是回滚基线环境的 PlatformIO 预构建脚本，不在列表中。
 
 | 命令 | 测什么 |
 |---|---|
 | `python3 tools/run_state_machine_unit_tests.py` | `SystemStateMachine`：开始门禁、就绪转换、离台/摔倒/断连/测量不可用的动作、故障恢复计时（单线程） |
-| `python3 tools/run_state_machine_concurrency_tests.py` | 状态机并发：交错注入与 ThreadSanitizer 双线程压测。**当前预期失败**，记录已知问题（固件架构 §6.4）；`--report` 只打印不失败 |
+| `python3 tools/run_state_machine_concurrency_tests.py` | 状态机并发：交错注入（模拟遇锁阻塞）与 ThreadSanitizer 双线程压测；R2 加锁后应通过（固件架构 §6.5） |
+| `python3 tools/run_measurement_facts_mailbox_tests.py` | 测量事实信箱：往返、读取时判样本时效、发布等状态机锁、双线程不混读（含 ThreadSanitizer）；固件架构 §6.6 |
+| `python3 tools/test_laser_facts_publish_gate.py` | 源码门禁：`LaserModule` 改状态机前先发布测量事实；配置锁后紧跟 `FactsPublishOnExit`（含植入违规自检） |
+| `python3 tools/test_archived_model_readers.py` | 1.1.5 修复型号后，原版 1.1.2–1.1.4 读取器仍读到正确型号 |
+| `python3 tools/run_command_decoder_unit_tests.py` | 全部 BLE 命令的解析结果与错误文案（特征测试，含旧 F/I/E 回退的已知怪癖） |
+| `python3 tools/run_rhythm_state_judge_unit_tests.py` | 律动判定：危险带停波、异常未恢复转危险、摔倒候选确认与排除；距离模式用正式 J100 与 CYD3S1612 阈值 |
 | `python3 tools/run_evaluator_unit_tests.py` | 纯判定组件、编解码、协议 golden frames、OTA 管理、身份标签等 |
 | `python3 tools/run_device_config_store_unit_tests.py` | 型号/传感器配置的 NVS 事务、迁移与断电切点 |
 | `python3 tools/run_laser_reader_unit_tests.py` | 统一测距 reader（485 / IIC）切换与读取 |

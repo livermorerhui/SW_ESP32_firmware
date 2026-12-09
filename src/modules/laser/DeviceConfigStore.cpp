@@ -240,6 +240,28 @@ bool sameConfig(const DeviceConfigSnapshot& left, const DeviceConfigSnapshot& ri
 
 }  // namespace
 
+void DeviceConfigStore::encodeCommitted(
+    const DeviceConfigSnapshot& config, uint8_t (&out)[kCommittedSize]) {
+  encodeRecord(config, kCommittedMarker, out);
+}
+
+bool DeviceConfigStore::decodeCommitted(
+    const uint8_t (&bytes)[kCommittedSize], DeviceConfigSnapshot& out) {
+  const auto model = static_cast<PlatformModel>(bytes[5]);
+  const auto profile = static_cast<SensorProfileId>(bytes[6]);
+  if (memcmp(bytes, kMagic, sizeof(kMagic)) != 0 || bytes[4] != kSchema ||
+      bytes[7] != 0 || readU32Le(bytes + 12) != kCommittedMarker ||
+      readU32Le(bytes + 16) != crc32(bytes, 16) || !isKnownPlatformModel(model) ||
+      !isKnownSensorProfile(profile) ||
+      (model != PlatformModel::PLUS && profile != SensorProfileId::NONE)) return false;
+  out.platformModel = model;
+  out.sensorProfile = profile;
+  out.generation = readU32Le(bytes + 8);
+  out.laserInstalled = platformModelImpliesLaserInstalled(model);
+  out.schema1Managed = true;
+  return true;
+}
+
 DeviceConfigLoadResult DeviceConfigStore::load(
     Preferences& preferences,
     bool storageOpened) const {

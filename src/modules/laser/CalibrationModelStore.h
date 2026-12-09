@@ -46,12 +46,12 @@ public:
       Preferences& preferences,
       const EmptyDistanceRecord& record) const;
   bool clearEmptyDistance(Preferences& preferences) const;
-  bool isModelFinite(const CalibrationModel& model) const;
-  bool isModelMonotonic(const CalibrationModel& model) const;
-  bool isModelMonotonic(
+  static bool isModelFinite(const CalibrationModel& model);
+  static bool isModelMonotonic(const CalibrationModel& model);
+  static bool isModelMonotonic(
       const CalibrationModel& model,
       float minDistance,
-      float maxDistance) const;
+      float maxDistance);
 
 private:
   struct ModelRecordKeys {
