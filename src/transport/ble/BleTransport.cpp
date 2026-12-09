@@ -11,6 +11,8 @@
 
 static BleTransport* g_self = nullptr;
 static constexpr uint8_t kControlQueueLen = 8;
+static constexpr uint8_t kOtaQueueLen = 8;
+static constexpr uint32_t kOtaTaskStackBytes = 8192;
 // DEVICE:SET_CONFIG runs parsing, persistence, verification, and reader
 // switching on BleCtrl. The former 4096-byte stack overflowed on hardware.
 static constexpr uint32_t kControlTaskStackBytes = 12288;
@@ -291,7 +293,7 @@ class MyOtaDataCallbacks : public BLECharacteristicCallbacks {
     if (!g_self->enqueueOtaDataWrite(raw)) {
       SW_VERBOSE_SERIAL_PRINTF("[OTA] event=queue_rejected kind=data bytes=%u\n",
           static_cast<unsigned>(raw.size()));
-      g_self->otaManager.onRxQueueFull();
+      g_self->noteOtaDataWriteRejected();
     }
   }
 };
@@ -336,7 +338,7 @@ void BleTransport::begin(CommandBus* cb, const char* deviceName, const char* adv
   lastDisconnectRawReason = 0;
 
   controlQueue = xQueueCreate(kControlQueueLen, sizeof(ControlMsg));
-  otaQueue = xQueueCreate(8, sizeof(OtaMsg));
+  otaQueue = xQueueCreate(kOtaQueueLen, sizeof(OtaMsg));
   txControlQueue = xQueueCreate(kTxControlQueueLen, sizeof(TxMsg));
   txStreamQueue = xQueueCreate(kTxStreamQueueLen, sizeof(TxMsg));
   streamSendMutex = xSemaphoreCreateMutex();
@@ -351,7 +353,7 @@ void BleTransport::begin(CommandBus* cb, const char* deviceName, const char* adv
     HumanReadableLog::error("蓝牙控制任务创建失败");
     return;
   }
-  xTaskCreatePinnedToCore(otaTaskThunk, "BleOta", 8192, this, 3, &otaTaskHandle, 1);
+  xTaskCreatePinnedToCore(otaTaskThunk, "BleOta", kOtaTaskStackBytes, this, 3, &otaTaskHandle, 1);
   xTaskCreatePinnedToCore(txTaskThunk, "BleTx", 4096, this, 3, &txTaskHandle, 1);
 
   const char* resolvedDeviceName =
@@ -1104,6 +1106,25 @@ bool BleTransport::enqueueOtaDataWrite(const std::string& raw) {
   return enqueueOtaWrite(OtaMsg::Type::DATA, raw);
 }
 
+// Runs on the BLE stack callback task. All OTA state, flash and status work
+// belongs to the BleOta task, so a rejected data write is only recorded here.
+// When the queue is full the OTA task still has messages to take and services
+// the record at the next one, so the wake-up event failing to fit is expected
+// and not logged; it only matters when the write was rejected for another
+// reason (oversized value) while the queue had room.
+void BleTransport::noteOtaDataWriteRejected() {
+  otaManager.noteRxQueueRejected();
+  (void)enqueueOtaEvent(OtaMsg::Type::RX_OVERFLOW);
+}
+
+bool BleTransport::enqueueOtaEvent(OtaMsg::Type type) {
+  if (!otaQueue) return false;
+  OtaMsg msg{};
+  msg.type = type;
+  msg.enqueuedAtMs = millis();
+  return xQueueSend(otaQueue, &msg, 0) == pdTRUE;
+}
+
 bool BleTransport::enqueueOtaWrite(OtaMsg::Type type, const std::string& raw) {
   if (!otaQueue) return false;
   if (raw.empty() || raw.size() > sizeof(OtaMsg::payload)) {
@@ -1746,7 +1767,17 @@ void BleTransport::otaTaskLoop() {
       continue;
     }
 
+    // A data write dropped by the BLE callback fails the session here, on
+    // the OTA task, before any message queued ahead of the dropped write is
+    // processed (the transfer has a gap either way).
+    otaManager.servicePendingRxOverflow();
+
     const uint32_t latencyMs = millis() - msg.enqueuedAtMs;
+    if (msg.type == OtaMsg::Type::RX_OVERFLOW) {
+      SW_VERBOSE_SERIAL_PRINTF("[OTA] event=rx_overflow_process latency_ms=%lu\n",
+          static_cast<unsigned long>(latencyMs));
+      continue;
+    }
     if (msg.type == OtaMsg::Type::BLE_DISCONNECTED) {
       SW_VERBOSE_SERIAL_PRINTF("[OTA] event=disconnect_process latency_ms=%lu\n",
           static_cast<unsigned long>(latencyMs));

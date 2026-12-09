@@ -6,6 +6,7 @@
 #include <mbedtls/sha256.h>
 #include "core/PlatformSnapshotOwner.h"
 #include "config/GlobalConfig.h"
+#include "ota/FirmwareOtaRxOverflowLatch.h"
 #include "ota/FirmwareOtaTypes.h"
 
 enum class FirmwareOtaTransferMode : uint8_t {
@@ -52,7 +53,14 @@ public:
   FirmwareOtaError handleControlJson(const String& rawJson);
   FirmwareOtaError handleDataFrame(const uint8_t* data, size_t length);
   void onBleDisconnected();
-  void onRxQueueFull();
+  // Safe from any task, including the BLE stack callback: only records that an
+  // OTA data write was dropped. Changes no OTA state.
+  void noteRxQueueRejected();
+  // OTA task only. Turns rejections recorded since the last call into one
+  // RX_QUEUE_FULL failure with the per-state effect of fail(); a no-op when
+  // nothing was rejected or no transfer is active. Returns true if it failed
+  // the session.
+  bool servicePendingRxOverflow();
 
   static const char* stateName(FirmwareOtaState state);
   static const char* errorCodeName(FirmwareOtaError error);
@@ -116,6 +124,7 @@ private:
   const esp_partition_t* updatePartition = nullptr;
   const esp_partition_t* bootPartition = nullptr;
   bool otaHandleActive = false;
+  FirmwareOtaRxOverflowLatch rxOverflowLatch;
   mbedtls_sha256_context shaContext{};
   bool shaStarted = false;
 };

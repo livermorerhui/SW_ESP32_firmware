@@ -42,6 +42,7 @@ public:
   void notifyOtaStatus(const String& json) override;
   bool enqueueOtaControlWrite(const std::string& raw);
   bool enqueueOtaDataWrite(const std::string& raw);
+  void noteOtaDataWriteRejected();
 
 private:
   struct ControlMsg {
@@ -54,7 +55,9 @@ private:
   };
 
   struct OtaMsg {
-    enum class Type : uint8_t { CONTROL, DATA, BLE_DISCONNECTED };
+    // RX_OVERFLOW carries no payload: it only wakes the OTA task so it
+    // services FirmwareOtaManager's rejection latch.
+    enum class Type : uint8_t { CONTROL, DATA, BLE_DISCONNECTED, RX_OVERFLOW };
     Type type = Type::CONTROL;
     uint16_t length = 0;
     uint8_t payload[260]{};
@@ -194,6 +197,7 @@ private:
   void configureAdvertising(const char* deviceName, const char* advertisedModel);
   bool enqueueCommand(const std::string& raw);
   bool enqueueOtaWrite(OtaMsg::Type type, const std::string& raw);
+  bool enqueueOtaEvent(OtaMsg::Type type);
   bool enqueueConnectEvent();
   bool enqueueDisconnectEvent(uint32_t sessionIdValue,
                               uint16_t connIdValue,

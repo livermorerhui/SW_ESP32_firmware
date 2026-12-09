@@ -147,7 +147,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 ### ⑨ OTA 与设备身份区
 `ota/FirmwareOtaManager`、`ota/FirmwareRollbackConfirmation`、`core/FirmwareDeviceIdentityProvider`、`core/FirmwareSecurityVersionProvider`、`config/FirmwareIdentity.h`。
 
-其中 `ota/FirmwareOtaTypes`（OTA 状态与错误码名称）和 `ota/FirmwareOtaAbortPolicy`（各状态收到 ABORT / 失败时的处理，READY_TO_REBOOT 恢复启动分区）是不依赖 ESP-IDF 的纯判定层，由 `FirmwareOtaManager` 执行；主机测试 `python3 tools/run_ota_abort_policy_unit_tests.py`，带桩整链测试在 `python3 tools/run_evaluator_unit_tests.py`。
+其中 `ota/FirmwareOtaTypes`（OTA 状态与错误码名称）、`ota/FirmwareOtaAbortPolicy`（各状态收到 ABORT / 失败时的处理，READY_TO_REBOOT 恢复启动分区）和 `ota/FirmwareOtaRxOverflowLatch`（BLE 回调把被拒的数据写入交给 OTA 任务）是不依赖 ESP-IDF 的纯判定层，由 `FirmwareOtaManager` 执行；主机测试 `python3 tools/run_ota_abort_policy_unit_tests.py`，带桩整链测试在 `python3 tools/run_evaluator_unit_tests.py`。
 
 ### ⑩ 诊断与日志区
 `core/FirmwareDiagnostics*`（任务 `DiagnosticLog`）、`core/FirmwareLogPolicy`、`core/HumanReadableLog`、`core/VerboseSerial`、`core/LogMarkers`。
@@ -171,7 +171,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | 回调 | `onConnect/onDisconnect/onWrite` 只记录连接身份（`sessionId`、`connId`）和原始数据，投递到队列后立即返回，不做业务 |
 | `BleCtrl` 任务 | core 1，优先级 3，栈 12KB。从 `controlQueue`（长度 8）按顺序取：连接、断连、命令。先校验消息仍属于当前会话（session/connection fence），再调用 `CommandDecoder` → `CommandBus` → 命令服务；连接/断连交给 `BleLifecycleCoordinator`。空闲时处理广播参数放宽、卡死连接恢复 |
 | `BleTx` 任务 | core 1，优先级 3。两条发送队列组成 QueueSet：控制队列（长度 64，ACK/NACK/关键事件）优先；实时流队列长度 1，`xQueueOverwrite` 只保留最新一帧。发送前再次核对会话，旧会话的回包丢弃并计数 |
-| `BleOta` 任务 | core 1，优先级 3，独立 `otaQueue`（长度 8），与普通命令隔离 |
+| `BleOta` 任务 | core 1，优先级 3，独立 `otaQueue`（长度 `kOtaQueueLen`=8），与普通命令隔离。OTA 状态、ESP-IDF OTA 调用和 OTA 状态通知只在本任务执行；OTA 数据写入入队失败时，回调只在 `FirmwareOtaRxOverflowLatch`（原子计数）里记一笔并尝试投递无负载的 `RX_OVERFLOW` 唤醒事件，由本任务在处理下一条消息前判为 `RX_QUEUE_FULL` |
 | 可观测性 | 控制丢弃、关键丢弃、流替换、发送跳过等计数，在 `[BLE_TX_PRESSURE]`、`[BLE_LIFECYCLE]` 日志中输出 |
 
 设计意图：BLE 栈回调不阻塞；命令严格串行；控制回包不会被实时流挤掉；断开重连后旧请求的回包不会发给新连接。
@@ -244,7 +244,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | `LaserTask` | 1 | 2 | 测量与判定流水线 | **是**：在台、就绪、离台、摔倒、传感器健康、体重样本、配置故障停止 |
 | `DiagnosticLog` | 不绑 | 1 | 日志输出 | 否 |
 | Arduino `loop()` | — | — | 只 `delay(20)` | 否 |
-| BLE 栈回调 | 栈决定 | — | 只投递队列 | 否 |
+| BLE 栈回调（Bluedroid `BTC_TASK`） | 0 | 19 | 只投递队列；OTA 数据写入被拒时只记原子计数 | 否 |
 
 ### 6.2 共享数据与保护方式
 
@@ -253,6 +253,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | 波形目标参数 | 状态机（在 `BleCtrl` 或 `LaserTask` 中） | `I2S_Audio` | `portMUX` 临界区 + `volatile` ✅ |
 | 激光配置、传感器 reader | `BleCtrl`（配置/校准命令） | `LaserTask` | `profileTransitionMutex` ✅；reader 另有读写锁 |
 | BLE 发送队列 | 所有发布事件的任务 | `BleTx` | FreeRTOS 队列 ✅ |
+| OTA 会话状态（`FirmwareOtaManager`：状态、写句柄、计数、启动分区） | 只有 `BleOta` | `BleOta`；`BleCtrl` 只读 `state()` 判断是否拦截业务命令 | 写入单任务 ✅；BLE 回调的数据写入被拒只经 `FirmwareOtaRxOverflowLatch` 原子计数交给 `BleOta`（A10，2026-12-09）；`BleCtrl` 的单字节只读无锁，最多读到旧状态 |
 | **状态机内部字段** | `BleCtrl` 与 `LaserTask` | 两者 + `BleOta` | **无锁** ⚠️ |
 | **`LaserModule` 对外事实**（`isUserPresent`、`baselineReady`、`laserAvailable` 等） | `LaserTask` | 状态机在 `BleCtrl` 中读取 | **无锁** ⚠️ |
 

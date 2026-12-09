@@ -78,9 +78,19 @@ void FirmwareOtaManager::onBleDisconnected() {
   fail(FirmwareOtaError::BLE_DISCONNECTED, "ble_disconnected");
 }
 
-void FirmwareOtaManager::onRxQueueFull() {
-  if (!active()) return;
+void FirmwareOtaManager::noteRxQueueRejected() {
+  rxOverflowLatch.noteRejectedWrite();
+}
+
+bool FirmwareOtaManager::servicePendingRxOverflow() {
+  const uint32_t rejectedWrites = rxOverflowLatch.takeRejectedWrites();
+  if (rejectedWrites == 0) return false;
+  SW_OTA_LOGF("[OTA] event=rx_overflow_service rejected=%u state=%s",
+      static_cast<unsigned>(rejectedWrites),
+      stateName(otaState));
+  if (!active()) return false;
   fail(FirmwareOtaError::RX_QUEUE_FULL, "rx_queue_full");
+  return true;
 }
 
 FirmwareOtaError FirmwareOtaManager::handleBegin(const FirmwareOtaBeginRequest& request) {
