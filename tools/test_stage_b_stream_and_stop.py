@@ -435,21 +435,24 @@ public:
   void writeStartReadiness(uint32_t, const char*, TopState, bool, float, const char*) {
     ++startReadinessWrites;
   }
-  bool profileTransitionMutex = true;
   bool identityValid = true;
   bool mutationBlocked = false;
-  bool calibrationModelReady = true;
-  bool emptyDistanceReady = true;
   bool needSendParams = false;
-  float zeroDistance = 9.0f;
-  float scaleFactor = 3.0f;
-  struct { bool schema1Managed = true; } deviceConfig;
-  struct { float calibrationZeroDistance = 0.0f; } dualZero;
-  CalibrationModel calibrationModel;
-  EmptyDistanceRecord emptyDistanceRecord{112.55f};
-  FakeModelStore productStore;
+  // Mirrors LaserConfigurationRuntime / LaserDecisionRuntime field names.
+  struct {
+    bool profileTransitionMutex = true;
+    bool calibrationModelReady = true;
+    bool emptyDistanceReady = true;
+    float zeroDistance = 9.0f;
+    float scaleFactor = 3.0f;
+    struct { bool schema1Managed = true; } deviceConfig;
+    struct { float calibrationZeroDistance = 0.0f; } dualZero;
+    CalibrationModel calibrationModel;
+    EmptyDistanceRecord emptyDistanceRecord{112.55f};
+    FakeModelStore productStore;
+  } configurationRuntime;
+  struct { FakeRhythmStateJudge rhythmStateJudge; } decisionRuntime;
   FakeDistanceStateChain distanceStateChain;
-  FakeRhythmStateJudge rhythmStateJudge;
   FakeStateMachine* statePort = nullptr;
 
   bool configIdentityValid() const { return identityValid; }
@@ -472,7 +475,7 @@ int main() {
   {
     LaserModule laser;
     String reason;
-    laser.productStore.opened = false;
+    laser.configurationRuntime.productStore.opened = false;
     assert(!laser.clearCalibrationParameters(reason));
     assert(reason == "CONFIG_ERROR");
     assert(!laser.needSendParams);
@@ -480,7 +483,7 @@ int main() {
   {
     LaserModule laser;
     String reason;
-    laser.productStore.clearOk = false;
+    laser.configurationRuntime.productStore.clearOk = false;
     assert(!laser.clearCalibrationParameters(reason));
     assert(reason == "NVS_WRITE_FAILED");
     assert(!laser.needSendParams);
@@ -496,9 +499,9 @@ int main() {
     // publishes measurement facts before the configuration lock is released.
     assert(laser.startReadinessWrites == 1);
     assert(laser.factsPublished >= 2);
-    assert(!laser.calibrationModelReady);
-    assert(laser.emptyDistanceReady);
-    assert(laser.emptyDistanceRecord.distanceRuntime == 112.55f);
+    assert(!laser.configurationRuntime.calibrationModelReady);
+    assert(laser.configurationRuntime.emptyDistanceReady);
+    assert(laser.configurationRuntime.emptyDistanceRecord.distanceRuntime == 112.55f);
   }
   std::puts("PASS: production CAL:ZERO clear publishes PARAMS only after success");
 }

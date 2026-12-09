@@ -71,7 +71,7 @@ const char* LaserModule::calibrationModelTypeName(CalibrationModelType type) {
 }
 
 bool LaserModule::measurementBypassActive() const {
-  return !deviceConfig.laserInstalled;
+  return !configurationRuntime.deviceConfig.laserInstalled;
 }
 
 void LaserModule::logConfigTruth(const char* source, const char* reason) {
@@ -79,8 +79,8 @@ void LaserModule::logConfigTruth(const char* source, const char* reason) {
   SW_VERBOSE_SERIAL_PRINTF(
       "[LAYER:CONFIG_TRUTH] measurement_bypass=%d platform_model=%s laser_installed=%d laser_available=%d measurement_health=%s protection_degraded=%d source=%s",
       measurementBypass ? 1 : 0,
-      platformModelName(deviceConfig.platformModel),
-      deviceConfig.laserInstalled ? 1 : 0,
+      platformModelName(configurationRuntime.deviceConfig.platformModel),
+      configurationRuntime.deviceConfig.laserInstalled ? 1 : 0,
       laserAvailable() ? 1 : 0,
       measurementHealthStateName(measurementHealth()),
       protectionDegraded() ? 1 : 0,
@@ -100,41 +100,41 @@ void LaserModule::begin(EventBus* eb, LaserStatePort* statePortArg, WaveObservat
   lastObservedTopState = statePort ? statePort->state() : TopState::IDLE;
   phase2Thresholds = phase2ThresholdConfig();
 
-  profileTransitionMutex = xSemaphoreCreateMutex();
-  productStore.begin();
+  configurationRuntime.profileTransitionMutex = xSemaphoreCreateMutex();
+  configurationRuntime.productStore.begin();
   loadDeviceConfig();
   resetMeasurementHealth("boot", millis());
   // The persistent profile selects one physical reader. Base does not touch
   // UART/IIC or wait for either external sensor during startup.
   const bool bootConfigReadable = configIdentityValid();
   const SensorProfileId bootProfile = bootConfigReadable
-      ? deviceConfig.sensorProfile
+      ? configurationRuntime.deviceConfig.sensorProfile
       : SensorProfileId::NONE;
-  if (!measurementReader.configure(bootProfile)) {
-    configStatus = DeviceConfigStoreStatus::UNSUPPORTED_PROFILE;
-    measurementReader.stop();
+  if (!measurementRuntime.reader().configure(bootProfile)) {
+    configurationRuntime.configStatus = DeviceConfigStoreStatus::UNSUPPORTED_PROFILE;
+    measurementRuntime.reader().stop();
   }
   loadEmptyDistance();
   loadCalibrationModel();
 
-  SW_VERBOSE_SERIAL_PRINTF("\n=== LaserModule boot ===\nZero=%.2f K=%.4f\n", zeroDistance, scaleFactor);
+  SW_VERBOSE_SERIAL_PRINTF("\n=== LaserModule boot ===\nZero=%.2f K=%.4f\n", configurationRuntime.zeroDistance, configurationRuntime.scaleFactor);
   SW_VERBOSE_SERIAL_PRINTF("[DEVICE] CONFIG platform_model=%s laser_installed=%d\n",
-      platformModelName(deviceConfig.platformModel),
-      deviceConfig.laserInstalled ? 1 : 0);
+      platformModelName(configurationRuntime.deviceConfig.platformModel),
+      configurationRuntime.deviceConfig.laserInstalled ? 1 : 0);
   logConfigTruth("boot");
   SW_VERBOSE_SERIAL_PRINTF("[CAL] MODEL type=%s ref=%.2f c0=%.6f c1=%.6f c2=%.6f\n",
-      calibrationModelTypeName(calibrationModel.type),
-      calibrationModel.referenceDistance,
-      calibrationModel.coefficients[0],
-      calibrationModel.coefficients[1],
-      calibrationModel.coefficients[2]);
+      calibrationModelTypeName(configurationRuntime.calibrationModel.type),
+      configurationRuntime.calibrationModel.referenceDistance,
+      configurationRuntime.calibrationModel.coefficients[0],
+      configurationRuntime.calibrationModel.coefficients[1],
+      configurationRuntime.calibrationModel.coefficients[2]);
   HumanReadableLog::measurement("激光测量模块已初始化");
 
   configureDistanceStateChainForProfile("boot");
 
   needSendParams = true;
-  rhythmStateJudge.configure(phase2Thresholds.rhythm);
-  rhythmStateJudge.reset("boot");
+  decisionRuntime.rhythmStateJudge.configure(phase2Thresholds.rhythm);
+  decisionRuntime.rhythmStateJudge.reset("boot");
   refreshEffectiveZero();
   resetStableSignalFilter();
   syncStableLiveContract(millis());
@@ -149,7 +149,7 @@ void LaserModule::startTask() {
 }
 
 bool LaserModule::setParams(float zero, float factor, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held()) {
     reason = "CONFIG_ERROR";
@@ -174,7 +174,7 @@ bool LaserModule::setParams(float zero, float factor, String& reason) {
   resetStableTracking("scale_cal", true);
   resetMeasurementPlane("scale_cal", true);
   releaseOccupiedCycle("scale_cal", millis());
-  rhythmStateJudge.reset("scale_cal_reset");
+  decisionRuntime.rhythmStateJudge.reset("scale_cal_reset");
   clearStableContractBridge("scale_cal");
   if (statePort) {
     writeStartReadiness(millis(), "scale_cal", statePort->state(), false, 0.0f, "scale_cal");
@@ -184,8 +184,8 @@ bool LaserModule::setParams(float zero, float factor, String& reason) {
 }
 
 void LaserModule::getParams(float &zero, float &factor) const {
-  zero = zeroDistance;
-  factor = scaleFactor;
+  zero = configurationRuntime.zeroDistance;
+  factor = configurationRuntime.scaleFactor;
 }
 
 float LaserModule::getWeightKg() const {
@@ -193,63 +193,63 @@ float LaserModule::getWeightKg() const {
 }
 
 bool LaserModule::isUserPresent() const {
-  return stableContract.userPresent;
+  return stabilityRuntime.stableContract.userPresent;
 }
 
 bool LaserModule::baselineReady() const {
-  return stableContract.baselineReadyLatched;
+  return stabilityRuntime.stableContract.baselineReadyLatched;
 }
 
 float LaserModule::stableWeightKg() const {
-  return stableContract.stableReadyLive ? stableBaselineWeight : 0.0f;
+  return stabilityRuntime.stableContract.stableReadyLive ? stabilityRuntime.stableBaselineWeight : 0.0f;
 }
 
 PlatformModel LaserModule::platformModel() const {
-  return deviceConfig.platformModel;
+  return configurationRuntime.deviceConfig.platformModel;
 }
 
 bool LaserModule::laserInstalled() const {
-  return deviceConfig.laserInstalled;
+  return configurationRuntime.deviceConfig.laserInstalled;
 }
 
 bool LaserModule::laserProfileConfigured() const {
   // Keep laserInstalled() as the legacy hardware-capability field. The actual
   // Plus configuration fact is the persisted, known sensor profile.
-  return deviceConfig.platformModel == PlatformModel::PLUS &&
-      deviceConfig.sensorProfile != SensorProfileId::NONE &&
-      isKnownSensorProfile(deviceConfig.sensorProfile);
+  return configurationRuntime.deviceConfig.platformModel == PlatformModel::PLUS &&
+      configurationRuntime.deviceConfig.sensorProfile != SensorProfileId::NONE &&
+      isKnownSensorProfile(configurationRuntime.deviceConfig.sensorProfile);
 }
 
 bool LaserModule::laserAvailable() const {
-  return configOperational() && deviceConfig.laserInstalled &&
+  return configOperational() && configurationRuntime.deviceConfig.laserInstalled &&
       lastMeasurementValid &&
-      measurementHealthMachine.state() == MeasurementHealthState::READY &&
+      measurementRuntime.health().state() == MeasurementHealthState::READY &&
       currentSampleValid &&
-      currentSampleProfile == deviceConfig.sensorProfile &&
-      currentSampleReaderEpoch == measurementReader.readerEpoch() &&
+      currentSampleProfile == configurationRuntime.deviceConfig.sensorProfile &&
+      currentSampleReaderEpoch == measurementRuntime.reader().readerEpoch() &&
       currentSampleAtMs != 0 &&
       (millis() - currentSampleAtMs) <=
-          sampleFreshnessLimitMs(deviceConfig.sensorProfile);
+          sampleFreshnessLimitMs(configurationRuntime.deviceConfig.sensorProfile);
 }
 
 MeasurementHealthState LaserModule::measurementHealth() const {
-  if (!deviceConfig.laserInstalled) {
+  if (!configurationRuntime.deviceConfig.laserInstalled) {
     return MeasurementHealthState::FAULT;
   }
-  return measurementHealthMachine.state();
+  return measurementRuntime.health().state();
 }
 
 bool LaserModule::measurementFaultConfirmed() const {
-  return configOperational() && deviceConfig.laserInstalled &&
-      measurementHealthMachine.faultConfirmed();
+  return configOperational() && configurationRuntime.deviceConfig.laserInstalled &&
+      measurementRuntime.health().faultConfirmed();
 }
 
 bool LaserModule::measurementStartupResolved() const {
-  if (!configOperational() || !deviceConfig.laserInstalled ||
-      deviceConfig.sensorProfile == SensorProfileId::NONE) {
+  if (!configOperational() || !configurationRuntime.deviceConfig.laserInstalled ||
+      configurationRuntime.deviceConfig.sensorProfile == SensorProfileId::NONE) {
     return true;
   }
-  return measurementHealthMachine.startupResolved();
+  return measurementRuntime.health().startupResolved();
 }
 
 bool LaserModule::configurationValid() const {
@@ -257,7 +257,7 @@ bool LaserModule::configurationValid() const {
 }
 
 bool LaserModule::protectionDegraded() const {
-  if (!deviceConfig.laserInstalled) {
+  if (!configurationRuntime.deviceConfig.laserInstalled) {
     return true;
   }
   if (!configOperational()) return false;
@@ -265,7 +265,7 @@ bool LaserModule::protectionDegraded() const {
 }
 
 void LaserModule::getDeviceConfig(DeviceConfigSnapshot& out) const {
-  out = deviceConfig;
+  out = configurationRuntime.deviceConfig;
 }
 
 void LaserModule::attachFactsMailbox(MeasurementFactsMailbox* mailbox) {
@@ -283,15 +283,15 @@ MeasurementFactsSnapshot LaserModule::captureMeasurementFacts() const {
   facts.laserProfileConfigured = laserProfileConfigured();
   // Same conditions as laserAvailable() minus the age check, which the
   // mailbox evaluates at read time with the same limit.
-  facts.laserAvailableIgnoringAge = configOperational() && deviceConfig.laserInstalled &&
+  facts.laserAvailableIgnoringAge = configOperational() && configurationRuntime.deviceConfig.laserInstalled &&
       lastMeasurementValid &&
-      measurementHealthMachine.state() == MeasurementHealthState::READY &&
+      measurementRuntime.health().state() == MeasurementHealthState::READY &&
       currentSampleValid &&
-      currentSampleProfile == deviceConfig.sensorProfile &&
-      currentSampleReaderEpoch == measurementReader.readerEpoch() &&
+      currentSampleProfile == configurationRuntime.deviceConfig.sensorProfile &&
+      currentSampleReaderEpoch == measurementRuntime.reader().readerEpoch() &&
       currentSampleAtMs != 0;
   facts.sampleAtMs = currentSampleAtMs;
-  facts.sampleFreshnessLimitMs = sampleFreshnessLimitMs(deviceConfig.sensorProfile);
+  facts.sampleFreshnessLimitMs = sampleFreshnessLimitMs(configurationRuntime.deviceConfig.sensorProfile);
   facts.measurementHealth = measurementHealth();
   facts.measurementFaultConfirmed = measurementFaultConfirmed();
   facts.measurementStartupResolved = measurementStartupResolved();
@@ -325,71 +325,71 @@ void LaserModule::writeStartReadiness(
 }
 
 bool LaserModule::configOperational() const {
-  if (!profileTransitionMutex || configTransitionActive ||
-      !configIdentityValid() || configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
-      deviceConfig.laserState == ModelRecordState::INVALID ||
-      deviceConfig.laserState == ModelRecordState::READ_FAILED) {
+  if (!configurationRuntime.profileTransitionMutex || configurationRuntime.configTransitionActive ||
+      !configIdentityValid() || configurationRuntime.configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
+      configurationRuntime.deviceConfig.laserState == ModelRecordState::INVALID ||
+      configurationRuntime.deviceConfig.laserState == ModelRecordState::READ_FAILED) {
     return false;
   }
-  if (deviceConfig.platformModel == PlatformModel::BASE) {
-    return deviceConfig.sensorProfile == SensorProfileId::NONE;
+  if (configurationRuntime.deviceConfig.platformModel == PlatformModel::BASE) {
+    return configurationRuntime.deviceConfig.sensorProfile == SensorProfileId::NONE;
   }
   // Plus without a selected laser profile is a valid degraded configuration.
   // The reader remains stopped and the ESP32 owns the degraded start decision.
-  if (deviceConfig.platformModel == PlatformModel::PLUS &&
-      deviceConfig.sensorProfile == SensorProfileId::NONE) {
+  if (configurationRuntime.deviceConfig.platformModel == PlatformModel::PLUS &&
+      configurationRuntime.deviceConfig.sensorProfile == SensorProfileId::NONE) {
     return true;
   }
-  return deviceConfig.platformModel == PlatformModel::PLUS &&
-      deviceConfig.sensorProfile != SensorProfileId::NONE &&
-      isKnownSensorProfile(deviceConfig.sensorProfile) &&
-      measurementReader.selectedProfile() == deviceConfig.sensorProfile;
+  return configurationRuntime.deviceConfig.platformModel == PlatformModel::PLUS &&
+      configurationRuntime.deviceConfig.sensorProfile != SensorProfileId::NONE &&
+      isKnownSensorProfile(configurationRuntime.deviceConfig.sensorProfile) &&
+      measurementRuntime.reader().selectedProfile() == configurationRuntime.deviceConfig.sensorProfile;
 }
 
 bool LaserModule::configIdentityValid() const {
-  return configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
-      configStatus == DeviceConfigStoreStatus::READY;
+  return configurationRuntime.configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
+      configurationRuntime.configStatus == DeviceConfigStoreStatus::READY;
 }
 
 bool LaserModule::startConfigurationComplete() const {
   if (!configOperational()) return false;
-  if (deviceConfig.platformModel == PlatformModel::BASE) {
+  if (configurationRuntime.deviceConfig.platformModel == PlatformModel::BASE) {
     return true;
   }
-  if (deviceConfig.platformModel == PlatformModel::PLUS &&
-      deviceConfig.sensorProfile == SensorProfileId::NONE) {
+  if (configurationRuntime.deviceConfig.platformModel == PlatformModel::PLUS &&
+      configurationRuntime.deviceConfig.sensorProfile == SensorProfileId::NONE) {
     return true;
   }
-  return deviceConfig.platformModel == PlatformModel::PLUS &&
-      emptyDistanceReady &&
-      isfinite(emptyDistanceRecord.distanceRuntime) &&
-      isfinite(emptyDistanceRecord.toleranceRuntime);
+  return configurationRuntime.deviceConfig.platformModel == PlatformModel::PLUS &&
+      configurationRuntime.emptyDistanceReady &&
+      isfinite(configurationRuntime.emptyDistanceRecord.distanceRuntime) &&
+      isfinite(configurationRuntime.emptyDistanceRecord.toleranceRuntime);
 }
 
 bool LaserModule::protectedStartPolicyAvailable() const {
   if (!configOperational()) return false;
-  if (deviceConfig.platformModel == PlatformModel::BASE) return true;
+  if (configurationRuntime.deviceConfig.platformModel == PlatformModel::BASE) return true;
   // J100 is the sole current profile with an accepted protected path.
   // CYD can collect measurements/D_e but its protection policy awaits
   // labelled, real-device validation.
-  return deviceConfig.platformModel == PlatformModel::PLUS &&
-      deviceConfig.sensorProfile == SensorProfileId::J100_485;
+  return configurationRuntime.deviceConfig.platformModel == PlatformModel::PLUS &&
+      configurationRuntime.deviceConfig.sensorProfile == SensorProfileId::J100_485;
 }
 
 bool LaserModule::getProfileConfig(DeviceConfigSnapshot& out, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held()) {
     reason = "CONFIG_ERROR";
     return false;
   }
-  const auto persisted = productStore.load();
+  const auto persisted = configurationRuntime.productStore.load();
   if (persisted.status == DeviceConfigStoreStatus::LEGACY_RESERVED) {
     reason = "UNSUPPORTED_MODEL";
     return false;
   }
   if (!adoptDeviceConfig(persisted, "config_get", reason)) return false;
-  out = deviceConfig;
+  out = configurationRuntime.deviceConfig;
   return true;
 }
 
@@ -425,19 +425,19 @@ bool LaserModule::setDeviceConfig(
 }
 
 const char* LaserModule::activeConfigNamespace() const {
-  return productStore.activeNamespace();
+  return configurationRuntime.productStore.activeNamespace();
 }
 
 bool LaserModule::getModelRecords(ModelRecordsSnapshot& out, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
-  if (!lock.held() || !productStore.records(out)) {
+  if (!lock.held() || !configurationRuntime.productStore.records(out)) {
     reason = "READ_FAILED";
     return false;
   }
   // A previous flash/ACK failure may have left a stale runtime cache even
   // though every persisted record now agrees. Reconcile before reporting OK.
-  if (out.synchronized && !adoptDeviceConfig(productStore.load(), "model_readback", reason)) {
+  if (out.synchronized && !adoptDeviceConfig(configurationRuntime.productStore.load(), "model_readback", reason)) {
     return false;
   }
   return true;
@@ -455,7 +455,7 @@ bool LaserModule::setPlatformModel(PlatformModel target, String& reason) {
 bool LaserModule::applyStoredConfigTransition(
     PlatformModel target, SensorProfileId profile, bool profileCommand,
     const char* source, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !statePort || !waveObservation) {
     reason = "CONFIG_ERROR";
@@ -478,21 +478,21 @@ bool LaserModule::applyStoredConfigTransition(
   // Historical Demo submits PLUS/NONE for a platform change. Restore the
   // saved laser in that case. PLUS/NONE on an existing Plus clears its laser.
   const bool changeProfile = profileCommand && target == PlatformModel::PLUS &&
-      (profile != SensorProfileId::NONE || deviceConfig.platformModel == PlatformModel::PLUS);
-  configTransitionActive = true;
-  const bool written = productStore.saveIdentity(target, profile, changeProfile, reason);
+      (profile != SensorProfileId::NONE || configurationRuntime.deviceConfig.platformModel == PlatformModel::PLUS);
+  configurationRuntime.configTransitionActive = true;
+  const bool written = configurationRuntime.productStore.saveIdentity(target, profile, changeProfile, reason);
   String readReason;
-  const bool applied = adoptDeviceConfig(productStore.load(), source, readReason);
-  configTransitionActive = false;
+  const bool applied = adoptDeviceConfig(configurationRuntime.productStore.load(), source, readReason);
+  configurationRuntime.configTransitionActive = false;
   SW_VERBOSE_SERIAL_PRINTF(
       "[DEVICE] CONFIG SET source=%s result=%s model=%s profile=%s generation=%lu status=%s\n",
-      source, written ? "ok" : reason.c_str(), platformModelName(deviceConfig.platformModel),
-      sensorProfileName(deviceConfig.sensorProfile), static_cast<unsigned long>(deviceConfig.generation),
-      DeviceConfigStore::statusName(configStatus));
+      source, written ? "ok" : reason.c_str(), platformModelName(configurationRuntime.deviceConfig.platformModel),
+      sensorProfileName(configurationRuntime.deviceConfig.sensorProfile), static_cast<unsigned long>(configurationRuntime.deviceConfig.generation),
+      DeviceConfigStore::statusName(configurationRuntime.configStatus));
   if (!written) return false;
-  if (!applied || deviceConfig.platformModel != target ||
-      (changeProfile && (deviceConfig.sensorProfile != profile ||
-                         deviceConfig.laserState != ModelRecordState::VALID))) {
+  if (!applied || configurationRuntime.deviceConfig.platformModel != target ||
+      (changeProfile && (configurationRuntime.deviceConfig.sensorProfile != profile ||
+                         configurationRuntime.deviceConfig.laserState != ModelRecordState::VALID))) {
     reason = "VERIFY_FAILED";
     return false;
   }
@@ -501,33 +501,33 @@ bool LaserModule::applyStoredConfigTransition(
 
 bool LaserModule::adoptDeviceConfig(const DeviceConfigLoadResult& loaded, const char* source,
                                   String& reason) {
-  const bool changed = loaded.status != configStatus ||
-      loaded.config.platformModel != deviceConfig.platformModel ||
-      loaded.config.sensorProfile != deviceConfig.sensorProfile ||
-      loaded.config.laserState != deviceConfig.laserState ||
-      loaded.config.generation != deviceConfig.generation;
+  const bool changed = loaded.status != configurationRuntime.configStatus ||
+      loaded.config.platformModel != configurationRuntime.deviceConfig.platformModel ||
+      loaded.config.sensorProfile != configurationRuntime.deviceConfig.sensorProfile ||
+      loaded.config.laserState != configurationRuntime.deviceConfig.laserState ||
+      loaded.config.generation != configurationRuntime.deviceConfig.generation;
   if (changed) {
     // Readback can detect a read failure while a wave is running. Stop
     // physical output before switching readers, including during soft stop.
     stopWaveForConfigurationFault(source);
     if (waveObservation && waveObservation->isOutputActive()) {
-      configStatus = DeviceConfigStoreStatus::CONFIG_ERROR;
+      configurationRuntime.configStatus = DeviceConfigStoreStatus::CONFIG_ERROR;
       reason = "BUSY";
       return false;
     }
-    configTransitionActive = true;
+    configurationRuntime.configTransitionActive = true;
     resetStreamSubscription(source);
-    measurementReader.stop();
+    measurementRuntime.reader().stop();
     currentSampleValid = false;
-    deviceConfig = loaded.config;
-    configStatus = loaded.status;
-    if (configStatus == DeviceConfigStoreStatus::READY &&
-        !measurementReader.configure(deviceConfig.sensorProfile)) {
-      configStatus = DeviceConfigStoreStatus::UNSUPPORTED_PROFILE;
+    configurationRuntime.deviceConfig = loaded.config;
+    configurationRuntime.configStatus = loaded.status;
+    if (configurationRuntime.configStatus == DeviceConfigStoreStatus::READY &&
+        !measurementRuntime.reader().configure(configurationRuntime.deviceConfig.sensorProfile)) {
+      configurationRuntime.configStatus = DeviceConfigStoreStatus::UNSUPPORTED_PROFILE;
     }
     loadEmptyDistance();
     loadCalibrationModel();
-    configTransitionActive = false;
+    configurationRuntime.configTransitionActive = false;
     applyDeviceConfigRuntimeEffects(source);
   }
   if (!configIdentityValid()) {
@@ -538,24 +538,24 @@ bool LaserModule::adoptDeviceConfig(const DeviceConfigLoadResult& loaded, const 
 }
 
 bool LaserModule::readCalibrationModel(CalibrationModel& out, bool& ready, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
   ready = false;
   out = CalibrationModel{};
   if (!lock.held() || !configIdentityValid()) { reason = "CONFIG_ERROR"; return false; }
-  if (deviceConfig.platformModel == PlatformModel::PLUS &&
-      (deviceConfig.laserState == ModelRecordState::INVALID ||
-       deviceConfig.laserState == ModelRecordState::READ_FAILED)) {
-    reason = deviceConfig.laserState == ModelRecordState::INVALID ? "CONFIG_ERROR" : "READ_FAILED";
+  if (configurationRuntime.deviceConfig.platformModel == PlatformModel::PLUS &&
+      (configurationRuntime.deviceConfig.laserState == ModelRecordState::INVALID ||
+       configurationRuntime.deviceConfig.laserState == ModelRecordState::READ_FAILED)) {
+    reason = configurationRuntime.deviceConfig.laserState == ModelRecordState::INVALID ? "CONFIG_ERROR" : "READ_FAILED";
     return false;
   }
   if (!laserProfileConfigured()) return true;
   CalibrationModel stored{};
-  const auto state = productStore.weightModel(emptyDistanceRecord.distanceRuntime, stored);
-  if (state == ModelRecordState::ABSENT && !calibrationModelReady) return true;
-  if (state != ModelRecordState::VALID || !calibrationModelReady ||
-      stored.type != calibrationModel.type ||
-      memcmp(stored.coefficients, calibrationModel.coefficients, sizeof(stored.coefficients)) != 0) {
+  const auto state = configurationRuntime.productStore.weightModel(configurationRuntime.emptyDistanceRecord.distanceRuntime, stored);
+  if (state == ModelRecordState::ABSENT && !configurationRuntime.calibrationModelReady) return true;
+  if (state != ModelRecordState::VALID || !configurationRuntime.calibrationModelReady ||
+      stored.type != configurationRuntime.calibrationModel.type ||
+      memcmp(stored.coefficients, configurationRuntime.calibrationModel.coefficients, sizeof(stored.coefficients)) != 0) {
     reason = state == ModelRecordState::READ_FAILED ? "READ_FAILED" : "CONFIG_ERROR";
     return false;
   }
@@ -565,37 +565,37 @@ bool LaserModule::readCalibrationModel(CalibrationModel& out, bool& ready, Strin
 }
 
 const char* LaserModule::sensorBackendName() const {
-  return laserMeasurementBackendName(measurementReader.backend());
+  return laserMeasurementBackendName(measurementRuntime.reader().backend());
 }
 
 bool LaserModule::getEmptyDistance(EmptyDistanceRecord& out) const {
-  if (!emptyDistanceReady ||
-      !isfinite(emptyDistanceRecord.distanceRuntime) ||
-      !isfinite(emptyDistanceRecord.toleranceRuntime)) {
+  if (!configurationRuntime.emptyDistanceReady ||
+      !isfinite(configurationRuntime.emptyDistanceRecord.distanceRuntime) ||
+      !isfinite(configurationRuntime.emptyDistanceRecord.toleranceRuntime)) {
     out = EmptyDistanceRecord{};
     return false;
   }
-  out = emptyDistanceRecord;
+  out = configurationRuntime.emptyDistanceRecord;
   return true;
 }
 
 bool LaserModule::getProfileEmptyDistance(
     ProfileEmptyDistanceRecord& out, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
-  if (!lock.held() || !deviceConfig.schema1Managed) {
+  if (!lock.held() || !configurationRuntime.deviceConfig.schema1Managed) {
     reason = "UNSUPPORTED";
     return false;
   }
-  if (configStatus != DeviceConfigStoreStatus::READY) {
+  if (configurationRuntime.configStatus != DeviceConfigStoreStatus::READY) {
     reason = "CONFIG_ERROR";
     return false;
   }
-  if (!laserProfileConfigured() || deviceConfig.laserState != ModelRecordState::VALID) {
-    reason = deviceConfig.laserState == ModelRecordState::READ_FAILED ? "READ_FAILED" : "CONFIG_ERROR";
+  if (!laserProfileConfigured() || configurationRuntime.deviceConfig.laserState != ModelRecordState::VALID) {
+    reason = configurationRuntime.deviceConfig.laserState == ModelRecordState::READ_FAILED ? "READ_FAILED" : "CONFIG_ERROR";
     return false;
   }
-  const ProfileEmptyLoadResult loaded = productStore.empty(deviceConfig);
+  const ProfileEmptyLoadResult loaded = configurationRuntime.productStore.empty(configurationRuntime.deviceConfig);
   if (loaded.status == ProfileEmptyStoreStatus::STORAGE_UNAVAILABLE ||
       loaded.status == ProfileEmptyStoreStatus::CONFIG_ERROR ||
       loaded.status == ProfileEmptyStoreStatus::UNSUPPORTED_SCHEMA ||
@@ -606,29 +606,29 @@ bool LaserModule::getProfileEmptyDistance(
     return false;
   }
   out = ProfileEmptyDistanceRecord{};
-  out.sensorProfile = deviceConfig.sensorProfile;
-  out.configGeneration = deviceConfig.generation;
+  out.sensorProfile = configurationRuntime.deviceConfig.sensorProfile;
+  out.configGeneration = configurationRuntime.deviceConfig.generation;
   out.emptyRevision = loaded.record.emptyRevision;
   if (loaded.status == ProfileEmptyStoreStatus::SET) {
     const float runtimeDistance =
         loaded.record.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-    if (!emptyDistanceReady) {
+    if (!configurationRuntime.emptyDistanceReady) {
       // Re-read after a transient I/O failure. Loading also validates the
       // range and active physical reader before re-enabling the anchor.
       applyEmptyRecord(loaded);
-      if (emptyDistanceReady) {
+      if (configurationRuntime.emptyDistanceReady) {
         loadCalibrationModel();
         applyDeviceConfigRuntimeEffects("empty_read_recovered");
       }
     }
-    if (!emptyDistanceReady || !isfinite(emptyDistanceRecord.distanceRuntime) ||
-        fabsf(runtimeDistance - emptyDistanceRecord.distanceRuntime) > kModelReferenceEpsilonRuntime) {
+    if (!configurationRuntime.emptyDistanceReady || !isfinite(configurationRuntime.emptyDistanceRecord.distanceRuntime) ||
+        fabsf(runtimeDistance - configurationRuntime.emptyDistanceRecord.distanceRuntime) > kModelReferenceEpsilonRuntime) {
       invalidateEmptyReferenceAfterStorageFailure("empty_get_mismatch");
       reason = "INVALID_EMPTY_RECORD";
       return false;
     }
     out = loaded.record;
-  } else if (emptyDistanceReady) {
+  } else if (configurationRuntime.emptyDistanceReady) {
     invalidateEmptyReferenceAfterStorageFailure("empty_get_unexpected_unset");
     reason = "CONFIG_ERROR";
     return false;
@@ -645,16 +645,16 @@ bool LaserModule::setEmptyDistanceFromCurrent(
 
 bool LaserModule::setEmptyDistanceFromCurrent(
     ProfileEmptyDistanceRecord& out, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held()) {
     reason = "CONFIG_ERROR";
     return false;
   }
   if (configurationMutationBlocked(reason)) return false;
-  if (!deviceConfig.schema1Managed ||
-      deviceConfig.platformModel != PlatformModel::PLUS ||
-      deviceConfig.sensorProfile == SensorProfileId::NONE) {
+  if (!configurationRuntime.deviceConfig.schema1Managed ||
+      configurationRuntime.deviceConfig.platformModel != PlatformModel::PLUS ||
+      configurationRuntime.deviceConfig.sensorProfile == SensorProfileId::NONE) {
     reason = "UNSUPPORTED_PROFILE";
     return false;
   }
@@ -663,42 +663,42 @@ bool LaserModule::setEmptyDistanceFromCurrent(
     return false;
   }
   const uint32_t now = millis();
-  const uint32_t freshLimitMs = sampleFreshnessLimitMs(deviceConfig.sensorProfile);
+  const uint32_t freshLimitMs = sampleFreshnessLimitMs(configurationRuntime.deviceConfig.sensorProfile);
   if (!currentSampleValid || !lastMeasurementValid ||
-      measurementHealthMachine.state() != MeasurementHealthState::READY ||
+      measurementRuntime.health().state() != MeasurementHealthState::READY ||
       !isfinite(currentSamplePhysicalMm) || currentSamplePhysicalMm <= 0.0f ||
       currentSampleAtMs == 0 || freshLimitMs == 0 ||
       now - currentSampleAtMs > freshLimitMs ||
       currentSampleSequence == 0 ||
-      currentSampleReaderEpoch != measurementReader.readerEpoch() ||
-      currentSampleProfile != deviceConfig.sensorProfile ||
-      currentSampleConfigGeneration != deviceConfig.generation) {
+      currentSampleReaderEpoch != measurementRuntime.reader().readerEpoch() ||
+      currentSampleProfile != configurationRuntime.deviceConfig.sensorProfile ||
+      currentSampleConfigGeneration != configurationRuntime.deviceConfig.generation) {
     reason = "NO_FRESH_SAMPLE";
     return false;
   }
 
-  if (!productStore.saveEmpty(deviceConfig, currentSamplePhysicalMm, out)) {
-    adoptDeviceConfig(productStore.load(), "empty_set_reload", reason);
+  if (!configurationRuntime.productStore.saveEmpty(configurationRuntime.deviceConfig, currentSamplePhysicalMm, out)) {
+    adoptDeviceConfig(configurationRuntime.productStore.load(), "empty_set_reload", reason);
     invalidateEmptyReferenceAfterStorageFailure("empty_set_storage_failed");
     reason = "NVS_WRITE_FAILED";
     return false;
   }
-  if (deviceConfig.generation != out.configGeneration) currentSampleValid = false;
-  deviceConfig.generation = out.configGeneration;
-  emptyDistanceRecord.distanceRuntime = out.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-  emptyDistanceRecord.toleranceRuntime = out.toleranceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-  emptyDistanceRecord.backend = static_cast<uint8_t>(measurementReader.backend());
-  emptyDistanceReady = true;
+  if (configurationRuntime.deviceConfig.generation != out.configGeneration) currentSampleValid = false;
+  configurationRuntime.deviceConfig.generation = out.configGeneration;
+  configurationRuntime.emptyDistanceRecord.distanceRuntime = out.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
+  configurationRuntime.emptyDistanceRecord.toleranceRuntime = out.toleranceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
+  configurationRuntime.emptyDistanceRecord.backend = static_cast<uint8_t>(measurementRuntime.reader().backend());
+  configurationRuntime.emptyDistanceReady = true;
   // Re-measuring empty invalidates any previously fitted weight model.
-  calibrationModelReady = false;
-  dualZero.calibrationZeroDistance = emptyDistanceRecord.distanceRuntime;
+  configurationRuntime.calibrationModelReady = false;
+  configurationRuntime.dualZero.calibrationZeroDistance = configurationRuntime.emptyDistanceRecord.distanceRuntime;
   refreshEffectiveZero();
   distanceStateChain.reset("empty_set_current");
-  distanceStateChain.setEmptyReference(emptyDistanceRecord.distanceRuntime, true);
+  distanceStateChain.setEmptyReference(configurationRuntime.emptyDistanceRecord.distanceRuntime, true);
   resetRuntimeZero("empty_set_current");
   resetStableTracking("empty_set_current", true);
   resetMeasurementPlane("empty_set_current", true);
-  rhythmStateJudge.reset("empty_set_current");
+  decisionRuntime.rhythmStateJudge.reset("empty_set_current");
   clearStableContractBridge("empty_set_current");
   if (statePort) {
     syncedStatePort()->setRuntimeReady(false);
@@ -722,66 +722,66 @@ bool LaserModule::setEmptyDistance(float, String& reason) {
 }
 
 bool LaserModule::clearEmptyDistance(String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !configIdentityValid()) { reason = "CONFIG_ERROR"; return false; }
   if (configurationMutationBlocked(reason)) return false;
   if (!laserProfileConfigured()) { reason = "UNSUPPORTED_PROFILE"; return false; }
   ProfileEmptyDistanceRecord out{};
-  if (!productStore.saveEmpty(deviceConfig, 0.0f, out)) {
-    adoptDeviceConfig(productStore.load(), "empty_clear_reload", reason);
+  if (!configurationRuntime.productStore.saveEmpty(configurationRuntime.deviceConfig, 0.0f, out)) {
+    adoptDeviceConfig(configurationRuntime.productStore.load(), "empty_clear_reload", reason);
     invalidateEmptyReferenceAfterStorageFailure("empty_clear_storage_failed");
     reason = "NVS_WRITE_FAILED";
     return false;
   }
-  if (deviceConfig.generation != out.configGeneration) currentSampleValid = false;
-  deviceConfig.generation = out.configGeneration;
-  emptyDistanceRecord = EmptyDistanceRecord{};
-  emptyDistanceReady = false;
-  calibrationModelReady = false;
-  dualZero.calibrationZeroDistance = 0.0f;
+  if (configurationRuntime.deviceConfig.generation != out.configGeneration) currentSampleValid = false;
+  configurationRuntime.deviceConfig.generation = out.configGeneration;
+  configurationRuntime.emptyDistanceRecord = EmptyDistanceRecord{};
+  configurationRuntime.emptyDistanceReady = false;
+  configurationRuntime.calibrationModelReady = false;
+  configurationRuntime.dualZero.calibrationZeroDistance = 0.0f;
   refreshEffectiveZero();
   applyDeviceConfigRuntimeEffects("empty_distance_clear");
   return true;
 }
 
 bool LaserModule::clearWeightModel(String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held()) {
     reason = "CONFIG_ERROR";
     return false;
   }
   if (configurationMutationBlocked(reason)) return false;
-  if (!productStore.activeNamespace() || !configIdentityValid()) {
+  if (!configurationRuntime.productStore.activeNamespace() || !configIdentityValid()) {
     reason = "CONFIG_ERROR";
     return false;
   }
-  if (!productStore.clearWeightModel()) {
-    calibrationModelReady = false;
+  if (!configurationRuntime.productStore.clearWeightModel()) {
+    configurationRuntime.calibrationModelReady = false;
     reason = "NVS_WRITE_FAILED";
     return false;
   }
-  calibrationModelReady = false;
-  calibrationModel = CalibrationModel{};
-  calibrationModel.referenceDistance = emptyDistanceReady
-      ? emptyDistanceRecord.distanceRuntime
+  configurationRuntime.calibrationModelReady = false;
+  configurationRuntime.calibrationModel = CalibrationModel{};
+  configurationRuntime.calibrationModel.referenceDistance = configurationRuntime.emptyDistanceReady
+      ? configurationRuntime.emptyDistanceRecord.distanceRuntime
       : 0.0f;
-  calibrationModel.coefficients[0] = 0.0f;
-  calibrationModel.coefficients[1] = 0.0f;
-  calibrationModel.coefficients[2] = 0.0f;
-  zeroDistance = calibrationModel.referenceDistance;
-  scaleFactor = 1.0f;
-  dualZero.calibrationZeroDistance = calibrationModel.referenceDistance;
+  configurationRuntime.calibrationModel.coefficients[0] = 0.0f;
+  configurationRuntime.calibrationModel.coefficients[1] = 0.0f;
+  configurationRuntime.calibrationModel.coefficients[2] = 0.0f;
+  configurationRuntime.zeroDistance = configurationRuntime.calibrationModel.referenceDistance;
+  configurationRuntime.scaleFactor = 1.0f;
+  configurationRuntime.dualZero.calibrationZeroDistance = configurationRuntime.calibrationModel.referenceDistance;
   refreshEffectiveZero();
   distanceStateChain.reset("weight_model_clear");
   distanceStateChain.setEmptyReference(
-      emptyDistanceRecord.distanceRuntime,
-      emptyDistanceReady && isfinite(emptyDistanceRecord.distanceRuntime));
+      configurationRuntime.emptyDistanceRecord.distanceRuntime,
+      configurationRuntime.emptyDistanceReady && isfinite(configurationRuntime.emptyDistanceRecord.distanceRuntime));
   resetRuntimeZero("weight_model_clear");
   resetStableTracking("weight_model_clear", true);
   resetMeasurementPlane("weight_model_clear", true);
-  rhythmStateJudge.reset("weight_model_clear");
+  decisionRuntime.rhythmStateJudge.reset("weight_model_clear");
   clearStableContractBridge("weight_model_clear");
   if (statePort) {
     syncedStatePort()->setRuntimeReady(false);
@@ -793,7 +793,7 @@ bool LaserModule::clearWeightModel(String& reason) {
   needSendParams = true;
   SW_VERBOSE_SERIAL_PRINTF(
       "[CAL] CLEAR_WEIGHT_MODEL result=success empty_distance_ready=%d\n",
-      emptyDistanceReady ? 1 : 0);
+      configurationRuntime.emptyDistanceReady ? 1 : 0);
   return true;
 }
 
@@ -804,7 +804,7 @@ bool LaserModule::clearCalibrationParameters(String& reason) {
 }
 
 bool LaserModule::setCalibrationModel(const CalibrationModel& model, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !configOperational()) {
     reason = "CONFIG_ERROR";
@@ -818,7 +818,7 @@ bool LaserModule::setCalibrationModel(const CalibrationModel& model, String& rea
   resetStableTracking("cal_model", true);
   resetMeasurementPlane("cal_model", true);
   releaseOccupiedCycle("cal_model", millis());
-  rhythmStateJudge.reset("cal_model_reset");
+  decisionRuntime.rhythmStateJudge.reset("cal_model_reset");
   clearStableContractBridge("cal_model");
   if (statePort) {
     writeStartReadiness(millis(), "cal_model", statePort->state(), false, 0.0f, "cal_model");
@@ -828,7 +828,7 @@ bool LaserModule::setCalibrationModel(const CalibrationModel& model, String& rea
 }
 
 bool LaserModule::captureCalibrationPoint(float referenceWeightKg, CalibrationCapture& out, String& reason) {
-  ScopedSemaphore lock(profileTransitionMutex);
+  ScopedSemaphore lock(configurationRuntime.profileTransitionMutex);
   const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !configOperational()) {
     reason = "CONFIG_ERROR";
@@ -848,9 +848,9 @@ bool LaserModule::captureCalibrationPoint(float referenceWeightKg, CalibrationCa
   // CAL:ZERO, when no weight model exists yet, so the APP can first record
   // the device-specific 0 kg distance and then record loaded points.
   const bool distanceBackendActive =
-      deviceConfig.laserInstalled &&
-      (measurementReader.backend() == LaserMeasurementBackend::CYD3S1612_IIC ||
-       measurementReader.backend() == LaserMeasurementBackend::LASER_485);
+      configurationRuntime.deviceConfig.laserInstalled &&
+      (measurementRuntime.reader().backend() == LaserMeasurementBackend::CYD3S1612_IIC ||
+       measurementRuntime.reader().backend() == LaserMeasurementBackend::LASER_485);
   if (distanceBackendActive) {
     const DistanceStateChainResult& distanceState = distanceStateChain.last();
     const bool isEmptyAnchor = referenceWeightKg <= 0.0001f;
@@ -874,7 +874,7 @@ bool LaserModule::captureCalibrationPoint(float referenceWeightKg, CalibrationCa
         : distanceState.baselineDistance;
     out.distanceMm = capturedDistance * LASER_DISTANCE_RUNTIME_DIVISOR;
     out.referenceWeightKg = referenceWeightKg;
-    const float predicted = calibrationModelReady
+    const float predicted = configurationRuntime.calibrationModelReady
         ? evaluateCalibrationWeight(distanceState.baselineDistance)
         : NAN;
     out.predictedWeightKg = isfinite(predicted) ? predicted : 0.0f;
@@ -889,22 +889,22 @@ bool LaserModule::captureCalibrationPoint(float referenceWeightKg, CalibrationCa
     return true;
   }
 
-  if (stableState != StableState::STABLE_LATCHED) {
+  if (stabilityRuntime.stableState != StableState::STABLE_LATCHED) {
     reason = "NOT_STABLE";
     return false;
   }
 
-  if (!isfinite(stableBaselineDistanceMm) || !isfinite(stableBaselineWeight)) {
+  if (!isfinite(stabilityRuntime.stableBaselineDistanceMm) || !isfinite(stabilityRuntime.stableBaselineWeight)) {
     reason = "INVALID_STABLE_BASELINE";
     return false;
   }
 
   calibrationCaptureCounter++;
   out.index = calibrationCaptureCounter;
-  out.ts_ms = stableLatchedAtMs ? stableLatchedAtMs : millis();
-  out.distanceMm = stableBaselineDistanceMm;
+  out.ts_ms = stabilityRuntime.stableLatchedAtMs ? stabilityRuntime.stableLatchedAtMs : millis();
+  out.distanceMm = stabilityRuntime.stableBaselineDistanceMm;
   out.referenceWeightKg = referenceWeightKg;
-  out.predictedWeightKg = stableBaselineWeight;
+  out.predictedWeightKg = stabilityRuntime.stableBaselineWeight;
   out.stableFlag = true;
   out.validFlag = true;
 
@@ -951,16 +951,16 @@ uint8_t LaserModule::streamSubscriptionRateHz() const {
 
 float LaserModule::getMean(const float* values) const {
   float sum = 0;
-  for (int i = 0; i < bufCount; i++) sum += values[i];
-  return (bufCount == 0) ? 0 : (sum / bufCount);
+  for (int i = 0; i < stabilityRuntime.bufCount; i++) sum += values[i];
+  return (stabilityRuntime.bufCount == 0) ? 0 : (sum / stabilityRuntime.bufCount);
 }
 
 float LaserModule::getStdDev(const float* values) const {
-  if (bufCount < 2) return 999.0f;
+  if (stabilityRuntime.bufCount < 2) return 999.0f;
   float mean = getMean(values);
   float sumSqDiff = 0;
-  for (int i = 0; i < bufCount; i++) sumSqDiff += pow(values[i] - mean, 2);
-  return sqrt(sumSqDiff / bufCount);
+  for (int i = 0; i < stabilityRuntime.bufCount; i++) sumSqDiff += pow(values[i] - mean, 2);
+  return sqrt(sumSqDiff / stabilityRuntime.bufCount);
 }
 
 void LaserModule::taskThunk(void* arg) {
@@ -968,12 +968,12 @@ void LaserModule::taskThunk(void* arg) {
 }
 
 void LaserModule::resetMeasurementPlane(const char* reason, bool logReset) {
-  measurementPlane.reset(reason, logReset);
+  measurementRuntime.plane().reset(reason, logReset);
 }
 
 void LaserModule::resetMeasurementHealth(const char* reason, uint32_t now) {
   const MeasurementHealthTransition transition =
-      measurementHealthMachine.reset(now, deviceConfig.laserInstalled);
+      measurementRuntime.health().reset(now, configurationRuntime.deviceConfig.laserInstalled);
   if (transition.changed) {
     logMeasurementHealthChange(now, transition.previous, transition.next, reason);
   }
@@ -989,9 +989,9 @@ void LaserModule::logMeasurementHealthChange(
       measurementHealthStateName(next),
       measurementHealthStateName(previous),
       reason ? reason : "unknown",
-      measurementHealthMachine.everReady() ? 1 : 0,
-      static_cast<unsigned>(measurementHealthMachine.successSamples()),
-      static_cast<unsigned>(measurementHealthMachine.failureSamples()),
+      measurementRuntime.health().everReady() ? 1 : 0,
+      static_cast<unsigned>(measurementRuntime.health().successSamples()),
+      static_cast<unsigned>(measurementRuntime.health().failureSamples()),
       static_cast<unsigned long>(now));
   if (next == MeasurementHealthState::READY) {
     HumanReadableLog::measurement("激光传感器已恢复，可以继续测量");
@@ -1002,15 +1002,15 @@ void LaserModule::logMeasurementHealthChange(
 
 void LaserModule::syncSensorHealthToStateMachine() {
   if (!statePort) return;
-  if (!deviceConfig.laserInstalled) {
+  if (!configurationRuntime.deviceConfig.laserInstalled) {
     syncedStatePort()->setSensorHealthy(false);
     return;
   }
-  if (measurementHealthMachine.state() == MeasurementHealthState::READY) {
+  if (measurementRuntime.health().state() == MeasurementHealthState::READY) {
     syncedStatePort()->setSensorHealthy(true);
     return;
   }
-  if (measurementHealthMachine.state() == MeasurementHealthState::FAULT) {
+  if (measurementRuntime.health().state() == MeasurementHealthState::FAULT) {
     syncedStatePort()->setSensorHealthy(false);
   }
 }
@@ -1021,9 +1021,9 @@ void LaserModule::updateMeasurementHealth(
     bool validDistance,
     const char* reason) {
   const MeasurementHealthTransition transition =
-      measurementHealthMachine.observe(
+      measurementRuntime.health().observe(
           now,
-          deviceConfig.laserInstalled,
+          configurationRuntime.deviceConfig.laserInstalled,
           transportOk,
           validDistance);
   if (transition.changed) {
@@ -1050,7 +1050,7 @@ void LaserModule::publishMeasurementSample(
     const char* distanceReason,
     const char* weightReason) {
   const MeasurementPlaneRecordResult sample =
-      measurementPlane.record(
+      measurementRuntime.plane().record(
           now,
           distanceValid,
           weightValid,
@@ -1058,7 +1058,7 @@ void LaserModule::publishMeasurementSample(
           weight,
           distanceReason,
           weightReason,
-          laserMeasurementBackendName(measurementReader.backend()));
+          laserMeasurementBackendName(measurementRuntime.reader().backend()));
   if (!sample.shouldPublish) {
     return;
   }
@@ -1068,7 +1068,7 @@ void LaserModule::publishMeasurementSample(
   if (bus) {
     bus->publish(sample.event);
   }
-  measurementPlane.notePublished(sample);
+  measurementRuntime.plane().notePublished(sample);
 }
 
 bool LaserModule::shouldPublishStreamSample(uint32_t now) {
@@ -1088,46 +1088,46 @@ bool LaserModule::shouldPublishStreamSample(uint32_t now) {
 }
 
 void LaserModule::logLatestMeasurementPlaneSummary(const char* trigger) {
-  measurementPlane.logLatest(trigger);
+  measurementRuntime.plane().logLatest(trigger);
 }
 
 void LaserModule::loadDeviceConfig() {
-  const auto result = productStore.initialize(hasFactorySlotLayout);
-  deviceConfig = result.config;
-  configStatus = result.status;
+  const auto result = configurationRuntime.productStore.initialize(hasFactorySlotLayout);
+  configurationRuntime.deviceConfig = result.config;
+  configurationRuntime.configStatus = result.status;
   SW_VERBOSE_SERIAL_PRINTF(
       "[DEVICE] CONFIG LOAD status=%s model=%s profile=%s generation=%lu\n",
-      DeviceConfigStore::statusName(configStatus), platformModelName(deviceConfig.platformModel),
-      sensorProfileName(deviceConfig.sensorProfile), static_cast<unsigned long>(deviceConfig.generation));
+      DeviceConfigStore::statusName(configurationRuntime.configStatus), platformModelName(configurationRuntime.deviceConfig.platformModel),
+      sensorProfileName(configurationRuntime.deviceConfig.sensorProfile), static_cast<unsigned long>(configurationRuntime.deviceConfig.generation));
 }
 
 void LaserModule::loadEmptyDistance() {
   const auto loaded = configIdentityValid() && laserProfileConfigured()
-      ? productStore.empty(deviceConfig) : ProfileEmptyLoadResult{};
+      ? configurationRuntime.productStore.empty(configurationRuntime.deviceConfig) : ProfileEmptyLoadResult{};
   applyEmptyRecord(loaded);
 }
 
 void LaserModule::applyEmptyRecord(const ProfileEmptyLoadResult& loaded) {
-  emptyDistanceRecord = EmptyDistanceRecord{};
-  emptyDistanceReady = false;
+  configurationRuntime.emptyDistanceRecord = EmptyDistanceRecord{};
+  configurationRuntime.emptyDistanceReady = false;
   if (loaded.status != ProfileEmptyStoreStatus::SET) return;
-  const auto backend = measurementReader.backend();
-  const bool j100 = deviceConfig.sensorProfile == SensorProfileId::J100_485;
+  const auto backend = measurementRuntime.reader().backend();
+  const bool j100 = configurationRuntime.deviceConfig.sensorProfile == SensorProfileId::J100_485;
   if (backend != (j100 ? LaserMeasurementBackend::LASER_485 : LaserMeasurementBackend::CYD3S1612_IIC))
     return;
   const float distance = loaded.record.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
   const float min = j100 ? LASER_WANG_VALID_RUNTIME_DISTANCE_MIN : LASER_VALID_RUNTIME_DISTANCE_MIN;
   const float max = j100 ? LASER_WANG_VALID_RUNTIME_DISTANCE_MAX : LASER_VALID_RUNTIME_DISTANCE_MAX;
   if (!isfinite(distance) || distance < min || distance > max) return;
-  emptyDistanceRecord.distanceRuntime = distance;
-  emptyDistanceRecord.toleranceRuntime = loaded.record.toleranceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
-  emptyDistanceRecord.backend = static_cast<uint8_t>(backend);
-  emptyDistanceReady = true;
+  configurationRuntime.emptyDistanceRecord.distanceRuntime = distance;
+  configurationRuntime.emptyDistanceRecord.toleranceRuntime = loaded.record.toleranceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS;
+  configurationRuntime.emptyDistanceRecord.backend = static_cast<uint8_t>(backend);
+  configurationRuntime.emptyDistanceReady = true;
 }
 
 void LaserModule::configureDistanceStateChainForProfile(const char* source) {
   DistanceStateChainConfig distanceConfig{};
-  if (deviceConfig.sensorProfile == SensorProfileId::CYD3S1612_IIC) {
+  if (configurationRuntime.deviceConfig.sensorProfile == SensorProfileId::CYD3S1612_IIC) {
     // This is a provisional observation preset, not an accepted CYD safety
     // policy. Protected CYD starts remain blocked pending labelled data.
     distanceConfig.emptyEnterDelta = 0.10f;
@@ -1139,8 +1139,8 @@ void LaserModule::configureDistanceStateChainForProfile(const char* source) {
   distanceStateChain.configure(distanceConfig);
   distanceStateChain.reset(source ? source : "device_config");
   distanceStateChain.setEmptyReference(
-      emptyDistanceRecord.distanceRuntime,
-      emptyDistanceReady && isfinite(emptyDistanceRecord.distanceRuntime));
+      configurationRuntime.emptyDistanceRecord.distanceRuntime,
+      configurationRuntime.emptyDistanceReady && isfinite(configurationRuntime.emptyDistanceRecord.distanceRuntime));
 }
 
 bool LaserModule::configurationMutationBlocked(String& reason) const {
@@ -1164,25 +1164,25 @@ void LaserModule::applyDeviceConfigRuntimeEffects(const char* source) {
   resetStableSignalFilter();
   resetMeasurementPlane(source, true);
   configureDistanceStateChainForProfile(source);
-  measurementProbePolicy.reset();
-  rhythmStateJudge.reset(source ? source : "device_config");
+  measurementRuntime.probePolicy().reset();
+  decisionRuntime.rhythmStateJudge.reset(source ? source : "device_config");
   clearStableContractBridge(source ? source : "device_config");
-  stableContract.userPresent = false;
-  presenceEnterConfirmCount = 0;
-  presenceExitConfirmCount = 0;
-  invalidPresenceSamples = 0;
-  stableExitConfirmCount = 0;
-  stableExitPendingReason = nullptr;
+  stabilityRuntime.stableContract.userPresent = false;
+  stabilityRuntime.presenceEnterConfirmCount = 0;
+  stabilityRuntime.presenceExitConfirmCount = 0;
+  stabilityRuntime.invalidPresenceSamples = 0;
+  stabilityRuntime.stableExitConfirmCount = 0;
+  stabilityRuntime.stableExitPendingReason = nullptr;
   latestWeightKg = 0.0f;
   lastMeasurementValid = false;
   currentSampleValid = false;
   currentSamplePhysicalMm = NAN;
   currentSampleAtMs = 0;
   currentSampleSequence = 0;
-  currentSampleReaderEpoch = measurementReader.readerEpoch();
-  currentSampleProfile = deviceConfig.sensorProfile;
-  currentSampleConfigGeneration = deviceConfig.generation;
-  lastInvalidReason = deviceConfig.laserInstalled ? nullptr : "LASER_NOT_INSTALLED";
+  currentSampleReaderEpoch = measurementRuntime.reader().readerEpoch();
+  currentSampleProfile = configurationRuntime.deviceConfig.sensorProfile;
+  currentSampleConfigGeneration = configurationRuntime.deviceConfig.generation;
+  lastInvalidReason = configurationRuntime.deviceConfig.laserInstalled ? nullptr : "LASER_NOT_INSTALLED";
   lastLogDist = -999.0f;
   resetMeasurementHealth(source ? source : "device_config", millis());
 
@@ -1213,38 +1213,38 @@ void LaserModule::invalidateEmptyReferenceAfterStorageFailure(
     const char* source) {
   // An anchor write or its independent readback failed. Reconcile flash
   // before using the cached anchor or coefficients for another start.
-  emptyDistanceRecord = EmptyDistanceRecord{};
-  emptyDistanceReady = false;
-  calibrationModelReady = false;
+  configurationRuntime.emptyDistanceRecord = EmptyDistanceRecord{};
+  configurationRuntime.emptyDistanceReady = false;
+  configurationRuntime.calibrationModelReady = false;
   stopWaveForConfigurationFault(source);
   applyDeviceConfigRuntimeEffects(source);
   SW_VERBOSE_SERIAL_PRINTF(
       "[EMPTY_DISTANCE] action=invalidate reason=%s profile=%s generation=%lu\n",
       source ? source : "storage_error",
-      sensorProfileName(deviceConfig.sensorProfile),
-      static_cast<unsigned long>(deviceConfig.generation));
+      sensorProfileName(configurationRuntime.deviceConfig.sensorProfile),
+      static_cast<unsigned long>(configurationRuntime.deviceConfig.generation));
 }
 
 void LaserModule::loadCalibrationModel() {
-  calibrationModelReady = false;
-  calibrationModel = CalibrationModel{};
-  zeroDistance = emptyDistanceReady ? emptyDistanceRecord.distanceRuntime : 0.0f;
-  scaleFactor = 1.0f;
-  dualZero.calibrationZeroDistance = zeroDistance;
-  if (!emptyDistanceReady) return;
+  configurationRuntime.calibrationModelReady = false;
+  configurationRuntime.calibrationModel = CalibrationModel{};
+  configurationRuntime.zeroDistance = configurationRuntime.emptyDistanceReady ? configurationRuntime.emptyDistanceRecord.distanceRuntime : 0.0f;
+  configurationRuntime.scaleFactor = 1.0f;
+  configurationRuntime.dualZero.calibrationZeroDistance = configurationRuntime.zeroDistance;
+  if (!configurationRuntime.emptyDistanceReady) return;
   CalibrationModel model{};
   String reason;
-  if (productStore.weightModel(zeroDistance, model) == ModelRecordState::VALID) {
+  if (configurationRuntime.productStore.weightModel(configurationRuntime.zeroDistance, model) == ModelRecordState::VALID) {
     applyCalibrationModel(model, false, "load", reason);
   }
 }
 
 void LaserModule::syncLegacyParamsFromModel() {
-  zeroDistance = calibrationModel.referenceDistance;
-  scaleFactor = (calibrationModel.type == CalibrationModelType::LINEAR)
-      ? calibrationModel.coefficients[1]
+  configurationRuntime.zeroDistance = configurationRuntime.calibrationModel.referenceDistance;
+  configurationRuntime.scaleFactor = (configurationRuntime.calibrationModel.type == CalibrationModelType::LINEAR)
+      ? configurationRuntime.calibrationModel.coefficients[1]
       : 0.0f;
-  dualZero.calibrationZeroDistance = calibrationModel.referenceDistance;
+  configurationRuntime.dualZero.calibrationZeroDistance = configurationRuntime.calibrationModel.referenceDistance;
   refreshEffectiveZero();
 }
 
@@ -1267,7 +1267,7 @@ bool LaserModule::applyCalibrationModel(
   }
 
   const bool wangBackend =
-      measurementReader.backend() == LaserMeasurementBackend::LASER_485 ||
+      measurementRuntime.reader().backend() == LaserMeasurementBackend::LASER_485 ||
       (!DISTANCE_BACKEND_UNIFIED && !DISTANCE_BACKEND_CYD3S1612_IIC);
   const float monotonicMin = wangBackend
       ? LASER_WANG_VALID_RUNTIME_DISTANCE_MIN
@@ -1280,9 +1280,9 @@ bool LaserModule::applyCalibrationModel(
     return false;
   }
 
-  if (emptyDistanceReady && isfinite(emptyDistanceRecord.distanceRuntime)) {
-    if (fabsf(model.referenceDistance - emptyDistanceRecord.distanceRuntime) >
-        (emptyDistanceRecord.toleranceRuntime + kModelReferenceEpsilonRuntime)) {
+  if (configurationRuntime.emptyDistanceReady && isfinite(configurationRuntime.emptyDistanceRecord.distanceRuntime)) {
+    if (fabsf(model.referenceDistance - configurationRuntime.emptyDistanceRecord.distanceRuntime) >
+        (configurationRuntime.emptyDistanceRecord.toleranceRuntime + kModelReferenceEpsilonRuntime)) {
       reason = "EMPTY_DISTANCE_MISMATCH";
       return false;
     }
@@ -1295,41 +1295,41 @@ bool LaserModule::applyCalibrationModel(
   }
 
   CalibrationModel anchored = model;
-  anchored.referenceDistance = emptyDistanceRecord.distanceRuntime;
+  anchored.referenceDistance = configurationRuntime.emptyDistanceRecord.distanceRuntime;
   if (anchored.type == CalibrationModelType::LINEAR && anchored.coefficients[0] != 0.0f) {
     reason = "INVALID_MODEL";
     return false;
   }
   if (persist) {
-    const auto anchor = productStore.empty(deviceConfig);
+    const auto anchor = configurationRuntime.productStore.empty(configurationRuntime.deviceConfig);
     if (anchor.status != ProfileEmptyStoreStatus::SET ||
         anchor.record.distanceMm * LASER_DISTANCE_MM_TO_RUNTIME_UNITS != anchored.referenceDistance) {
       invalidateEmptyReferenceAfterStorageFailure("cal_model_empty_readback");
       reason = anchor.status == ProfileEmptyStoreStatus::STORAGE_UNAVAILABLE ? "READ_FAILED" : "EMPTY_DISTANCE_MISMATCH";
       return false;
     }
-    if (!productStore.saveWeightModel(anchored)) {
-      calibrationModelReady = false;
+    if (!configurationRuntime.productStore.saveWeightModel(anchored)) {
+      configurationRuntime.calibrationModelReady = false;
       reason = "NVS_WRITE_FAILED";
       return false;
     }
   }
-  calibrationModel = anchored;
-  calibrationModelReady = true;
+  configurationRuntime.calibrationModel = anchored;
+  configurationRuntime.calibrationModelReady = true;
   syncLegacyParamsFromModel();
   distanceStateChain.reset(source ? source : "model_apply");
   distanceStateChain.setEmptyReference(
-      emptyDistanceRecord.distanceRuntime,
-      emptyDistanceReady && isfinite(emptyDistanceRecord.distanceRuntime));
+      configurationRuntime.emptyDistanceRecord.distanceRuntime,
+      configurationRuntime.emptyDistanceReady && isfinite(configurationRuntime.emptyDistanceRecord.distanceRuntime));
   resetRuntimeZero(source);
 
   SW_VERBOSE_SERIAL_PRINTF("[CAL] MODEL APPLY source=%s type=%s ref=%.2f c0=%.6f c1=%.6f c2=%.6f\n",
       source ? source : "unknown",
-      calibrationModelTypeName(calibrationModel.type),
-      calibrationModel.referenceDistance,
-      calibrationModel.coefficients[0],
-      calibrationModel.coefficients[1],
-      calibrationModel.coefficients[2]);
+      calibrationModelTypeName(configurationRuntime.calibrationModel.type),
+      configurationRuntime.calibrationModel.referenceDistance,
+      configurationRuntime.calibrationModel.coefficients[0],
+      configurationRuntime.calibrationModel.coefficients[1],
+      configurationRuntime.calibrationModel.coefficients[2]);
   return true;
 }
 
@@ -1345,26 +1345,26 @@ float LaserModule::evaluateCalibrationWeight(const CalibrationModel& model, floa
 }
 
 float LaserModule::evaluateCalibrationWeight(float distance) const {
-  if (!calibrationModelReady) {
+  if (!configurationRuntime.calibrationModelReady) {
     return NAN;
   }
   // The persisted calibration reference is the only formal zero used by the
   // model. Runtime-zero observation remains diagnostic state and must never
   // move the deployed model's intercept after calibration.
   return CalibrationRuntime::evaluateClampedWeight(
-      calibrationModel,
+      configurationRuntime.calibrationModel,
       distance,
-      calibrationModel.referenceDistance);
+      configurationRuntime.calibrationModel.referenceDistance);
 }
 
 float LaserModule::computeUnlockedEffectiveZeroDistance() const {
   EffectiveZeroInput input{};
-  input.calibrationZeroDistance = dualZero.calibrationZeroDistance;
-  input.calibrationModelReferenceDistance = calibrationModel.referenceDistance;
-  input.legacyZeroDistance = zeroDistance;
+  input.calibrationZeroDistance = configurationRuntime.dualZero.calibrationZeroDistance;
+  input.calibrationModelReferenceDistance = configurationRuntime.calibrationModel.referenceDistance;
+  input.legacyZeroDistance = configurationRuntime.zeroDistance;
   input.applyRuntimeZero = phase2Thresholds.runtimeZero.applyToWeightConversion;
-  input.runtimeZeroValid = dualZero.runtimeZeroValid;
-  input.runtimeZeroDistance = dualZero.runtimeZeroDistance;
+  input.runtimeZeroValid = configurationRuntime.dualZero.runtimeZeroValid;
+  input.runtimeZeroDistance = configurationRuntime.dualZero.runtimeZeroDistance;
   input.clampMaxOffsetFromCalibration =
       phase2Thresholds.runtimeZero.clampMaxOffsetFromCalibration;
   return CalibrationRuntime::computeUnlockedEffectiveZero(input).effectiveZeroDistance;
@@ -1372,21 +1372,21 @@ float LaserModule::computeUnlockedEffectiveZeroDistance() const {
 
 float LaserModule::computeEffectiveZeroDistance() const {
   EffectiveZeroInput input{};
-  input.calibrationZeroDistance = dualZero.calibrationZeroDistance;
-  input.calibrationModelReferenceDistance = calibrationModel.referenceDistance;
-  input.legacyZeroDistance = zeroDistance;
+  input.calibrationZeroDistance = configurationRuntime.dualZero.calibrationZeroDistance;
+  input.calibrationModelReferenceDistance = configurationRuntime.calibrationModel.referenceDistance;
+  input.legacyZeroDistance = configurationRuntime.zeroDistance;
   input.applyRuntimeZero = phase2Thresholds.runtimeZero.applyToWeightConversion;
-  input.runtimeZeroValid = dualZero.runtimeZeroValid;
-  input.runtimeZeroDistance = dualZero.runtimeZeroDistance;
+  input.runtimeZeroValid = configurationRuntime.dualZero.runtimeZeroValid;
+  input.runtimeZeroDistance = configurationRuntime.dualZero.runtimeZeroDistance;
   input.clampMaxOffsetFromCalibration =
       phase2Thresholds.runtimeZero.clampMaxOffsetFromCalibration;
-  input.effectiveZeroLocked = dualZero.effectiveZeroLocked;
-  input.lockedEffectiveZeroDistance = dualZero.effectiveZeroDistance;
+  input.effectiveZeroLocked = configurationRuntime.dualZero.effectiveZeroLocked;
+  input.lockedEffectiveZeroDistance = configurationRuntime.dualZero.effectiveZeroDistance;
   return CalibrationRuntime::computeEffectiveZero(input).effectiveZeroDistance;
 }
 
 void LaserModule::refreshEffectiveZero() {
-  dualZero.effectiveZeroDistance = computeEffectiveZeroDistance();
+  configurationRuntime.dualZero.effectiveZeroDistance = computeEffectiveZeroDistance();
 }
 
 void LaserModule::resetStableSignalFilter() {
@@ -1405,56 +1405,56 @@ bool LaserModule::updateStableSignalFilter(
   }
 
   const float alpha = phase2Thresholds.stable.filterDistanceAlpha;
-  if (!stableFilterValid || !isfinite(stableFilteredDistance)) {
-    stableFilteredDistance = distance;
-    stableFilterValid = true;
+  if (!stabilityRuntime.stableFilterValid || !isfinite(stabilityRuntime.stableFilteredDistance)) {
+    stabilityRuntime.stableFilteredDistance = distance;
+    stabilityRuntime.stableFilterValid = true;
   } else {
-    stableFilteredDistance =
-        stableFilteredDistance + alpha * (distance - stableFilteredDistance);
+    stabilityRuntime.stableFilteredDistance =
+        stabilityRuntime.stableFilteredDistance + alpha * (distance - stabilityRuntime.stableFilteredDistance);
   }
 
-  stableFilteredWeight = evaluateCalibrationWeight(stableFilteredDistance);
-  if (!isfinite(stableFilteredWeight)) {
+  stabilityRuntime.stableFilteredWeight = evaluateCalibrationWeight(stabilityRuntime.stableFilteredDistance);
+  if (!isfinite(stabilityRuntime.stableFilteredWeight)) {
     resetStableSignalFilter();
     filteredDistance = NAN;
     filteredWeight = NAN;
     return false;
   }
 
-  filteredDistance = stableFilteredDistance;
-  filteredWeight = stableFilteredWeight;
+  filteredDistance = stabilityRuntime.stableFilteredDistance;
+  filteredWeight = stabilityRuntime.stableFilteredWeight;
   return true;
 }
 
 void LaserModule::lockEffectiveZeroForOccupiedCycle(uint32_t now, const char* reason) {
-  if (dualZero.effectiveZeroLocked) {
+  if (configurationRuntime.dualZero.effectiveZeroLocked) {
     return;
   }
 
-  dualZero.occupiedCycleActive = true;
-  dualZero.effectiveZeroLocked = true;
-  dualZero.effectiveZeroDistance = computeUnlockedEffectiveZeroDistance();
-  dualZero.effectiveZeroUsesRuntime =
+  configurationRuntime.dualZero.occupiedCycleActive = true;
+  configurationRuntime.dualZero.effectiveZeroLocked = true;
+  configurationRuntime.dualZero.effectiveZeroDistance = computeUnlockedEffectiveZeroDistance();
+  configurationRuntime.dualZero.effectiveZeroUsesRuntime =
       phase2Thresholds.runtimeZero.applyToWeightConversion &&
-      dualZero.runtimeZeroValid &&
-      fabsf(dualZero.effectiveZeroDistance - dualZero.calibrationZeroDistance) > 0.0001f;
-  dualZero.effectiveZeroLockedAtMs = now;
+      configurationRuntime.dualZero.runtimeZeroValid &&
+      fabsf(configurationRuntime.dualZero.effectiveZeroDistance - configurationRuntime.dualZero.calibrationZeroDistance) > 0.0001f;
+  configurationRuntime.dualZero.effectiveZeroLockedAtMs = now;
 
   SW_VERBOSE_SERIAL_PRINTF(
       "[ZERO_EFFECTIVE] action=lock reason=%s occupied_cycle=1 source=%s effective_zero=%.2f calibration_zero=%.2f runtime_zero=%.2f\n",
       reason ? reason : "occupied_cycle_start",
-      dualZero.effectiveZeroUsesRuntime ? "runtime_zero" : "calibration_zero",
-      dualZero.effectiveZeroDistance,
-      dualZero.calibrationZeroDistance,
-      dualZero.runtimeZeroValid ? dualZero.runtimeZeroDistance : dualZero.calibrationZeroDistance);
+      configurationRuntime.dualZero.effectiveZeroUsesRuntime ? "runtime_zero" : "calibration_zero",
+      configurationRuntime.dualZero.effectiveZeroDistance,
+      configurationRuntime.dualZero.calibrationZeroDistance,
+      configurationRuntime.dualZero.runtimeZeroValid ? configurationRuntime.dualZero.runtimeZeroDistance : configurationRuntime.dualZero.calibrationZeroDistance);
 }
 
 void LaserModule::releaseOccupiedCycle(const char* reason, uint32_t now) {
-  const bool wasLocked = dualZero.effectiveZeroLocked || dualZero.occupiedCycleActive;
-  dualZero.occupiedCycleActive = false;
-  dualZero.effectiveZeroLocked = false;
-  dualZero.effectiveZeroUsesRuntime = false;
-  dualZero.effectiveZeroLockedAtMs = 0;
+  const bool wasLocked = configurationRuntime.dualZero.effectiveZeroLocked || configurationRuntime.dualZero.occupiedCycleActive;
+  configurationRuntime.dualZero.occupiedCycleActive = false;
+  configurationRuntime.dualZero.effectiveZeroLocked = false;
+  configurationRuntime.dualZero.effectiveZeroUsesRuntime = false;
+  configurationRuntime.dualZero.effectiveZeroLockedAtMs = 0;
   resetStableSignalFilter();
   refreshEffectiveZero();
 
@@ -1462,19 +1462,19 @@ void LaserModule::releaseOccupiedCycle(const char* reason, uint32_t now) {
     SW_VERBOSE_SERIAL_PRINTF(
         "[ZERO_EFFECTIVE] action=unlock reason=%s occupied_cycle=0 effective_zero=%.2f now_ms=%lu\n",
         reason ? reason : "occupied_cycle_clear",
-        dualZero.effectiveZeroDistance,
+        configurationRuntime.dualZero.effectiveZeroDistance,
         static_cast<unsigned long>(now));
   }
 }
 
 void LaserModule::resetRuntimeZero(const char* reason) {
-  const bool hadRuntimeZero = dualZero.runtimeZeroValid;
-  dualZero.runtimeZeroDistance = 0.0f;
-  dualZero.runtimeZeroValid = false;
-  dualZero.effectiveZeroUsesRuntime = false;
-  dualZero.runtimeZeroCapturedAtMs = 0;
-  dualZero.lastRuntimeZeroCandidateDistance = 0.0f;
-  dualZero.runtimeZeroWindowStartedAtMs = 0;
+  const bool hadRuntimeZero = configurationRuntime.dualZero.runtimeZeroValid;
+  configurationRuntime.dualZero.runtimeZeroDistance = 0.0f;
+  configurationRuntime.dualZero.runtimeZeroValid = false;
+  configurationRuntime.dualZero.effectiveZeroUsesRuntime = false;
+  configurationRuntime.dualZero.runtimeZeroCapturedAtMs = 0;
+  configurationRuntime.dualZero.lastRuntimeZeroCandidateDistance = 0.0f;
+  configurationRuntime.dualZero.runtimeZeroWindowStartedAtMs = 0;
   runtimeZeroRuntime.resetWindow();
   refreshEffectiveZero();
 
@@ -1482,8 +1482,8 @@ void LaserModule::resetRuntimeZero(const char* reason) {
     SW_VERBOSE_SERIAL_PRINTF(
         "[ZERO_RUNTIME] CLEAR reason=%s calibration_zero=%.2f effective_zero=%.2f\n",
         reason ? reason : "unspecified",
-        dualZero.calibrationZeroDistance,
-        dualZero.effectiveZeroDistance);
+        configurationRuntime.dualZero.calibrationZeroDistance,
+        configurationRuntime.dualZero.effectiveZeroDistance);
   }
 }
 
@@ -1494,65 +1494,65 @@ void LaserModule::observeRuntimeZero(float distance, float weight, uint32_t now)
   eligibilityInput.distance = distance;
   eligibilityInput.weight = weight;
   eligibilityInput.topState = currentTopState;
-  eligibilityInput.userPresent = stableContract.userPresent;
-  eligibilityInput.stableCandidate = stableContract.stableCandidate;
-  eligibilityInput.occupiedCycleActive = dualZero.occupiedCycleActive;
-  eligibilityInput.effectiveZeroLocked = dualZero.effectiveZeroLocked;
-  eligibilityInput.baselineReadyLatched = stableContract.baselineReadyLatched;
+  eligibilityInput.userPresent = stabilityRuntime.stableContract.userPresent;
+  eligibilityInput.stableCandidate = stabilityRuntime.stableContract.stableCandidate;
+  eligibilityInput.occupiedCycleActive = configurationRuntime.dualZero.occupiedCycleActive;
+  eligibilityInput.effectiveZeroLocked = configurationRuntime.dualZero.effectiveZeroLocked;
+  eligibilityInput.baselineReadyLatched = stabilityRuntime.stableContract.baselineReadyLatched;
   const RuntimeZeroDecision eligibility =
-      runtimeZeroObserver.evaluateEligibility(runtimeZeroCfg, eligibilityInput);
+      runtimeZeroRuntime.observer.evaluateEligibility(runtimeZeroCfg, eligibilityInput);
   if (!eligibility.eligible) {
     if (eligibility.shouldResetWindow) {
       runtimeZeroRuntime.resetWindow();
-      dualZero.runtimeZeroWindowStartedAtMs = 0;
+      configurationRuntime.dualZero.runtimeZeroWindowStartedAtMs = 0;
     }
-    runtimeZeroObserver.noteDecision(now, eligibility);
+    runtimeZeroRuntime.observer.noteDecision(now, eligibility);
     return;
   }
 
   if (eligibility.shouldResetWindow) {
     runtimeZeroRuntime.resetWindow();
-    dualZero.runtimeZeroWindowStartedAtMs = 0;
+    configurationRuntime.dualZero.runtimeZeroWindowStartedAtMs = 0;
   }
 
   if (runtimeZeroRuntime.empty()) {
-    dualZero.runtimeZeroWindowStartedAtMs = now;
+    configurationRuntime.dualZero.runtimeZeroWindowStartedAtMs = now;
   }
 
   runtimeZeroRuntime.push(distance);
   const RuntimeZeroWindowInput windowInput =
-      runtimeZeroRuntime.window(dualZero.calibrationZeroDistance);
+      runtimeZeroRuntime.window(configurationRuntime.dualZero.calibrationZeroDistance);
   const RuntimeZeroDecision decision =
-      runtimeZeroObserver.evaluateWindow(runtimeZeroCfg, windowInput);
+      runtimeZeroRuntime.observer.evaluateWindow(runtimeZeroCfg, windowInput);
   if (!decision.shouldRefresh) {
-    runtimeZeroObserver.noteDecision(now, decision);
+    runtimeZeroRuntime.observer.noteDecision(now, decision);
     return;
   }
 
-  dualZero.lastRuntimeZeroCandidateDistance = decision.stats.mean;
+  configurationRuntime.dualZero.lastRuntimeZeroCandidateDistance = decision.stats.mean;
   const bool changed =
-      !dualZero.runtimeZeroValid ||
-      fabsf(dualZero.runtimeZeroDistance - decision.stats.mean) > 0.0001f;
-  dualZero.runtimeZeroDistance = decision.stats.mean;
-  dualZero.runtimeZeroValid = true;
-  dualZero.runtimeZeroCapturedAtMs = now;
-  dualZero.effectiveZeroUsesRuntime = runtimeZeroCfg.applyToWeightConversion;
+      !configurationRuntime.dualZero.runtimeZeroValid ||
+      fabsf(configurationRuntime.dualZero.runtimeZeroDistance - decision.stats.mean) > 0.0001f;
+  configurationRuntime.dualZero.runtimeZeroDistance = decision.stats.mean;
+  configurationRuntime.dualZero.runtimeZeroValid = true;
+  configurationRuntime.dualZero.runtimeZeroCapturedAtMs = now;
+  configurationRuntime.dualZero.effectiveZeroUsesRuntime = runtimeZeroCfg.applyToWeightConversion;
   refreshEffectiveZero();
-  runtimeZeroObserver.noteDecision(now, decision);
+  runtimeZeroRuntime.observer.noteDecision(now, decision);
 
   if (changed) {
     SW_VERBOSE_SERIAL_PRINTF(
         "[ZERO_RUNTIME] REFRESH runtime_zero=%.2f calibration_zero=%.2f effective_zero=%.2f "
         "samples=%u std=%.4f range=%.4f window_ms=%lu apply_to_weight=%d\n",
-        dualZero.runtimeZeroDistance,
-        dualZero.calibrationZeroDistance,
-        dualZero.effectiveZeroDistance,
+        configurationRuntime.dualZero.runtimeZeroDistance,
+        configurationRuntime.dualZero.calibrationZeroDistance,
+        configurationRuntime.dualZero.effectiveZeroDistance,
         static_cast<unsigned>(decision.requiredSamples),
         decision.stats.stddev,
         decision.stats.range,
         static_cast<unsigned long>(
-            dualZero.runtimeZeroWindowStartedAtMs > 0 && now >= dualZero.runtimeZeroWindowStartedAtMs
-                ? (now - dualZero.runtimeZeroWindowStartedAtMs)
+            configurationRuntime.dualZero.runtimeZeroWindowStartedAtMs > 0 && now >= configurationRuntime.dualZero.runtimeZeroWindowStartedAtMs
+                ? (now - configurationRuntime.dualZero.runtimeZeroWindowStartedAtMs)
                 : 0),
         runtimeZeroCfg.applyToWeightConversion ? 1 : 0);
   }
@@ -1611,17 +1611,17 @@ bool LaserModule::updatePresenceState(float weight) {
 
   PresenceCounterInput input{};
   input.weightKg = weight;
-  input.currentUserPresent = stableContract.userPresent;
-  input.currentEnterConfirmCount = presenceEnterConfirmCount;
-  input.currentExitConfirmCount = presenceExitConfirmCount;
+  input.currentUserPresent = stabilityRuntime.stableContract.userPresent;
+  input.currentEnterConfirmCount = stabilityRuntime.presenceEnterConfirmCount;
+  input.currentExitConfirmCount = stabilityRuntime.presenceExitConfirmCount;
   const PresenceCounterResult result =
       PresenceContractEvaluator::evaluateWithCounters(presence, input);
 
-  presenceEnterConfirmCount = result.nextEnterConfirmCount;
-  presenceExitConfirmCount = result.nextExitConfirmCount;
-  stableContract.userPresent = result.decision.nextUserPresent;
-  if (result.decision.changed && stableContract.userPresent) {
-    invalidPresenceSamples = 0;
+  stabilityRuntime.presenceEnterConfirmCount = result.nextEnterConfirmCount;
+  stabilityRuntime.presenceExitConfirmCount = result.nextExitConfirmCount;
+  stabilityRuntime.stableContract.userPresent = result.decision.nextUserPresent;
+  if (result.decision.changed && stabilityRuntime.stableContract.userPresent) {
+    stabilityRuntime.invalidPresenceSamples = 0;
   }
   return result.decision.changed;
 }
@@ -1632,8 +1632,8 @@ void LaserModule::noteInvalidPresenceSample(uint32_t now, const char* reason) {
     return;
   }
 
-  if (invalidPresenceSamples < 0xFF) {
-    invalidPresenceSamples++;
+  if (stabilityRuntime.invalidPresenceSamples < 0xFF) {
+    stabilityRuntime.invalidPresenceSamples++;
   }
 
   const TopState currentTopState = statePort ? statePort->state() : TopState::IDLE;
@@ -1641,32 +1641,32 @@ void LaserModule::noteInvalidPresenceSample(uint32_t now, const char* reason) {
     return;
   }
 
-  if (!stableContract.userPresent || invalidPresenceSamples < presence.invalidExitSamples) {
+  if (!stabilityRuntime.stableContract.userPresent || stabilityRuntime.invalidPresenceSamples < presence.invalidExitSamples) {
     return;
   }
 
-  stableContract.userPresent = false;
-  presenceEnterConfirmCount = 0;
-  presenceExitConfirmCount = 0;
+  stabilityRuntime.stableContract.userPresent = false;
+  stabilityRuntime.presenceEnterConfirmCount = 0;
+  stabilityRuntime.presenceExitConfirmCount = 0;
   SW_VERBOSE_SERIAL_PRINTF(
       "[PRESENCE] exit reason=%s invalid_samples=%u now_ms=%lu\n",
       reason ? reason : "measurement_invalid",
-      static_cast<unsigned>(invalidPresenceSamples),
+      static_cast<unsigned>(stabilityRuntime.invalidPresenceSamples),
       static_cast<unsigned long>(now));
 }
 
 void LaserModule::syncStableLiveContract(uint32_t now) {
-  stableContract.stableCandidate = (stableState == StableState::STABLE_CANDIDATE);
-  stableContract.stableReadyLive = (stableState == StableState::STABLE_LATCHED);
+  stabilityRuntime.stableContract.stableCandidate = (stabilityRuntime.stableState == StableState::STABLE_CANDIDATE);
+  stabilityRuntime.stableContract.stableReadyLive = (stabilityRuntime.stableState == StableState::STABLE_LATCHED);
 
-  if (stableContract.stableReadyLive) {
-    stableContract.stableReadyWeightKg = stableBaselineWeight;
-    stableContract.stableReadyDistance = stableBaselineDistance;
-    stableContract.stableReadyAtMs = stableLatchedAtMs ? stableLatchedAtMs : now;
+  if (stabilityRuntime.stableContract.stableReadyLive) {
+    stabilityRuntime.stableContract.stableReadyWeightKg = stabilityRuntime.stableBaselineWeight;
+    stabilityRuntime.stableContract.stableReadyDistance = stabilityRuntime.stableBaselineDistance;
+    stabilityRuntime.stableContract.stableReadyAtMs = stabilityRuntime.stableLatchedAtMs ? stabilityRuntime.stableLatchedAtMs : now;
   } else {
-    stableContract.stableReadyWeightKg = 0.0f;
-    stableContract.stableReadyDistance = 0.0f;
-    stableContract.stableReadyAtMs = 0;
+    stabilityRuntime.stableContract.stableReadyWeightKg = 0.0f;
+    stabilityRuntime.stableContract.stableReadyDistance = 0.0f;
+    stabilityRuntime.stableContract.stableReadyAtMs = 0;
   }
 }
 
@@ -1675,10 +1675,10 @@ void LaserModule::latchBaselineReadyFromStable(
     const char* source,
     float distance,
     float weight) {
-  stableContract.baselineReadyLatched = true;
-  stableContract.baselineReadyWeightKg = weight;
-  stableContract.baselineReadyDistance = distance;
-  stableContract.baselineReadyAtMs = now;
+  stabilityRuntime.stableContract.baselineReadyLatched = true;
+  stabilityRuntime.stableContract.baselineReadyWeightKg = weight;
+  stabilityRuntime.stableContract.baselineReadyDistance = distance;
+  stabilityRuntime.stableContract.baselineReadyAtMs = now;
   logBaselineContractLatch(now, source, distance, weight);
 }
 
@@ -1698,14 +1698,14 @@ void LaserModule::syncStartReadyContract(
   // to reopen the start gate before the measurement-health confirmation has
   // seen consecutive fresh samples again.
   input.measurementValid = lastMeasurementValid && laserAvailable();
-  input.userPresent = stableContract.userPresent;
-  input.baselineReadyLatched = stableContract.baselineReadyLatched;
-  input.stableReadyLive = stableContract.stableReadyLive;
-  input.useDistance = deviceConfig.laserInstalled &&
-      (measurementReader.backend() == LaserMeasurementBackend::CYD3S1612_IIC ||
-       measurementReader.backend() == LaserMeasurementBackend::LASER_485);
-  input.baselineReadyWeightKg = stableContract.baselineReadyWeightKg;
-  input.baselineReadyDistance = stableContract.baselineReadyDistance;
+  input.userPresent = stabilityRuntime.stableContract.userPresent;
+  input.baselineReadyLatched = stabilityRuntime.stableContract.baselineReadyLatched;
+  input.stableReadyLive = stabilityRuntime.stableContract.stableReadyLive;
+  input.useDistance = configurationRuntime.deviceConfig.laserInstalled &&
+      (measurementRuntime.reader().backend() == LaserMeasurementBackend::CYD3S1612_IIC ||
+       measurementRuntime.reader().backend() == LaserMeasurementBackend::LASER_485);
+  input.baselineReadyWeightKg = stabilityRuntime.stableContract.baselineReadyWeightKg;
+  input.baselineReadyDistance = stabilityRuntime.stableContract.baselineReadyDistance;
   input.topState = currentTopState;
   StartGateContractResult evaluation =
       StartGateContractEvaluator::evaluate(phase2Thresholds.startGate, input);
@@ -1713,14 +1713,14 @@ void LaserModule::syncStartReadyContract(
   // No CYD protected-running algorithm has passed real-device acceptance.
   // The healthy, both-switches-off path is owned separately by the FSM; raw
   // readiness must never derive from these provisional distance thresholds.
-  if (deviceConfig.sensorProfile == SensorProfileId::CYD3S1612_IIC) {
+  if (configurationRuntime.deviceConfig.sensorProfile == SensorProfileId::CYD3S1612_IIC) {
     evaluation.startReady = false;
     evaluation.startReadyWeightKg = 0.0f;
     evaluation.reason = "cyd_protected_policy_unvalidated";
   }
-  stableContract.startReady = evaluation.startReady;
-  stableContract.startReadyWeightKg = evaluation.startReadyWeightKg;
-  stableContract.startReadyBridge = evaluation.reason;
+  stabilityRuntime.stableContract.startReady = evaluation.startReady;
+  stabilityRuntime.stableContract.startReadyWeightKg = evaluation.startReadyWeightKg;
+  stabilityRuntime.stableContract.startReadyBridge = evaluation.reason;
   observeStartGateDiagnostics(now, input, evaluation);
 }
 
@@ -1815,35 +1815,35 @@ void LaserModule::syncStableContractBridge(
     uint32_t now,
     const RhythmStateUpdateResult& result) {
   syncStableLiveContract(now);
-  if (!stableContract.baselineReadyLatched && result.evidence.baselineReady) {
+  if (!stabilityRuntime.stableContract.baselineReadyLatched && result.evidence.baselineReady) {
     latchBaselineReadyFromStable(
         result.evidence.baselineCapturedAtMs ? result.evidence.baselineCapturedAtMs : now,
         "rhythm_bridge",
         result.evidence.baselineDistance,
         result.evidence.baselineWeightKg);
-  } else if (stableContract.baselineReadyLatched &&
+  } else if (stabilityRuntime.stableContract.baselineReadyLatched &&
              result.evidence.baselineReady &&
-             stableContract.baselineReadyWeightKg <= 0.0f) {
-    stableContract.baselineReadyWeightKg = result.evidence.baselineWeightKg;
-    stableContract.baselineReadyDistance = result.evidence.baselineDistance;
+             stabilityRuntime.stableContract.baselineReadyWeightKg <= 0.0f) {
+    stabilityRuntime.stableContract.baselineReadyWeightKg = result.evidence.baselineWeightKg;
+    stabilityRuntime.stableContract.baselineReadyDistance = result.evidence.baselineDistance;
   }
   syncStartReadyContract(now, statePort ? statePort->state() : TopState::IDLE, result);
 }
 
 void LaserModule::clearStableContractBridge(const char* reason) {
-  const StableContractState before = stableContract;
-  stableContract.stableCandidate = false;
-  stableContract.stableReadyLive = false;
-  stableContract.baselineReadyLatched = false;
-  stableContract.startReady = false;
-  stableContract.stableReadyWeightKg = 0.0f;
-  stableContract.stableReadyDistance = 0.0f;
-  stableContract.baselineReadyWeightKg = 0.0f;
-  stableContract.baselineReadyDistance = 0.0f;
-  stableContract.startReadyWeightKg = 0.0f;
-  stableContract.stableReadyAtMs = 0;
-  stableContract.baselineReadyAtMs = 0;
-  stableContract.startReadyBridge = "not_ready";
+  const StableContractState before = stabilityRuntime.stableContract;
+  stabilityRuntime.stableContract.stableCandidate = false;
+  stabilityRuntime.stableContract.stableReadyLive = false;
+  stabilityRuntime.stableContract.baselineReadyLatched = false;
+  stabilityRuntime.stableContract.startReady = false;
+  stabilityRuntime.stableContract.stableReadyWeightKg = 0.0f;
+  stabilityRuntime.stableContract.stableReadyDistance = 0.0f;
+  stabilityRuntime.stableContract.baselineReadyWeightKg = 0.0f;
+  stabilityRuntime.stableContract.baselineReadyDistance = 0.0f;
+  stabilityRuntime.stableContract.startReadyWeightKg = 0.0f;
+  stabilityRuntime.stableContract.stableReadyAtMs = 0;
+  stabilityRuntime.stableContract.baselineReadyAtMs = 0;
+  stabilityRuntime.stableContract.startReadyBridge = "not_ready";
   logBaselineContractClear(millis(), reason, before);
 }
 
@@ -1866,19 +1866,19 @@ void LaserModule::logBaselineContractLatch(
     const char* source,
     float distance,
     float weight) const {
-  baselineContractDiagnostics.logLatch(
+  decisionRuntime.baselineContractDiagnostics.logLatch(
       now,
       source,
       distance,
       weight,
-      captureBaselineContractView(stableContract));
+      captureBaselineContractView(stabilityRuntime.stableContract));
 }
 
 void LaserModule::logBaselineContractClear(
     uint32_t now,
     const char* reason,
     const StableContractState& before) const {
-  baselineContractDiagnostics.logClear(
+  decisionRuntime.baselineContractDiagnostics.logClear(
       now,
       reason,
       captureBaselineContractView(before));
@@ -1898,13 +1898,13 @@ void LaserModule::logStartReadyWriteback(
   input.startReady = ready;
   input.startReadyWeightKg = ready ? stableWeightKg : 0.0f;
   input.reason = reason ? reason : "unknown";
-  input.state = captureBaselineContractView(stableContract);
-  baselineContractDiagnostics.logStartReadyWriteback(input);
+  input.state = captureBaselineContractView(stabilityRuntime.stableContract);
+  decisionRuntime.baselineContractDiagnostics.logStartReadyWriteback(input);
 }
 
 void LaserModule::resetStableTracking(const char* reason, bool logIfActive) {
-  const bool exitedStableStage = stableState != StableState::UNSTABLE;
-  if (logIfActive && stableState != StableState::UNSTABLE) {
+  const bool exitedStableStage = stabilityRuntime.stableState != StableState::UNSTABLE;
+  if (logIfActive && stabilityRuntime.stableState != StableState::UNSTABLE) {
     SW_VERBOSE_SERIAL_PRINTF("[STABLE] CLEAR reason=%s\n", reason ? reason : "unspecified");
     HumanReadableLog::baseline("稳定测量已清除，等待重新建立");
   }
@@ -1918,7 +1918,7 @@ void LaserModule::resetStableTracking(const char* reason, bool logIfActive) {
 }
 
 void LaserModule::beginStableCandidate(float distance, float weight) {
-  if (stableState != StableState::STABLE_CANDIDATE) {
+  if (stabilityRuntime.stableState != StableState::STABLE_CANDIDATE) {
     // 当前约 3 秒体感优化优先落在 stable build，而不是 baseline_ready/start_ready 后半段。
     // 这里记录 build 入口，便于现场直接看出候选开始到 latch 的真实耗时。
     SW_VERBOSE_SERIAL_PRINTF(
@@ -1931,7 +1931,7 @@ void LaserModule::beginStableCandidate(float distance, float weight) {
     logLatestMeasurementPlaneSummary("stable_enter");
   }
 
-  invalidStableSamples = 0;
+  stabilityRuntime.invalidStableSamples = 0;
   pushStableSample(distance, weight);
   syncStableLiveContract(millis());
 }
@@ -1942,12 +1942,12 @@ bool LaserModule::shouldClearLatchedStable(float distance, float weight, const c
     return true;
   }
 
-  if (fabsf(weight - stableBaselineWeight) >= phase2Thresholds.stable.exitWeightDeltaKg) {
+  if (fabsf(weight - stabilityRuntime.stableBaselineWeight) >= phase2Thresholds.stable.exitWeightDeltaKg) {
     reason = "weight_delta";
     return true;
   }
 
-  if (fabsf(distance - stableBaselineDistance) >= phase2Thresholds.stable.exitDistanceDelta) {
+  if (fabsf(distance - stabilityRuntime.stableBaselineDistance) >= phase2Thresholds.stable.exitDistanceDelta) {
     reason = "distance_delta";
     return true;
   }
@@ -1958,55 +1958,55 @@ bool LaserModule::shouldClearLatchedStable(float distance, float weight, const c
 
 bool LaserModule::shouldUseFastStableBuildReadInterval() const {
   const TopState currentTopState = statePort ? statePort->state() : TopState::IDLE;
-  const bool baselineReady = stableContract.baselineReadyLatched;
+  const bool baselineReady = stabilityRuntime.stableContract.baselineReadyLatched;
   return currentTopState != TopState::RUNNING &&
-      (stableState != StableState::STABLE_LATCHED || !baselineReady);
+      (stabilityRuntime.stableState != StableState::STABLE_LATCHED || !baselineReady);
 }
 
 void LaserModule::latchStable(uint32_t now, const char* mode, float stddev) {
-  const int sampleCount = min<int>(bufCount, phase2Thresholds.stable.enterWindowSamples);
+  const int sampleCount = min<int>(stabilityRuntime.bufCount, phase2Thresholds.stable.enterWindowSamples);
   const int trimCount = min<int>(phase2Thresholds.stable.trimmedMeanDropSamples, sampleCount / 2);
   float finalWeight = LaserStableWindow::computeTrimmedMean(
-      weightBuffer,
-      bufHead,
-      bufCount,
+      stabilityRuntime.weightBuffer,
+      stabilityRuntime.bufHead,
+      stabilityRuntime.bufCount,
       WINDOW_N,
       sampleCount,
       trimCount);
   float finalDistance = LaserStableWindow::computeTrimmedMean(
-      distanceBuffer,
-      bufHead,
-      bufCount,
+      stabilityRuntime.distanceBuffer,
+      stabilityRuntime.bufHead,
+      stabilityRuntime.bufCount,
       WINDOW_N,
       sampleCount,
       trimCount);
   if (!isfinite(finalWeight)) {
-    finalWeight = getMean(weightBuffer);
+    finalWeight = getMean(stabilityRuntime.weightBuffer);
   }
   if (!isfinite(finalDistance)) {
-    finalDistance = getMean(distanceBuffer);
+    finalDistance = getMean(stabilityRuntime.distanceBuffer);
   }
   const uint32_t buildLatencyMs =
-      stableCandidateStartedAtMs > 0 && now >= stableCandidateStartedAtMs
-          ? (now - stableCandidateStartedAtMs)
+      stabilityRuntime.stableCandidateStartedAtMs > 0 && now >= stabilityRuntime.stableCandidateStartedAtMs
+          ? (now - stabilityRuntime.stableCandidateStartedAtMs)
           : 0;
 
-  stableState = StableState::STABLE_LATCHED;
-  stableBaselineWeight = finalWeight;
-  stableBaselineDistance = finalDistance;
-  stableBaselineDistanceMm = finalDistance * LASER_DISTANCE_RUNTIME_DIVISOR;
-  stableLatchedAtMs = now;
-  invalidStableSamples = 0;
-  stableConfirmCount = 0;
-  stableEarlyCheckpointLogged = false;
-  stableExitConfirmCount = 0;
-  stableExitPendingReason = nullptr;
+  stabilityRuntime.stableState = StableState::STABLE_LATCHED;
+  stabilityRuntime.stableBaselineWeight = finalWeight;
+  stabilityRuntime.stableBaselineDistance = finalDistance;
+  stabilityRuntime.stableBaselineDistanceMm = finalDistance * LASER_DISTANCE_RUNTIME_DIVISOR;
+  stabilityRuntime.stableLatchedAtMs = now;
+  stabilityRuntime.invalidStableSamples = 0;
+  stabilityRuntime.stableConfirmCount = 0;
+  stabilityRuntime.stableEarlyCheckpointLogged = false;
+  stabilityRuntime.stableExitConfirmCount = 0;
+  stabilityRuntime.stableExitPendingReason = nullptr;
   syncStableLiveContract(now);
 
   SW_VERBOSE_SERIAL_PRINTF(
       "[STABLE] LATCH mode=%s samples=%d std=%.3f weight=%.2f dist=%.2f build_ms=%lu\n",
       mode ? mode : "unknown",
-      bufCount,
+      stabilityRuntime.bufCount,
       stddev,
       finalWeight,
       finalDistance,
@@ -2016,7 +2016,7 @@ void LaserModule::latchStable(uint32_t now, const char* mode, float stddev) {
   const TopState currentTopState = statePort ? statePort->state() : TopState::IDLE;
   const bool shouldCapturePrimaryBaseline =
       currentTopState != TopState::RUNNING &&
-      !stableContract.baselineReadyLatched;
+      !stabilityRuntime.stableContract.baselineReadyLatched;
 
   if (!shouldCapturePrimaryBaseline) {
     return;
@@ -2033,12 +2033,12 @@ void LaserModule::latchStable(uint32_t now, const char* mode, float stddev) {
   // stable_weight：稳定体重。
   // 只在未律动且稳定站立时锁定一次，直到确认离台后才允许清空。
   latchBaselineReadyFromStable(now, "stable_primary", finalDistance, finalWeight);
-  rhythmStateJudge.refreshBaselineFromStable(finalDistance, finalWeight, now);
+  decisionRuntime.rhythmStateJudge.refreshBaselineFromStable(finalDistance, finalWeight, now);
   emitBaselineReadyLog(now);
 }
 
 void LaserModule::emitBaselineReadyLog(uint32_t now) const {
-  const RhythmStateEvidence& evidence = rhythmStateJudge.lastResult().evidence;
+  const RhythmStateEvidence& evidence = decisionRuntime.rhythmStateJudge.lastResult().evidence;
   SW_VERBOSE_SERIAL_PRINTF(
       "%s [BASELINE_READY] stable_weight_kg=%.2f stable_distance=%.2f captured_ms=%lu\n",
       LogMarker::kBaselineReady,
@@ -2056,7 +2056,7 @@ void LaserModule::publishBaselineMainVerification(
   Event e{};
   e.type = EventType::BASELINE_MAIN;
   e.ts_ms = now;
-  e.startReady = stableContract.startReady;
+  e.startReady = stabilityRuntime.stableContract.startReady;
   e.baselineReady = result.evidence.baselineReady;
   e.stableWeightKg = result.evidence.baselineWeightKg;
   e.mainMa12WeightKg = result.evidence.ma12WeightKg;
@@ -2081,22 +2081,22 @@ void LaserModule::startRunSummary(uint32_t now, const RhythmStateUpdateResult& r
   snapshot.now = now;
   snapshot.baselineReady = rhythmResult.evidence.baselineReady;
   snapshot.baselineWeightKg =
-      rhythmResult.evidence.baselineReady ? rhythmResult.evidence.baselineWeightKg : stableBaselineWeight;
+      rhythmResult.evidence.baselineReady ? rhythmResult.evidence.baselineWeightKg : stabilityRuntime.stableBaselineWeight;
   snapshot.baselineDistance =
-      rhythmResult.evidence.baselineReady ? rhythmResult.evidence.baselineDistance : stableBaselineDistance;
+      rhythmResult.evidence.baselineReady ? rhythmResult.evidence.baselineDistance : stabilityRuntime.stableBaselineDistance;
   snapshot.fallStopEnabled = statePort ? statePort->fallStopEnabled() : FALL_STOP_ENABLED_DEFAULT;
   if (waveObservation) {
     waveObservation->getSummaryParams(
         snapshot.freqHz, snapshot.intensity, snapshot.intensityNormalized);
   }
-  runSummaryCollector.start(snapshot, rhythmResult);
+  decisionRuntime.runSummaryCollector.start(snapshot, rhythmResult);
 }
 
 void LaserModule::accumulateRunSummary(uint32_t now,
                                        float distance,
                                        float weight,
                                        const RhythmStateUpdateResult& rhythmResult) {
-  runSummaryCollector.accumulate(now, distance, weight, rhythmResult);
+  decisionRuntime.runSummaryCollector.accumulate(now, distance, weight, rhythmResult);
 }
 
 void LaserModule::finishRunSummary(uint32_t now,
@@ -2110,7 +2110,7 @@ void LaserModule::finishRunSummary(uint32_t now,
   snapshot.stopReasonText = statePort ? statePort->lastStopReasonText() : (abnormalStop ? faultCodeName(stopReason) : "NONE");
   snapshot.stopSourceText = statePort ? statePort->lastStopSourceText() : "NONE";
   snapshot.fallStopEnabled = statePort ? statePort->fallStopEnabled() : FALL_STOP_ENABLED_DEFAULT;
-  runSummaryCollector.finish(snapshot, rhythmResult);
+  decisionRuntime.runSummaryCollector.finish(snapshot, rhythmResult);
 }
 
 void LaserModule::handleRunSummaryState(TopState currentTopState,
@@ -2133,7 +2133,7 @@ void LaserModule::handleRunSummaryState(TopState currentTopState,
   }
 
   if (currentTopState == TopState::RUNNING) {
-    if (!runSummaryCollector.active()) {
+    if (!decisionRuntime.runSummaryCollector.active()) {
       startRunSummary(now, rhythmResult);
     }
     accumulateRunSummary(now, distance, weight, rhythmResult);
@@ -2141,15 +2141,15 @@ void LaserModule::handleRunSummaryState(TopState currentTopState,
 }
 
 void LaserModule::handleInvalidMeasurement(const char* reason) {
-  rhythmStateJudge.noteInvalidMeasurement();
+  decisionRuntime.rhythmStateJudge.noteInvalidMeasurement();
   resetStableSignalFilter();
   noteInvalidPresenceSample(millis(), reason);
   const TopState currentTopState = statePort ? statePort->state() : TopState::IDLE;
 
   if (currentTopState != TopState::RUNNING) {
-    stableContract.startReady = false;
-    stableContract.startReadyWeightKg = 0.0f;
-    stableContract.startReadyBridge = "measurement_invalid";
+    stabilityRuntime.stableContract.startReady = false;
+    stabilityRuntime.stableContract.startReadyWeightKg = 0.0f;
+    stabilityRuntime.stableContract.startReadyBridge = "measurement_invalid";
     if (statePort) {
       writeStartReadiness(
           millis(),
@@ -2157,21 +2157,21 @@ void LaserModule::handleInvalidMeasurement(const char* reason) {
           currentTopState,
           false,
           0.0f,
-          stableContract.startReadyBridge);
+          stabilityRuntime.stableContract.startReadyBridge);
     }
   }
 
-  if (stableState == StableState::STABLE_CANDIDATE) {
+  if (stabilityRuntime.stableState == StableState::STABLE_CANDIDATE) {
     resetStableTracking(reason, true);
-  } else if (stableState == StableState::STABLE_LATCHED) {
-    if (invalidStableSamples < 0xFF) invalidStableSamples++;
-    if (invalidStableSamples >= phase2Thresholds.stable.invalidGraceSamples) {
+  } else if (stabilityRuntime.stableState == StableState::STABLE_LATCHED) {
+    if (stabilityRuntime.invalidStableSamples < 0xFF) stabilityRuntime.invalidStableSamples++;
+    if (stabilityRuntime.invalidStableSamples >= phase2Thresholds.stable.invalidGraceSamples) {
       resetStableTracking(reason, true);
     }
   }
 
-  if (!stableContract.userPresent && currentTopState != TopState::RUNNING) {
-    if (!stableContract.baselineReadyLatched) {
+  if (!stabilityRuntime.stableContract.userPresent && currentTopState != TopState::RUNNING) {
+    if (!stabilityRuntime.stableContract.baselineReadyLatched) {
       releaseOccupiedCycle(reason, millis());
     }
     if (statePort) {
@@ -2189,42 +2189,42 @@ void LaserModule::handleInvalidMeasurement(const char* reason) {
 
 void LaserModule::updateStableState(float distance, float weight, uint32_t now) {
   const TopState currentTopState = statePort ? statePort->state() : TopState::IDLE;
-  invalidStableSamples = 0;
+  stabilityRuntime.invalidStableSamples = 0;
 
-  if (currentTopState == TopState::RUNNING && stableState == StableState::STABLE_CANDIDATE) {
+  if (currentTopState == TopState::RUNNING && stabilityRuntime.stableState == StableState::STABLE_CANDIDATE) {
     resetStableTracking("running_started", true);
     return;
   }
 
-  if (stableState == StableState::STABLE_LATCHED) {
+  if (stabilityRuntime.stableState == StableState::STABLE_LATCHED) {
     const char* clearReason = nullptr;
     if (shouldClearLatchedStable(distance, weight, clearReason)) {
-      if (stableExitPendingReason == clearReason) {
-        if (stableExitConfirmCount < 0xFF) {
-          stableExitConfirmCount++;
+      if (stabilityRuntime.stableExitPendingReason == clearReason) {
+        if (stabilityRuntime.stableExitConfirmCount < 0xFF) {
+          stabilityRuntime.stableExitConfirmCount++;
         }
       } else {
-        stableExitPendingReason = clearReason;
-        stableExitConfirmCount = 1;
+        stabilityRuntime.stableExitPendingReason = clearReason;
+        stabilityRuntime.stableExitConfirmCount = 1;
       }
 
-      if (stableExitConfirmCount >= phase2Thresholds.stable.exitConfirmSamples) {
+      if (stabilityRuntime.stableExitConfirmCount >= phase2Thresholds.stable.exitConfirmSamples) {
         resetStableTracking(clearReason, true);
       }
       if (currentTopState != TopState::RUNNING &&
-          stableContract.userPresent &&
+          stabilityRuntime.stableContract.userPresent &&
           weight > phase2Thresholds.presence.enterThresholdKg) {
         beginStableCandidate(distance, weight);
       }
     } else {
-      stableExitConfirmCount = 0;
-      stableExitPendingReason = nullptr;
+      stabilityRuntime.stableExitConfirmCount = 0;
+      stabilityRuntime.stableExitPendingReason = nullptr;
     }
     return;
   }
 
-  if (currentTopState == TopState::RUNNING || !stableContract.userPresent) {
-    if (stableState == StableState::STABLE_CANDIDATE) {
+  if (currentTopState == TopState::RUNNING || !stabilityRuntime.stableContract.userPresent) {
+    if (stabilityRuntime.stableState == StableState::STABLE_CANDIDATE) {
       resetStableTracking(
           currentTopState == TopState::RUNNING ? "running_started" : "user_not_present",
           true);
@@ -2233,7 +2233,7 @@ void LaserModule::updateStableState(float distance, float weight, uint32_t now) 
   }
 
   if (weight <= phase2Thresholds.presence.enterThresholdKg) {
-    if (stableState == StableState::STABLE_CANDIDATE) {
+    if (stabilityRuntime.stableState == StableState::STABLE_CANDIDATE) {
       resetStableTracking("below_entry_threshold", true);
     }
     return;
@@ -2241,9 +2241,9 @@ void LaserModule::updateStableState(float distance, float weight, uint32_t now) 
 
   beginStableCandidate(distance, weight);
   const LaserStableWindowMetrics metrics = LaserStableWindow::computeMetrics(
-      weightBuffer,
-      bufHead,
-      bufCount,
+      stabilityRuntime.weightBuffer,
+      stabilityRuntime.bufHead,
+      stabilityRuntime.bufCount,
       WINDOW_N,
       phase2Thresholds.stable.enterWindowSamples);
   if (!metrics.valid) {
@@ -2255,16 +2255,16 @@ void LaserModule::updateStableState(float distance, float weight, uint32_t now) 
   baselineInput.metrics.stddev = metrics.stddev;
   baselineInput.metrics.range = metrics.range;
   baselineInput.metrics.drift = metrics.drift;
-  baselineInput.currentStableConfirmCount = stableConfirmCount;
+  baselineInput.currentStableConfirmCount = stabilityRuntime.stableConfirmCount;
   const BaselineEvidenceResult baselineResult =
       BaselineEvidenceEvaluator::evaluate(phase2Thresholds.stable, baselineInput);
   if (!baselineResult.stableEligible) {
-    stableConfirmCount = baselineResult.nextStableConfirmCount;
-    if (!stableEarlyCheckpointLogged) {
-      stableEarlyCheckpointLogged = true;
+    stabilityRuntime.stableConfirmCount = baselineResult.nextStableConfirmCount;
+    if (!stabilityRuntime.stableEarlyCheckpointLogged) {
+      stabilityRuntime.stableEarlyCheckpointLogged = true;
       SW_VERBOSE_SERIAL_PRINTF(
           "[STABLE] HOLD mode=combined_window samples=%d std=%.3f range=%.3f drift=%.3f std_ok=%d range_ok=%d drift_ok=%d\n",
-          bufCount,
+          stabilityRuntime.bufCount,
           metrics.stddev,
           metrics.range,
           metrics.drift,
@@ -2275,8 +2275,8 @@ void LaserModule::updateStableState(float distance, float weight, uint32_t now) 
     return;
   }
 
-  stableEarlyCheckpointLogged = false;
-  stableConfirmCount = baselineResult.nextStableConfirmCount;
+  stabilityRuntime.stableEarlyCheckpointLogged = false;
+  stabilityRuntime.stableConfirmCount = baselineResult.nextStableConfirmCount;
   if (!baselineResult.baselineEligible) {
     return;
   }
@@ -2335,7 +2335,7 @@ void LaserModule::logRhythmStateUpdate(const RhythmStateUpdateResult& result) co
       result.evidence.ratio,
       static_cast<unsigned long>(result.evidence.abnormalDurationMs),
       static_cast<unsigned long>(result.evidence.dangerDurationMs),
-      stableContract.userPresent ? 1 : 0);
+      stabilityRuntime.stableContract.userPresent ? 1 : 0);
 
   if (!result.shouldStopByDanger) {
     return;
@@ -2403,16 +2403,16 @@ void LaserModule::taskLoop() {
   uint32_t lastRead = 0;
   uint32_t lastStateEval = 0;
   uint32_t nextReadEligibleAtMs = 0;
-  uint32_t loopReaderEpoch = measurementReader.readerEpoch();
+  uint32_t loopReaderEpoch = measurementRuntime.reader().readerEpoch();
 #if DIAG_DISABLE_LASER_SAFETY
   bool diagBannerPrinted = false;
 #endif
 
   while (true) {
-    const bool noLaserConfigured = !deviceConfig.laserInstalled;
+    const bool noLaserConfigured = !configurationRuntime.deviceConfig.laserInstalled;
     const TopState loopTopState = statePort ? statePort->state() : TopState::IDLE;
     const bool unavailableIdleBackoffActive =
-        deviceConfig.laserInstalled &&
+        configurationRuntime.deviceConfig.laserInstalled &&
         nextReadEligibleAtMs != 0 &&
         loopTopState != TopState::RUNNING;
     const uint32_t loopDelayMs =
@@ -2423,12 +2423,12 @@ void LaserModule::taskLoop() {
     // The config transaction takes this lock before stopping the old reader.
     // Never hold it across vTaskDelay; a completed old read and all resulting
     // state/stream work finish before the profile SET may be ACKed.
-    ScopedSemaphore iterationLock(profileTransitionMutex);
+    ScopedSemaphore iterationLock(configurationRuntime.profileTransitionMutex);
     if (!iterationLock.held()) continue;
     // Every exit from this iteration (continue or end) publishes the facts
     // while the iteration still holds the configuration lock.
     const FactsPublishOnExit publishFactsOnExit(*this);
-    const uint32_t activeReaderEpoch = measurementReader.readerEpoch();
+    const uint32_t activeReaderEpoch = measurementRuntime.reader().readerEpoch();
     if (loopReaderEpoch != activeReaderEpoch) {
       loopReaderEpoch = activeReaderEpoch;
       lastRead = 0;
@@ -2453,20 +2453,20 @@ void LaserModule::taskLoop() {
 
     uint32_t now = millis();
     const uint32_t readIntervalMs =
-        measurementReader.backend() == LaserMeasurementBackend::CYD3S1612_IIC
+        measurementRuntime.reader().backend() == LaserMeasurementBackend::CYD3S1612_IIC
             ? LASER_IIC_MEASUREMENT_READ_INTERVAL_MS
             : LASER_MEASUREMENT_READ_INTERVAL_MS;
     if (now - lastRead < readIntervalMs) continue;
     if (nextReadEligibleAtMs != 0 &&
         now < nextReadEligibleAtMs &&
-        measurementProbePolicy.state() != MeasurementProbeState::OPEN_UNAVAILABLE) {
+        measurementRuntime.probePolicy().state() != MeasurementProbeState::OPEN_UNAVAILABLE) {
       continue;
     }
     lastRead = now;
 
-    if (!deviceConfig.laserInstalled) {
-      measurementReader.clearFailureBurst(now, true);
-      measurementProbePolicy.reset();
+    if (!configurationRuntime.deviceConfig.laserInstalled) {
+      measurementRuntime.reader().clearFailureBurst(now, true);
+      measurementRuntime.probePolicy().reset();
       nextReadEligibleAtMs = 0;
       lastMeasurementValid = false;
       lastInvalidReason = "LASER_NOT_INSTALLED";
@@ -2484,14 +2484,14 @@ void LaserModule::taskLoop() {
 
     const TopState readAttemptTopState = statePort ? statePort->state() : TopState::IDLE;
     const MeasurementProbeDecision probeDecision =
-        measurementProbePolicy.beforeRead(
+        measurementRuntime.probePolicy().beforeRead(
             now,
-            deviceConfig.laserInstalled,
-            measurementHealthMachine.faultConfirmed(),
+            configurationRuntime.deviceConfig.laserInstalled,
+            measurementRuntime.health().faultConfirmed(),
             readAttemptTopState);
     LaserDiagnostics::logMeasurementProbeDecision(probeDecision, readAttemptTopState);
     if (!probeDecision.shouldRead) {
-      nextReadEligibleAtMs = measurementProbePolicy.nextProbeAtMs();
+      nextReadEligibleAtMs = measurementRuntime.probePolicy().nextProbeAtMs();
       continue;
     }
 
@@ -2500,15 +2500,15 @@ void LaserModule::taskLoop() {
             ? (nextReadEligibleAtMs - now)
             : 0;
     const MeasurementReadResult readResult =
-        measurementReader.read(readAttemptTopState, deviceConfig.laserInstalled, nextReadBackoffMs);
-    if (readResult.readerEpoch != measurementReader.readerEpoch() ||
-        readResult.sensorProfile != deviceConfig.sensorProfile) {
+        measurementRuntime.reader().read(readAttemptTopState, configurationRuntime.deviceConfig.laserInstalled, nextReadBackoffMs);
+    if (readResult.readerEpoch != measurementRuntime.reader().readerEpoch() ||
+        readResult.sensorProfile != configurationRuntime.deviceConfig.sensorProfile) {
       SW_VERBOSE_SERIAL_PRINTF(
           "[MEASUREMENT] discard_stale_reader_frame result_epoch=%lu active_epoch=%lu result_profile=%s active_profile=%s\n",
           static_cast<unsigned long>(readResult.readerEpoch),
-          static_cast<unsigned long>(measurementReader.readerEpoch()),
+          static_cast<unsigned long>(measurementRuntime.reader().readerEpoch()),
           sensorProfileName(readResult.sensorProfile),
-          sensorProfileName(deviceConfig.sensorProfile));
+          sensorProfileName(configurationRuntime.deviceConfig.sensorProfile));
       continue;
     }
     now = readResult.readCompletedAtMs;
@@ -2518,20 +2518,20 @@ void LaserModule::taskLoop() {
       noteDistanceValidity(false, 0, 0, NAN, false, transportReason, now);
       updateMeasurementHealth(now, false, false, transportReason);
       const MeasurementProbeObservation probeObservation =
-          measurementProbePolicy.afterRead(
+          measurementRuntime.probePolicy().afterRead(
               now,
-              deviceConfig.laserInstalled,
-              measurementHealthMachine.faultConfirmed(),
+              configurationRuntime.deviceConfig.laserInstalled,
+              measurementRuntime.health().faultConfirmed(),
               false,
               readResult.modbusResult,
               readAttemptTopState);
       LaserDiagnostics::logMeasurementProbeObservation(probeObservation, readAttemptTopState);
-      const bool runtimeFaultPath = measurementHealthMachine.everReady();
+      const bool runtimeFaultPath = measurementRuntime.health().everReady();
       const uint32_t readFailBackoffMs = runtimeFaultPath
           ? kLaserRuntimeReadFailBackoffMs
           : kLaserUnavailableIdleReadBackoffMs;
-      if (measurementProbePolicy.state() == MeasurementProbeState::OPEN_UNAVAILABLE) {
-        nextReadEligibleAtMs = measurementProbePolicy.nextProbeAtMs();
+      if (measurementRuntime.probePolicy().state() == MeasurementProbeState::OPEN_UNAVAILABLE) {
+        nextReadEligibleAtMs = measurementRuntime.probePolicy().nextProbeAtMs();
       } else {
         nextReadEligibleAtMs =
             readAttemptTopState == TopState::RUNNING || readFailBackoffMs == 0
@@ -2563,10 +2563,10 @@ void LaserModule::taskLoop() {
           now);
       updateMeasurementHealth(now, true, false, validityReason);
       const MeasurementProbeObservation probeObservation =
-          measurementProbePolicy.afterRead(
+          measurementRuntime.probePolicy().afterRead(
               now,
-              deviceConfig.laserInstalled,
-              measurementHealthMachine.faultConfirmed(),
+              configurationRuntime.deviceConfig.laserInstalled,
+              measurementRuntime.health().faultConfirmed(),
               true,
               readResult.modbusResult,
               readAttemptTopState);
@@ -2578,7 +2578,7 @@ void LaserModule::taskLoop() {
     }
 
     const uint32_t freshLimitMs =
-        sampleFreshnessLimitMs(deviceConfig.sensorProfile);
+        sampleFreshnessLimitMs(configurationRuntime.deviceConfig.sensorProfile);
     if (currentSampleValid && currentSampleAtMs != 0 &&
         freshLimitMs != 0 && now - currentSampleAtMs > freshLimitMs) {
       // A valid response after a long silent interval starts a new
@@ -2594,7 +2594,7 @@ void LaserModule::taskLoop() {
           "[MEASUREMENT] continuity_reset reason=SAMPLE_GAP age_ms=%lu limit_ms=%lu profile=%s\n",
           static_cast<unsigned long>(gapAgeMs),
           static_cast<unsigned long>(freshLimitMs),
-          sensorProfileName(deviceConfig.sensorProfile));
+          sensorProfileName(configurationRuntime.deviceConfig.sensorProfile));
     }
 
     noteDistanceValidity(
@@ -2611,7 +2611,7 @@ void LaserModule::taskLoop() {
     currentSampleSequence = readResult.sampleSequence;
     currentSampleReaderEpoch = readResult.readerEpoch;
     currentSampleProfile = readResult.sensorProfile;
-    currentSampleConfigGeneration = deviceConfig.generation;
+    currentSampleConfigGeneration = configurationRuntime.deviceConfig.generation;
 
     float dist = readResult.scaledDistance;
     if (!isfinite(dist)) {
@@ -2625,10 +2625,10 @@ void LaserModule::taskLoop() {
         now);
       updateMeasurementHealth(now, true, false, "DISTANCE_NONFINITE");
       const MeasurementProbeObservation probeObservation =
-          measurementProbePolicy.afterRead(
+          measurementRuntime.probePolicy().afterRead(
               now,
-              deviceConfig.laserInstalled,
-              measurementHealthMachine.faultConfirmed(),
+              configurationRuntime.deviceConfig.laserInstalled,
+              measurementRuntime.health().faultConfirmed(),
               true,
               readResult.modbusResult,
               readAttemptTopState);
@@ -2640,27 +2640,27 @@ void LaserModule::taskLoop() {
     }
 
     const bool distanceStateEnabled =
-        measurementReader.backend() == LaserMeasurementBackend::CYD3S1612_IIC ||
-        measurementReader.backend() == LaserMeasurementBackend::LASER_485;
+        measurementRuntime.reader().backend() == LaserMeasurementBackend::CYD3S1612_IIC ||
+        measurementRuntime.reader().backend() == LaserMeasurementBackend::LASER_485;
     const DistanceStateChainResult distanceState =
         distanceStateChain.update(dist, now, statePort && statePort->state() == TopState::RUNNING);
-    const bool weightValid = calibrationModelReady && isfinite(evaluateCalibrationWeight(dist));
+    const bool weightValid = configurationRuntime.calibrationModelReady && isfinite(evaluateCalibrationWeight(dist));
     float weight = weightValid ? evaluateCalibrationWeight(dist) : NAN;
     // Sensor transport and distance validity determine measurement health.
     // A missing calibration model is a weight-quality problem and must not
     // suppress the independent distance state chain.
     updateMeasurementHealth(now, true, true, weightValid ? nullptr : "WEIGHT_INVALID");
     const MeasurementProbeObservation probeObservation =
-        measurementProbePolicy.afterRead(
+        measurementRuntime.probePolicy().afterRead(
             now,
-            deviceConfig.laserInstalled,
-            measurementHealthMachine.faultConfirmed(),
+            configurationRuntime.deviceConfig.laserInstalled,
+            measurementRuntime.health().faultConfirmed(),
             true,
             readResult.modbusResult,
             readAttemptTopState);
     LaserDiagnostics::logMeasurementProbeObservation(probeObservation, readAttemptTopState);
     latestWeightKg = weightValid ? weight : 0.0f;
-    invalidPresenceSamples = 0;
+    stabilityRuntime.invalidPresenceSamples = 0;
     publishMeasurementSample(
         now,
         true,
@@ -2676,50 +2676,50 @@ void LaserModule::taskLoop() {
         ? distanceState.presenceChanged
         : updatePresenceState(weight);
     if (distanceStateEnabled) {
-      stableContract.userPresent = distanceState.userPresent;
-      stableContract.stableReadyLive = distanceState.stable;
-      stableContract.stableReadyDistance = distanceState.stable
+      stabilityRuntime.stableContract.userPresent = distanceState.userPresent;
+      stabilityRuntime.stableContract.stableReadyLive = distanceState.stable;
+      stabilityRuntime.stableContract.stableReadyDistance = distanceState.stable
           ? distanceState.distance
           : 0.0f;
       if (distanceState.baselineReady) {
-        stableContract.baselineReadyLatched = true;
-        stableContract.baselineReadyDistance = distanceState.baselineDistance;
-        stableBaselineDistance = distanceState.baselineDistance;
-        stableBaselineDistanceMm = distanceState.baselineDistance * LASER_DISTANCE_RUNTIME_DIVISOR;
-        if (!rhythmStateJudge.lastResult().evidence.baselineReady) {
-          rhythmStateJudge.refreshBaselineFromStable(
+        stabilityRuntime.stableContract.baselineReadyLatched = true;
+        stabilityRuntime.stableContract.baselineReadyDistance = distanceState.baselineDistance;
+        stabilityRuntime.stableBaselineDistance = distanceState.baselineDistance;
+        stabilityRuntime.stableBaselineDistanceMm = distanceState.baselineDistance * LASER_DISTANCE_RUNTIME_DIVISOR;
+        if (!decisionRuntime.rhythmStateJudge.lastResult().evidence.baselineReady) {
+          decisionRuntime.rhythmStateJudge.refreshBaselineFromStable(
               distanceState.baselineDistance,
               weightValid ? weight : 0.0f,
               now);
         }
-      } else if (stableContract.userPresent &&
+      } else if (stabilityRuntime.stableContract.userPresent &&
                  !distanceState.baselineReady &&
                  statePort && statePort->state() != TopState::RUNNING) {
         // DistanceStateChain invalidates its baseline when the user shifts
         // beyond baselineExitDelta. Do not leave the owner-side latch alive,
         // otherwise StartGateContractEvaluator could keep start_ready=true
         // from a stale baseline.
-        stableContract.baselineReadyLatched = false;
-        stableContract.baselineReadyWeightKg = 0.0f;
-        stableContract.baselineReadyDistance = 0.0f;
-        stableBaselineDistance = 0.0f;
-        stableBaselineDistanceMm = 0.0f;
+        stabilityRuntime.stableContract.baselineReadyLatched = false;
+        stabilityRuntime.stableContract.baselineReadyWeightKg = 0.0f;
+        stabilityRuntime.stableContract.baselineReadyDistance = 0.0f;
+        stabilityRuntime.stableBaselineDistance = 0.0f;
+        stabilityRuntime.stableBaselineDistanceMm = 0.0f;
       }
       if (!distanceState.userPresent && !distanceState.baselineReady) {
-        stableContract.baselineReadyLatched = false;
-        stableContract.baselineReadyWeightKg = 0.0f;
-        stableContract.baselineReadyDistance = 0.0f;
+        stabilityRuntime.stableContract.baselineReadyLatched = false;
+        stabilityRuntime.stableContract.baselineReadyWeightKg = 0.0f;
+        stabilityRuntime.stableContract.baselineReadyDistance = 0.0f;
       }
     }
-    if (presenceChanged && stableContract.userPresent) {
+    if (presenceChanged && stabilityRuntime.stableContract.userPresent) {
       lockEffectiveZeroForOccupiedCycle(now, "presence_enter");
     }
-    if (presenceChanged && !stableContract.userPresent) {
+    if (presenceChanged && !stabilityRuntime.stableContract.userPresent) {
 #if !DIAG_DISABLE_LASER_SAFETY
       if (statePort) syncedStatePort()->onUserOff();
 #endif
     }
-    if (statePort) syncedStatePort()->setRuntimeReady(stableContract.userPresent);
+    if (statePort) syncedStatePort()->setRuntimeReady(stabilityRuntime.stableContract.userPresent);
     if (weightValid) observeRuntimeZero(dist, weight, now);
 
     // ===== Fault clear feed (Gemini rule) =====
@@ -2757,7 +2757,7 @@ void LaserModule::taskLoop() {
     rhythmInput.useDistance = distanceStateEnabled;
     if (distanceStateEnabled) {
       const RhythmDistanceBands& bands =
-          measurementReader.backend() == LaserMeasurementBackend::CYD3S1612_IIC
+          measurementRuntime.reader().backend() == LaserMeasurementBackend::CYD3S1612_IIC
               ? kRhythmDistanceBandsCyd3s1612
               : kRhythmDistanceBandsJ100;
       rhythmInput.distanceSafeBand = bands.safeBand;
@@ -2767,20 +2767,20 @@ void LaserModule::taskLoop() {
       rhythmInput.distanceFallRateThreshold = bands.fallRateThreshold;
       rhythmInput.distanceMinimumCumulativeDrop = bands.minimumCumulativeDrop;
     }
-    rhythmInput.userPresent = stableContract.userPresent;
+    rhythmInput.userPresent = stabilityRuntime.stableContract.userPresent;
     rhythmInput.topState = currentTopState;
-    const RhythmStateUpdateResult& rhythmResult = rhythmStateJudge.update(rhythmInput);
+    const RhythmStateUpdateResult& rhythmResult = decisionRuntime.rhythmStateJudge.update(rhythmInput);
     MotionSafetyShadowInput shadowInput{};
     shadowInput.nowMs = now;
     shadowInput.sampleValid = true;
     shadowInput.topState = currentTopState;
-    shadowInput.userPresent = stableContract.userPresent;
+    shadowInput.userPresent = stabilityRuntime.stableContract.userPresent;
     shadowInput.baselineReady = rhythmResult.evidence.baselineReady;
     shadowInput.distance = dist;
     shadowInput.weightKg = weight;
     shadowInput.baselineDistance = rhythmResult.evidence.baselineDistance;
     shadowInput.baselineWeightKg = rhythmResult.evidence.baselineWeightKg;
-    motionSafetyShadow.update(shadowInput);
+    decisionRuntime.motionSafetyShadow.update(shadowInput);
     syncStableContractBridge(now, rhythmResult);
     if (statePort) {
       // baseline_ready 才是正式 start/leave gate；
@@ -2789,9 +2789,9 @@ void LaserModule::taskLoop() {
           now,
           "loop_contract_writeback",
           statePort->state(),
-          stableContract.startReady,
-          stableContract.startReadyWeightKg,
-          stableContract.startReadyBridge);
+          stabilityRuntime.stableContract.startReady,
+          stabilityRuntime.stableContract.startReadyWeightKg,
+          stabilityRuntime.stableContract.startReadyBridge);
     }
     logRhythmStateUpdate(rhythmResult);
     publishBaselineMainVerification(now, rhythmResult);
@@ -2804,14 +2804,14 @@ void LaserModule::taskLoop() {
     currentTopState = statePort ? statePort->state() : currentTopState;
     handleRunSummaryState(currentTopState, now, dist, weightValid ? weight : 0.0f, rhythmResult);
 
-    if (!stableContract.userPresent &&
+    if (!stabilityRuntime.stableContract.userPresent &&
         currentTopState != TopState::RUNNING &&
-        stableContract.baselineReadyLatched) {
+        stabilityRuntime.stableContract.baselineReadyLatched) {
       // stable_weight：稳定体重。
       // 只有确认离台后，才清空当前主判断基线。
       // 这里同步清掉正式 start readiness，避免只靠首秒屏蔽或阈值调高来掩盖问题。
       releaseOccupiedCycle("user_left_platform_confirmed", now);
-      rhythmStateJudge.reset("user_left_platform_confirmed");
+      decisionRuntime.rhythmStateJudge.reset("user_left_platform_confirmed");
       clearStableContractBridge("user_left_platform_confirmed");
       if (statePort) {
         writeStartReadiness(
@@ -2822,10 +2822,10 @@ void LaserModule::taskLoop() {
             0.0f,
             "user_left_platform_confirmed");
       }
-    } else if (!stableContract.userPresent &&
+    } else if (!stabilityRuntime.stableContract.userPresent &&
                currentTopState != TopState::RUNNING &&
-               dualZero.occupiedCycleActive &&
-               !stableContract.baselineReadyLatched) {
+               configurationRuntime.dualZero.occupiedCycleActive &&
+               !stabilityRuntime.stableContract.baselineReadyLatched) {
       releaseOccupiedCycle("occupied_cycle_clear_without_baseline", now);
     }
 

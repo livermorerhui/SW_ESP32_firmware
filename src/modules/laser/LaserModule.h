@@ -275,15 +275,8 @@ private:
   WaveObservation* waveObservation = nullptr;
 
   LaserMeasurementRuntime measurementRuntime;
-  LaserMeasurementReader& measurementReader = measurementRuntime.reader();
   DistanceStateChain distanceStateChain;
-  MeasurementPlane& measurementPlane = measurementRuntime.plane();
   LaserConfigurationRuntime configurationRuntime;
-  ProductConfigStore& productStore = configurationRuntime.productStore;
-  DeviceConfigSnapshot& deviceConfig = configurationRuntime.deviceConfig;
-  DeviceConfigStoreStatus& configStatus = configurationRuntime.configStatus;
-  volatile bool& configTransitionActive = configurationRuntime.configTransitionActive;
-  SemaphoreHandle_t& profileTransitionMutex = configurationRuntime.profileTransitionMutex;
   bool currentSampleValid = false;
   float currentSamplePhysicalMm = NAN;
   uint32_t currentSampleAtMs = 0;
@@ -294,42 +287,13 @@ private:
   LaserPhase2ThresholdConfig phase2Thresholds{};
 
   // 与你原固件保持一致
-  float& zeroDistance = configurationRuntime.zeroDistance;
-  float& scaleFactor = configurationRuntime.scaleFactor;
-  CalibrationModel& calibrationModel = configurationRuntime.calibrationModel;
-  EmptyDistanceRecord& emptyDistanceRecord = configurationRuntime.emptyDistanceRecord;
   // A cleared or never-written model must not be silently treated as a valid
   // weight calibration. Distance state can still run without it.
-  bool& calibrationModelReady = configurationRuntime.calibrationModelReady;
-  bool& emptyDistanceReady = configurationRuntime.emptyDistanceReady;
-  DualZeroState& dualZero = configurationRuntime.dualZero;
 
   LaserStabilityRuntime stabilityRuntime;
-  float (&weightBuffer)[WINDOW_N] = stabilityRuntime.weightBuffer;
-  float (&distanceBuffer)[WINDOW_N] = stabilityRuntime.distanceBuffer;
-  int& bufHead = stabilityRuntime.bufHead;
-  int& bufCount = stabilityRuntime.bufCount;
-  LaserStabilityRuntime::StableState& stableState = stabilityRuntime.stableState;
   // stable_weight 生命周期入口：
   // 仅在未律动且稳定站立时锁定，确认离台后才允许清空并重建。
-  float& stableBaselineDistance = stabilityRuntime.stableBaselineDistance;
-  float& stableBaselineDistanceMm = stabilityRuntime.stableBaselineDistanceMm;
-  float& stableBaselineWeight = stabilityRuntime.stableBaselineWeight;
-  uint32_t& stableLatchedAtMs = stabilityRuntime.stableLatchedAtMs;
-  uint8_t& invalidStableSamples = stabilityRuntime.invalidStableSamples;
-  uint8_t& stableConfirmCount = stabilityRuntime.stableConfirmCount;
-  uint32_t& stableCandidateStartedAtMs = stabilityRuntime.stableCandidateStartedAtMs;
-  bool& stableEarlyCheckpointLogged = stabilityRuntime.stableEarlyCheckpointLogged;
-  bool& stableFilterValid = stabilityRuntime.stableFilterValid;
-  float& stableFilteredDistance = stabilityRuntime.stableFilteredDistance;
-  float& stableFilteredWeight = stabilityRuntime.stableFilteredWeight;
   LaserRuntimeZeroRuntime runtimeZeroRuntime;
-  StableContractState& stableContract = stabilityRuntime.stableContract;
-  uint8_t& presenceEnterConfirmCount = stabilityRuntime.presenceEnterConfirmCount;
-  uint8_t& presenceExitConfirmCount = stabilityRuntime.presenceExitConfirmCount;
-  uint8_t& invalidPresenceSamples = stabilityRuntime.invalidPresenceSamples;
-  uint8_t& stableExitConfirmCount = stabilityRuntime.stableExitConfirmCount;
-  const char*& stableExitPendingReason = stabilityRuntime.stableExitPendingReason;
 
   // 静默日志
   float lastLogDist = -999.0f;
@@ -339,8 +303,6 @@ private:
 
   volatile float latestWeightKg = 0.0f;
   bool lastMeasurementValid = false;
-  MeasurementAvailabilityProbePolicy& measurementProbePolicy = measurementRuntime.probePolicy();
-  MeasurementHealthStateMachine& measurementHealthMachine = measurementRuntime.health();
   uint32_t lastValidityLogMs = 0;
   bool hasLoggedMeasurementBypassState = false;
   bool lastLoggedMeasurementBypassState = false;
@@ -352,12 +314,6 @@ private:
   // Primary Judgment Owner：
   // MA12 / deviation / ratio / main_state / duration 统一由 RhythmStateJudge 维护。
   LaserDecisionRuntime decisionRuntime;
-  RhythmStateJudge& rhythmStateJudge = decisionRuntime.rhythmStateJudge;
-  MotionSafetyShadowEvaluator& motionSafetyShadow = decisionRuntime.motionSafetyShadow;
-  RuntimeZeroObserver& runtimeZeroObserver = runtimeZeroRuntime.observer;
-  RunSummaryCollector& runSummaryCollector = decisionRuntime.runSummaryCollector;
-  BaselineContractDiagnostics& baselineContractDiagnostics =
-      decisionRuntime.baselineContractDiagnostics;
   TopState lastObservedTopState = TopState::IDLE;
   uint32_t startGateDiagWindowStartedAtMs = 0;
   uint32_t startGateDiagLastLogMs = 0;
