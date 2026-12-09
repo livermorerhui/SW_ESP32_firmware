@@ -19,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TESTS = [
     "tools/run_state_machine_unit_tests.py",
     "tools/run_state_machine_concurrency_tests.py",
+    "tools/run_command_decoder_unit_tests.py",
+    "tools/run_rhythm_state_judge_unit_tests.py",
     "tools/run_evaluator_unit_tests.py",
     "tools/run_laser_reader_unit_tests.py",
     "tools/run_device_config_store_unit_tests.py",
