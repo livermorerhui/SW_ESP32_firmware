@@ -288,6 +288,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 - 递归的原因：公开方法互相调用（如 `requestStart` 调 `snapshot`），且状态机发布 `SNAPSHOT` 事件时 BLE 在同一任务里同步回读 `snapshot()`。
 - 锁顺序（防死锁）：可以先持 `LaserModule` 的 `profileTransitionMutex` 再取状态机锁，反过来不行。状态机持锁期间只调用无锁的 `MeasurementFacts` 读取、`WaveControl`（短临界区）和事件发布（BLE 入队最多等 10 ms），都不取激光配置锁。
 - 验证：`run_state_machine_concurrency_tests.py` 的交错测试改为模拟“高优先级任务遇锁阻塞、释放后立即运行”，135 种交错 0 个异常；ThreadSanitizer 双线程压测 0 个报告；单线程单测 147/147。
+- 交错测试的局限（独立审查，2026-12-09）：加锁后，所有协作者调用都发生在锁内，交错测试实际上只会走到“先 `LaserTask` 后 `BleCtrl`”这一种串行顺序。它能发现“某个方法漏了锁”，但不再探索真正的交错；跨多次调用的序列也不在它的覆盖范围内。审查据此找出“摔倒判定与执行分两次调用，中间可插入开关命令”，已合并为一次调用，并新增“保护关闭时摔倒 vs 打开保护”场景。
 - 未覆盖：真机上的锁等待时长与任务栈余量，需统一真机测试确认。
 
 ### 6.6 测量事实信箱（2026-12-09，R7）【代码已证实；主机测试通过；待真机验证】
@@ -300,7 +301,8 @@ R2 之后剩下的缺口：状态机在 `BleCtrl` 里读 `LaserModule` 的多个
 - 锁顺序不变：可先持配置锁再取状态机锁；状态机持锁时只读信箱，不取配置锁。
 - 与原行为的差别：`BleCtrl` 发起的状态机调用（开始、快照、断连）看到的是最近一次发布，最多晚一轮 `LaserTask`（20–250 ms），而原来是正在被改写的字段；`LaserTask` 发起的调用前先发布，与原来一致。
 - 开始就绪：9 处写入统一经 `LaserModule::writeStartReadiness()`，`[START_READY]` 日志与原来一致（原来不打日志的 2 处仍不打）。
-- 验证：`run_measurement_facts_mailbox_tests.py`（往返、读取时判时效、发布等锁、双线程 20 万次读取不混读，含 ThreadSanitizer；去掉锁的变异版本测出 138861 次混读）。
+- 验证：`run_measurement_facts_mailbox_tests.py`（往返、读取时判时效、发布等锁、双线程 20 万次读取不混读，含 ThreadSanitizer；去掉锁的变异版本测出 138861 次混读）。`LaserModule` 本身不在主机上编译，所以“先发布再调用状态机”由源码门禁 `test_laser_facts_publish_gate.py` 检查：可变的 `LaserStatePort` 方法只能经 `syncedStatePort()` 调用；每处配置锁后紧跟 `FactsPublishOnExit`；植入违规时该脚本会失败。
+- 配置切换开始时（`configTransitionActive=true`）立即发布一次，读方在写 NVS 期间看到“配置无效”，与改信箱前一致（独立审查发现，2026-12-09 补）。
 
 ### 6.7 跨任务边界一览（蓝图完成标准第 6 条）【代码已证实，2026-12-09】
 
@@ -315,8 +317,11 @@ R2 之后剩下的缺口：状态机在 `BleCtrl` 里读 `LaserModule` 的多个
 | 事件总线 | 同步调用，无自身队列 | 在发布方任务执行 | 最终落入上面两条发送队列 |
 | 状态机 → `I2S_Audio`（波形目标、提示音） | `portMUX` 临界区，最新值 | 短自旋 | 覆盖 |
 | `BleCtrl` ↔ `LaserTask`（激光配置、读取器） | `profileTransitionMutex` | 无超时；`LaserTask` 不跨 `vTaskDelay` 持锁 | 配置命令等当前一轮测量结束 |
-| 任意任务 → 状态机 | `StateMachineLock` 递归互斥锁 | 无超时 | 串行执行（第 6.5 节） |
+| 任意任务 → 状态机 | `StateMachineLock` 递归互斥锁 | 无超时 | 每次调用整体执行（第 6.5 节）。跨多次调用的序列不是原子的；需要原子的“摔倒判定 + 执行”已合并为一次调用 `handleFallSuspected()` |
 | `LaserTask` / `BleCtrl` → 状态机（测量事实） | `MeasurementFactsMailbox`，最新值 | 只等状态机锁 | 覆盖（第 6.6 节）；启动等待也从这里读 |
+| `BleCtrl` → `LaserTask`（实时流订阅 `streamEnabled`、`streamRateHz`、`lastStreamPublishedAtMs`） | 字段直接读写，前两个为 `volatile`，无锁 | 不等待 | 最新值覆盖；开关与频率之间不保证同一时刻，最多影响一帧 `EVT:STREAM` 的节奏；不影响测量与安全判断 |
+| `I2S_Audio` → 其他任务（`WaveModule::isOutputActive()` 读 `run_state`） | 单个 `volatile bool` | 不等待 | 最新值；只用于“是否正在输出”的判断，例如配置命令拒绝 |
+| 启动时主任务读 `LaserModule` 配置（`main.cpp` 选广播名） | 直接读字段 | 不等待 | 此时 BLE 尚未启动，配置只会被 BLE 配置命令改写，所以没有并发写入方 |
 | 任意任务 → `DiagnosticLog` | 环形队列 + 关键事件预留 | 不等待 | 普通 / 关键事件分别丢弃计数（`[诊断状态] normal_dropped / critical_dropped`） |
 
 事件发布是同步的：`EventBus::publish()` 在发布方任务里直接调用 `BleTransport::onEvent()` 编码并入队，`SNAPSHOT` 类事件还会在发布方任务中读取状态机快照。
