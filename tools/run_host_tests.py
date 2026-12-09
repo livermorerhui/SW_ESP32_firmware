@@ -31,6 +31,7 @@ TESTS = [
     "tools/test_esp32_demo_telemetry_calibration_audit.py",
     "tools/test_product_build_contract.py",
     "tools/test_release_build_contract.py",
+    "tools/test_archived_model_readers.py",
 ]
 
 

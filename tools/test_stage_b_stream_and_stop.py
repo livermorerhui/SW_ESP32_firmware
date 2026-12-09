@@ -87,7 +87,7 @@ struct TxMsg {
   char line[512]{};
   uint32_t enqueuedAtMs = 0;
   uint32_t streamGeneration = 0;
-  uint32_t streamSessionId = 0;
+  uint32_t sourceSessionId = 0;
 };
 struct FakeQueue { std::deque<TxMsg> messages; };
 using QueueHandle_t = FakeQueue*;
@@ -133,7 +133,8 @@ struct FakeOtaManager {
 class BleTransport {
 public:
   using TxMsg = ::TxMsg;
-  enum class TxFrameClass : uint8_t { STREAM_EVENT };
+  enum class TxFrameClass : uint8_t { STREAM_EVENT, ACK };
+  TxFrameClass classifyTxLine(const char*) const { return TxFrameClass::ACK; }
   FakeQueue control, stream;
   std::mutex mutex;
   QueueHandle_t txControlQueue = &control;
@@ -150,8 +151,9 @@ public:
   std::vector<std::string> skipped;
 
   void enqueueStream(const char* line) { assert(enqueueStreamTxLineRaw(line)); }
-  void enqueueControl(const char* line) {
+  void enqueueControl(const char* line, uint32_t sourceSessionId = 0) {
     TxMsg message{};
+    message.sourceSessionId = sourceSessionId;
     strlcpy(message.line, line, sizeof(message.line));
     assert(xQueueSend(txControlQueue, &message, 0) == pdTRUE);
   }
@@ -164,7 +166,7 @@ public:
   bool enqueueStreamTxLineRaw(const char* line);
   bool businessCommandBlockedByOta(const String& line) const;
   void txTaskLoop();
-  void sendLineNow(const char* line) { sent.emplace_back(line); }
+  void sendLineNow(const char* line, uint32_t) { sent.emplace_back(line); }
   void noteTxSendSkipped(TxFrameClass, const char*, const char* line) {
     skipped.emplace_back(line);
   }
@@ -183,12 +185,13 @@ int main() {
   transport.otaManager.blocking = true;
   for (const char* command : {
            "DEVICE:SET_CONFIG platform_model=PLUS,sensor_profile=J100_485",
+           "DEVICE:SET_MODEL platform_model=PLUS", "DEVICE:RESET_MODEL",
            "EMPTY:SET_CURRENT", "empty:set_current", "EMPTY:SET distance_mm=112.55",
            "EMPTY:CLEAR", "empty:clear", "SCALE:ZERO", "scale:zero",
            "SCALE:CAL 112.55,1.0", "CAL:ZERO"}) {
     assert(transport.businessCommandBlockedByOta(String(command)));
   }
-  for (const char* command : {"EMPTY:GET", "DEVICE:GET_CONFIG", "CAP?", "SNAPSHOT?"}) {
+  for (const char* command : {"EMPTY:GET", "DEVICE:GET_CONFIG", "DEVICE:INFO?", "DEVICE:MODEL?", "CAP?", "SNAPSHOT?"}) {
     assert(!transport.businessCommandBlockedByOta(String(command)));
   }
   transport.otaManager.blocking = false;
@@ -227,6 +230,14 @@ int main() {
   assert(transport.sent.size() == 3 &&
          transport.sent.back() == "EVT:STREAM latest");
   std::puts("PASS: production BLE stream generation and session fence");
+
+  transport.enqueueControl("ACK:DEVICE_MODEL op=GET old_device", transport.sessionId);
+  ++transport.sessionId;
+  transport.enqueueControl("ACK:DEVICE_MODEL op=GET new_device", transport.sessionId);
+  transport.drain();
+  assert(transport.sent.size() == 4 && transport.sent.back() == "ACK:DEVICE_MODEL op=GET new_device");
+  assert(transport.skipped.back() == "ACK:DEVICE_MODEL op=GET old_device");
+  std::puts("PASS: queued command reply belongs to the requesting BLE connection");
 }
 '''
 
@@ -379,9 +390,7 @@ using String = std::string;
 using std::isfinite;
 #define SW_VERBOSE_SERIAL_PRINTF(...) ((void)0)
 
-struct Preferences {};
-static bool bindingWriteOk = true;
-static bool clearModelBinding(Preferences&) { return bindingWriteOk; }
+
 struct ScopedSemaphore {
   explicit ScopedSemaphore(bool available) : available(available) {}
   bool held() const { return available; }
@@ -396,7 +405,9 @@ struct EmptyDistanceRecord {
 };
 struct FakeModelStore {
   bool clearOk = true;
-  bool clearModel(Preferences&) const { return clearOk; }
+  bool opened = true;
+  bool activeNamespace() const { return opened; }
+  bool clearWeightModel() const { return clearOk; }
 };
 struct FakeDistanceStateChain {
   void reset(const char*) {}
@@ -412,7 +423,6 @@ struct FakeStateMachine {
 class LaserModule {
 public:
   bool profileTransitionMutex = true;
-  bool preferencesOpened = true;
   bool identityValid = true;
   bool mutationBlocked = false;
   bool calibrationModelReady = true;
@@ -422,10 +432,9 @@ public:
   float scaleFactor = 3.0f;
   struct { bool schema1Managed = true; } deviceConfig;
   struct { float calibrationZeroDistance = 0.0f; } dualZero;
-  Preferences preferences;
   CalibrationModel calibrationModel;
   EmptyDistanceRecord emptyDistanceRecord{112.55f};
-  FakeModelStore calibrationModelStore;
+  FakeModelStore productStore;
   FakeDistanceStateChain distanceStateChain;
   FakeRhythmStateJudge rhythmStateJudge;
   FakeStateMachine* statePort = nullptr;
@@ -450,7 +459,15 @@ int main() {
   {
     LaserModule laser;
     String reason;
-    bindingWriteOk = false;
+    laser.productStore.opened = false;
+    assert(!laser.clearCalibrationParameters(reason));
+    assert(reason == "CONFIG_ERROR");
+    assert(!laser.needSendParams);
+  }
+  {
+    LaserModule laser;
+    String reason;
+    laser.productStore.clearOk = false;
     assert(!laser.clearCalibrationParameters(reason));
     assert(reason == "NVS_WRITE_FAILED");
     assert(!laser.needSendParams);
@@ -458,16 +475,6 @@ int main() {
   {
     LaserModule laser;
     String reason;
-    bindingWriteOk = true;
-    laser.calibrationModelStore.clearOk = false;
-    assert(!laser.clearCalibrationParameters(reason));
-    assert(reason == "NVS_WRITE_FAILED");
-    assert(!laser.needSendParams);
-  }
-  {
-    LaserModule laser;
-    String reason;
-    bindingWriteOk = true;
     assert(laser.clearCalibrationParameters(reason));
     assert(laser.needSendParams);
     assert(!laser.calibrationModelReady);

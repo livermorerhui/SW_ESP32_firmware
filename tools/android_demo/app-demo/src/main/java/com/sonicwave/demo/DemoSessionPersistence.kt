@@ -242,6 +242,7 @@ internal class DemoSessionPersistence(context: Context) {
         runCatching { enumValueOf<T>(raw) }.getOrDefault(fallback)
 
     private fun pointToJson(point: CalibrationPointUi) = JSONObject().apply {
+        putCalibrationSetup(point.setup)
         putNullable("index", point.index)
         putNullable("timestampMs", point.timestampMs)
         putNullable("distanceMm", point.distanceMm)
@@ -258,6 +259,7 @@ internal class DemoSessionPersistence(context: Context) {
 
     private fun pointFromJson(json: JSONObject?): CalibrationPointUi? = json?.let {
         CalibrationPointUi(
+            setup = calibrationSetupFromJson(it),
             index = intOrNull(it, "index"), timestampMs = longOrNull(it, "timestampMs"),
             distanceMm = floatOrNull(it, "distanceMm"), referenceWeightKg = floatOrNull(it, "referenceWeightKg"),
             predictedWeightKg = floatOrNull(it, "predictedWeightKg"), liveWeightKg = floatOrNull(it, "liveWeightKg"),
@@ -271,6 +273,7 @@ internal class DemoSessionPersistence(context: Context) {
     }
 
     private fun modelToJson(model: PreparedCalibrationModelUi) = JSONObject().apply {
+        putCalibrationSetup(model.setup)
         put("type", model.type.name); put("referenceDistance", model.referenceDistance)
         put("c0", model.c0); put("c1", model.c1); put("c2", model.c2); put("source", model.source.name)
     }
@@ -278,6 +281,7 @@ internal class DemoSessionPersistence(context: Context) {
     private fun modelFromJson(json: JSONObject?): PreparedCalibrationModelUi? = json?.let {
         runCatching {
             PreparedCalibrationModelUi(
+                setup = calibrationSetupFromJson(it),
                 type = CalibrationModelType.valueOf(it.optString("type")),
                 referenceDistance = it.getDouble("referenceDistance").toFloat(),
                 c0 = it.getDouble("c0").toFloat(), c1 = it.getDouble("c1").toFloat(),
@@ -285,6 +289,19 @@ internal class DemoSessionPersistence(context: Context) {
                 source = PreparedCalibrationModelSourceUi.valueOf(it.optString("source")),
             )
         }.getOrNull()
+    }
+
+    private fun JSONObject.putCalibrationSetup(setup: CalibrationSetup?) {
+        if (setup == null) return
+        setup.namespace?.let { put("configNamespace", it) }
+        put("configGeneration", setup.generation)
+        put("emptyRevision", setup.emptyRevision)
+    }
+
+    private fun calibrationSetupFromJson(json: JSONObject): CalibrationSetup? {
+        val generation = longOrNull(json, "configGeneration") ?: return null
+        val revision = longOrNull(json, "emptyRevision") ?: return null
+        return CalibrationSetup(json.optString("configNamespace").takeIf { it.isNotBlank() }, generation, revision)
     }
 
     private fun samplingToJson(session: MotionSamplingSessionUi) = JSONObject().apply {

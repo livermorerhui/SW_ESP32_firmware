@@ -361,6 +361,7 @@ TEST_MAIN = r"""
 #include "GoldenFrames.h"
 #include "IdentityTagVectors.h"
 #include "HubAckBuilder.h"
+#include "services/DeviceConfigCommandService.h"
 #include "core/FirmwareDeviceIdentityProvider.h"
 #include "core/FirmwareSecurityVersionProvider.h"
 #include "transport/ble/BleIdentityTag.h"
@@ -1376,6 +1377,82 @@ void test_protocol_parse_core_commands() {
   expect_reason(error.c_str(), "INVALID_PARAM");
 }
 
+void test_model_repair_commands() {
+  struct Config : IDeviceConfigOwner {
+    ModelRecordsSnapshot records{};
+    bool writable = false;
+    int writes = 0;
+    const char* activeConfigNamespace() const override { return "device_cfg"; }
+    bool getModelRecords(ModelRecordsSnapshot& out, String&) override {
+      out = records;
+      return true;
+    }
+    bool setPlatformModel(PlatformModel target, String& reason) override {
+      if (!writable) { reason = "BUSY"; return false; }
+      ++writes;
+      records.active = records.legacy = records.slot0 = records.slot1 =
+          ModelRecord{ModelRecordState::VALID, target};
+      records.synchronized = true;
+      records.laserState = ModelRecordState::ABSENT;
+      return true;
+    }
+    bool getProfileConfig(DeviceConfigSnapshot&, String&) override { assert(false); return false; }
+    bool setProfileConfig(PlatformModel, SensorProfileId, String&) override { assert(false); return false; }
+    bool setDeviceConfig(PlatformModel, bool, String&) override { assert(false); return false; }
+    PlatformModel platformModel() const override { return records.active.model; }
+    bool laserInstalled() const override { return false; }
+  } config;
+  struct Effects : IStreamFrameFence, IAdvertisingIdentityUpdater, PlatformSnapshotOwner {
+    int fences = 0;
+    int advertisements = 0;
+    PlatformModel last = PlatformModel::BASE;
+    void invalidatePendingStreamFrames() override { ++fences; }
+    void applyAdvertisingIdentity(PlatformModel model) override { ++advertisements; last = model; }
+    PlatformSnapshot snapshot() const override { return {}; }
+  } effects;
+  DeviceConfigCommandService service(&config, &effects, &effects, &effects);
+  Command command{};
+  String error, reply;
+  auto send = [&](const char* payload) {
+    assert(CommandDecoder::decode(payload, command, error));
+    assert(service.handles(command.type));
+    return service.handle(command, reply);
+  };
+  assert(CommandDecoder::decode("DEVICE:INFO?", command, error));
+  assert(command.type == CmdType::DEVICE_INFO_QUERY);
+  for (const char* malformed : {
+      "DEVICE:INFO? extra", "DEVICE:SET_MODEL platform_model=PRO",
+      "DEVICE:RESET_MODEL platform_model=PLUS", "DEVICE:MODEL? 1",
+      "DEVICE:SET_MODEL platform_model=BASE,platform_model=PLUS"}) {
+    assert(!CommandDecoder::decode(malformed, command, error));
+  }
+  config.records.legacy = {ModelRecordState::VALID, PlatformModel::BASE};
+  config.records.slot0.state = ModelRecordState::ABSENT;
+  config.records.slot1.state = ModelRecordState::INVALID;
+  assert(send("DEVICE:MODEL?"));
+  expect_reason(reply.c_str(),
+      "ACK:DEVICE_MODEL op=GET active=READ_FAILED legacy=BASE slot0=ABSENT slot1=INVALID sync=0 laser_state=READ_FAILED");
+  assert(!send("DEVICE:RESET_MODEL"));
+  expect_reason(reply.c_str(), "NACK:DEVICE_MODEL op=RESET reason=BUSY");
+  assert(config.writes == 0 && effects.advertisements == 0);
+  config.writable = true;
+  assert(send("DEVICE:SET_MODEL platform_model=PLUS"));
+  expect_reason(reply.c_str(), "ACK:DEVICE_MODEL op=SET platform_model=PLUS");
+  assert(send("DEVICE:MODEL?"));
+  expect_reason(reply.c_str(), "ACK:DEVICE_MODEL op=GET active=PLUS legacy=PLUS slot0=PLUS slot1=PLUS sync=1 laser_state=ABSENT");
+  assert(effects.last == PlatformModel::PLUS);
+  assert(send("DEVICE:RESET_MODEL"));
+  expect_reason(reply.c_str(), "ACK:DEVICE_MODEL op=RESET platform_model=BASE");
+  assert(send("DEVICE:MODEL?"));
+  expect_reason(reply.c_str(), "ACK:DEVICE_MODEL op=GET active=BASE legacy=BASE slot0=BASE slot1=BASE sync=1 laser_state=ABSENT");
+  assert(config.writes == 2 && effects.advertisements == 2 && effects.last == PlatformModel::BASE);
+  const uint32_t zero = 0;
+  expect_reason(HubAckBuilder::deviceInfo("SW-ESP32-1.1.5", &zero, "device_cfg").c_str(),
+      "ACK:DEVICE_INFO fw=SW-ESP32-1.1.5 app_sv=0 config_ns=device_cfg model_repair=1");
+  expect_reason(HubAckBuilder::deviceInfo("test", nullptr, nullptr).c_str(),
+      "ACK:DEVICE_INFO fw=test app_sv=READ_FAILED config_ns=READ_FAILED model_repair=1");
+}
+
 void test_protocol_parse_config_and_safety_commands() {
   Command command{};
   String error;
@@ -1949,6 +2026,7 @@ int main() {
   test_degraded_start_policy_profiles();
   test_user_left_policy_actions();
   test_protocol_parse_core_commands();
+  test_model_repair_commands();
   test_protocol_parse_config_and_safety_commands();
   test_protocol_parse_legacy_commands();
   test_protocol_encode_snapshot_contract();
@@ -2203,6 +2281,7 @@ def run() -> None:
       str(ROOT / "src/core/ProtocolSupport.cpp"),
       str(ROOT / "src/core/ProtocolBoundary.cpp"),
       str(ROOT / "src/core/CommandDecoder.cpp"),
+      str(ROOT / "src/services/DeviceConfigCommandService.cpp"),
       str(ROOT / "src/core/EventEncoder.cpp"),
       str(ROOT / "src/modules/laser/PresenceContractEvaluator.cpp"),
       str(ROOT / "src/modules/laser/BaselineEvidenceEvaluator.cpp"),

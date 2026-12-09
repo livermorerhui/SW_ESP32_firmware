@@ -42,6 +42,7 @@ static const char* typeName(CmdType t) {
     N(EMPTY_DISTANCE_SET_CURRENT) N(EMPTY_DISTANCE_SET) N(EMPTY_DISTANCE_CLEAR)
     N(CAL_CLEAR_WEIGHT_MODEL) N(FALL_STOP_SET) N(LEAVE_PROTECTION_SET)
     N(MOTION_SAMPLING_MODE_SET) N(STREAM_SET) N(LEGACY_FIE)
+    N(DEVICE_INFO_QUERY) N(DEVICE_MODEL_QUERY) N(DEVICE_SET_MODEL) N(DEVICE_RESET_MODEL)
 #undef N
   }
   return "?";
@@ -99,6 +100,21 @@ int main() {
   bad("", "EMPTY");
   bad("   ", "EMPTY");
   bad("HELLO", "UNKNOWN_CMD");
+
+  // ---- 1.1.5 model read / repair ----
+  ok("DEVICE:INFO?", CmdType::DEVICE_INFO_QUERY);
+  ok("DEVICE:MODEL?", CmdType::DEVICE_MODEL_QUERY);
+  ok("DEVICE:RESET_MODEL", CmdType::DEVICE_RESET_MODEL);
+  ok("DEVICE:SET_MODEL platform_model=PLUS", CmdType::DEVICE_SET_MODEL,
+     [](const Command& c) { return c.modelTarget == PlatformModel::PLUS; });
+  ok("DEVICE:SET_MODEL platform_model=BASE", CmdType::DEVICE_SET_MODEL,
+     [](const Command& c) { return c.modelTarget == PlatformModel::BASE; });
+  bad("DEVICE:SET_MODEL platform_model=PRO", "DEVICE_MODEL op=SET reason=INVALID_PARAM");
+  bad("DEVICE:SET_MODEL", "DEVICE_MODEL op=SET reason=INVALID_PARAM");
+  bad("DEVICE:SET_MODEL platform_model=BASE,platform_model=PLUS",
+      "DEVICE_MODEL op=SET reason=INVALID_PARAM");
+  bad("DEVICE:RESET_MODEL platform_model=PLUS", "DEVICE_MODEL op=RESET reason=INVALID_PARAM");
+  bad("DEVICE:MODEL? 1", "DEVICE_MODEL op=GET reason=INVALID_PARAM");
 
   // ---- device configuration ----
   ok("DEVICE:SET_CONFIG platform_model=PLUS,sensor_profile=J100_485",

@@ -2,12 +2,12 @@
 
 > 状态：当前参考｜产品构建与工厂导出｜核对：未逐条对照源码（2026-12-01 补标）
 
-2026 年 10 月，用户确认工厂 1.1.3 通过 APP 升至 1.1.4。发布归档的构建号为 `u114-a15d71403ddb`。两版当时的构建输入只差 `firmware_release.json`。原工厂 1.1.3 可通过已归档的工厂 ZIP 复现。[该次升级验证](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-113-to-114-factory-ota-validation.md)
+当前 `main` 的产品版本以 [`firmware_release.json`](../../firmware_release.json) 为准（1.1.5 候选，待实机验收）。下方为 1.1.4 发布基线：2026 年 10 月，用户确认工厂 1.1.3 通过 APP 升至 1.1.4。发布归档的构建号为 `u114-a15d71403ddb`。两版当时的构建输入只差 `firmware_release.json`。原工厂 1.1.3 可通过已归档的工厂 ZIP 复现。[该次升级验证](https://github.com/livermorerhui/SW-Co-development/blob/main/docs/system/firmware-release/esp32-113-to-114-factory-ota-validation.md)
 
 ## 操作顺序
 
 1. VSCode 打开固件仓 `main`，使用默认 `esp32s3_unified` 环境。产品版本、板型及构建环境以 [`firmware_release.json`](../../firmware_release.json) 为准。
-2. Build/Upload 读取当前源码与固定构建配置，生成 `u<去掉点的版本数字>-<源码摘要前12位>` 构建号。例如 1.1.4 使用 `u114-` 前缀。文档或 Git 提交号变化不改构建号；源码、版本文件、CMake、平台配置、引脚或分区变化会改构建号。
+2. Build/Upload 读取当前源码与固定构建配置，生成 `u<去掉点的版本数字>-<源码摘要前12位>` 构建号。例如 1.1.4 使用 `u114-`、1.1.5 使用 `u115-` 前缀。文档或 Git 提交号变化不改构建号；源码、版本文件、CMake、平台配置、引脚或分区变化会改构建号。
 3. 构建入口把版本、构建号、UNIFIED 后端选择写入构建目录中的生成头；`src/CMakeLists.txt` 强制让每个应用编译单元包含它。根 CMake 也使用同一产品版本设置 ESP-IDF app descriptor。
 4. 构建成功后，检查实际 component 编译命令、当前源码清单、实际 SDK 配置和镜像内身份，生成 `.pio/build/esp32s3_unified/product_build.json`。
 5. 用户在对应硬件上验收此候选；验收记录必须绑定构建号和应用 SHA-256。

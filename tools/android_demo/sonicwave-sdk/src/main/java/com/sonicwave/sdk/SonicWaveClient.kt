@@ -44,6 +44,7 @@ class SonicWaveClient(
         { currentConnectionEpoch },
         ::sendTracked,
     )
+    val modelMaintenance = DeviceModelMaintenance(commandReplies)
     // CAP has no request ID. Its probe and legacy write/readback share one owner.
     private val capabilityRequestMutex = Mutex()
 
@@ -223,6 +224,22 @@ class SonicWaveClient(
                 collector.cancel()
             }
         }
+    }
+
+    suspend fun emptyDistanceAndAwaitReply(command: Command, epoch: Long): Event.ProfileEmptyDistanceResult {
+        val operation = when (command) {
+            Command.EmptyDistanceGet -> "GET"
+            Command.EmptyDistanceClear -> "CLEAR"
+            Command.EmptyDistanceSetCurrent -> "SET_CURRENT"
+            else -> error("Expected an empty-distance command")
+        }
+        return commandReplies.await(command, epoch, 2_000L, "空载记录回读超时", acceptsFailure = { event ->
+            when (event) {
+                is Event.Nack -> !event.reason.contains(' ')
+                is Event.Error -> event.reason.startsWith("MALFORMED_PROFILE_EMPTY") || !event.reason.startsWith("MALFORMED_")
+                else -> false
+            }
+        }) { event -> (event as? Event.ProfileEmptyDistanceResult)?.takeIf { it.operation == operation } }
     }
 
     suspend fun setFallStopProtectionAndAwaitAck(

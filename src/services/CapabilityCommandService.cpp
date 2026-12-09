@@ -16,6 +16,7 @@ bool CapabilityCommandService::handles(CmdType type) const {
   switch (type) {
     case CmdType::CAP_QUERY:
     case CmdType::DEVICE_IDENTITY_QUERY:
+    case CmdType::DEVICE_INFO_QUERY:
     case CmdType::DEVICE_SECURITY_QUERY:
     case CmdType::DEGRADED_START_SET:
       return true;
@@ -78,6 +79,16 @@ bool CapabilityCommandService::handle(const Command& command,
       outAck = HubAckBuilder::deviceIdentity(
           deviceId,
           FirmwareDeviceIdentityProvider::kIdentityVersion);
+      return true;
+    }
+
+    case CmdType::DEVICE_INFO_QUERY: {
+      FirmwareSecurityVersionFacts facts{};
+      const bool readSecurity = FirmwareSecurityVersionProvider::read(facts);
+      outAck = HubAckBuilder::deviceInfo(FW_VER,
+          readSecurity ? &facts.appSecurityVersion : nullptr,
+          laserModule_->activeConfigNamespace());
+      SW_VERBOSE_SERIAL_PRINTF("[DEVICE_INFO] %s\n", outAck.c_str());
       return true;
     }
 

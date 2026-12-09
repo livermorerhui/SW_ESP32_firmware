@@ -1,8 +1,6 @@
 #include "DeviceConfigCommandService.h"
 
 #include "HubAckBuilder.h"
-#include "core/HumanReadableLog.h"
-#include "core/SystemStateMachine.h"
 #include "core/VerboseSerial.h"
 
 DeviceConfigCommandService::DeviceConfigCommandService(
@@ -20,6 +18,9 @@ bool DeviceConfigCommandService::handles(CmdType type) const {
     case CmdType::DEVICE_GET_CONFIG:
     case CmdType::DEVICE_SET_PROFILE_CONFIG:
     case CmdType::DEVICE_SET_CONFIG:
+    case CmdType::DEVICE_MODEL_QUERY:
+    case CmdType::DEVICE_SET_MODEL:
+    case CmdType::DEVICE_RESET_MODEL:
       return true;
     default:
       return false;
@@ -36,6 +37,10 @@ bool DeviceConfigCommandService::handle(
   }
 
   switch (command.type) {
+    case CmdType::DEVICE_MODEL_QUERY:
+    case CmdType::DEVICE_SET_MODEL:
+    case CmdType::DEVICE_RESET_MODEL:
+      return handleModelCommand(command, outAck);
     case CmdType::DEVICE_GET_CONFIG:
       return handleGetProfileConfig(outAck);
     case CmdType::DEVICE_SET_PROFILE_CONFIG:
@@ -46,6 +51,38 @@ bool DeviceConfigCommandService::handle(
       outAck = HubAckBuilder::unsupported();
       return false;
   }
+}
+
+bool DeviceConfigCommandService::handleModelCommand(
+    const Command& command,
+    String& outAck) const {
+  String reason;
+  if (command.type == CmdType::DEVICE_MODEL_QUERY) {
+    ModelRecordsSnapshot records{};
+    const bool ok = configOwner_->getModelRecords(records, reason);
+    outAck = ok ? HubAckBuilder::deviceModelRecords(records)
+                : HubAckBuilder::deviceModelNack("GET", reason);
+    SW_VERBOSE_SERIAL_PRINTF("[DEVICE_MODEL] %s\n", outAck.c_str());
+    return ok;
+  }
+
+  const bool reset = command.type == CmdType::DEVICE_RESET_MODEL;
+  const char* operation = reset ? "RESET" : "SET";
+  const PlatformModel target = reset ? PlatformModel::BASE : command.modelTarget;
+  SW_VERBOSE_SERIAL_PRINTF("[DEVICE_MODEL] op=%s requested_model=%s\n",
+      operation, platformModelName(target));
+  // The owner checks actuator/fault state under its mutation lock and only
+  // returns success after all model records have been read back.
+  const bool ok = configOwner_->setPlatformModel(target, reason);
+  streamFrameFence_->invalidatePendingStreamFrames();
+  if (ok) {
+    advertisingIdentityUpdater_->applyAdvertisingIdentity(target);
+    outAck = HubAckBuilder::deviceModelWrite(operation, target);
+  } else {
+    outAck = HubAckBuilder::deviceModelNack(operation, reason);
+  }
+  SW_VERBOSE_SERIAL_PRINTF("[DEVICE_MODEL] %s\n", outAck.c_str());
+  return ok;
 }
 
 bool DeviceConfigCommandService::handleGetProfileConfig(String& outAck) const {
