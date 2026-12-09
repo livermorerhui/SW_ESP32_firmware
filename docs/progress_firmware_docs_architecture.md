@@ -128,7 +128,7 @@ cd /Users/sonicwave/dev/SW-Co-development && scripts/device_test_capture.sh stop
 | 11 | 律动中在 Demo 型号页尝试修改型号 | 被拒绝（回包 reason 为 `NOT_IDLE`），律动不受影响 | 配置锁与运行保护 |
 | 9 | （本轮不测）OTA 由 SW APP 发起，需要后端提供本次构建的固件包 | — | 蓝图第 9 阶段 OTA 回归仍待单独安排；本轮未改 OTA 代码 |
 
-**AI 复核要点**：组 0、10 的 `ACK:DEVICE_MODEL` / `ACK:DEVICE_INFO` 与 1.1.5 文档预期一致；串口有 `[FSM]` 状态转换、开始放行/拒绝、`[CUE]`、`[WAVE]` 渐变与 `[WAVE_OUTPUT_STOP_COMPLETE]`；组 3、5 无“RUNNING 但无输出”；无看门狗或 panic 重启（`[BOOT_DIAG] reset_reason`）；BLE 控制任务的栈余量日志无异常下降。产品镜像默认只打印人话日志，若证据不足再改用详细日志构建复测。
+**AI 复核要点**：组 0、10 的 `ACK:DEVICE_MODEL` / `ACK:DEVICE_INFO` 与 1.1.5 文档预期一致；串口有 `[FSM]` 状态转换、开始放行/拒绝、`[CUE]`、`[WAVE]` 渐变与 `[WAVE_OUTPUT_STOP_COMPLETE]`；组 3、5 无“RUNNING 但无输出”；无看门狗或 panic 重启（`[BOOT_DIAG] reset_reason`）。R7c 在 `BleCtrl` 的配置命令路径上多了一次事实发布：产品镜像不打印 `[BLE_CTRL_STACK]`，所以本轮只能以组 0、7、10 改配置时不重启为证据；栈余量数值需用详细日志构建在 `DEVICE:SET_CONFIG` 时读 `min_free_bytes`，产品测试通过后如需再单独补测。产品镜像默认只打印人话日志，若证据不足再改用详细日志构建复测。
 
 ## 支线任务
 
