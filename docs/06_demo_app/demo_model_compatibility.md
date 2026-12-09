@@ -137,7 +137,7 @@ Plus 的激光或空载变化会撤销原测重模型。只重置整机型号时
 
 | 工作 | 代码入口 |
 |---|---|
-| 当前镜像、实际参数区和型号诊断回包 | [固件命令服务](../../src/services/DeviceConfigCommandService.cpp)、[设备信息](../../src/services/CapabilityCommandService.cpp)、[协议](../protocol.md) |
+| 当前镜像、实际参数区和型号诊断回包 | [固件命令服务](../../src/services/DeviceConfigCommandService.cpp)、[设备信息](../../src/services/CapabilityCommandService.cpp)、[协议](../archive/01_ble_protocol/protocol.md) |
 | 当前设备行、设置与回读 | [型号卡片](../../tools/android_demo/app-demo/src/main/java/com/sonicwave/demo/ui/components/DeviceProfileSection.kt)、[Demo 维修命令](../../tools/android_demo/sonicwave-sdk/src/main/java/com/sonicwave/sdk/DeviceModelMaintenance.kt) |
 | 新区和旧版型号兼容写入 | [产品配置存储](../../src/modules/laser/ProductConfigStore.cpp)、[运行态切换](../../src/modules/laser/LaserModule.cpp) |
 | Plus 空载和体重拟合 | [校准会话](../../tools/android_demo/app-demo/src/main/java/com/sonicwave/demo/CalibrationSessionStore.kt)、[拟合](../../tools/android_demo/sonicwave-protocol/src/main/kotlin/com/sonicwave/protocol/CalibrationComparison.kt) |
@@ -169,7 +169,7 @@ scripts/device_test_capture.sh mark --note "ESP32 已重新上电，Demo 已重�
 scripts/device_test_capture.sh stop --result observe --summary "等待核对型号、新旧记录与 Plus 参数"
 ```
 
-依据：[现有回归测试](../../tools/android_demo/app-demo/src/test/java/com/sonicwave/demo/DeviceModelDiscoveryTest.kt)、[配置事务回归](../../tools/android_demo/app-demo/src/test/java/com/sonicwave/demo/ProfileDeviceTransactionsTest.kt)、[协议回归](../../tools/android_demo/sonicwave-protocol/src/test/kotlin/com/sonicwave/protocol/ProtocolCodecTest.kt)、[BLE 冻结清单](esp32_ble_safe_refactor_freeze_checklist.md)、[Espressif NVS](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/storage/nvs_flash.html)、[Android BLE 数据收发](https://developer.android.com/develop/connectivity/bluetooth/ble/transfer-ble-data)。
+依据：[现有回归测试](../../tools/android_demo/app-demo/src/test/java/com/sonicwave/demo/DeviceModelDiscoveryTest.kt)、[配置事务回归](../../tools/android_demo/app-demo/src/test/java/com/sonicwave/demo/ProfileDeviceTransactionsTest.kt)、[协议回归](../../tools/android_demo/sonicwave-protocol/src/test/kotlin/com/sonicwave/protocol/ProtocolCodecTest.kt)、[BLE 冻结清单](../01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md)、[Espressif NVS](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32s3/api-reference/storage/nvs_flash.html)、[Android BLE 数据收发](https://developer.android.com/develop/connectivity/bluetooth/ble/transfer-ble-data)。
 
 ## 2026-11-18 已实现基线与早期讨论留档
 

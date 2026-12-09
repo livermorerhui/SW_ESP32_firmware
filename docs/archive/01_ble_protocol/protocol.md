@@ -155,7 +155,7 @@
 
 `active` 是当前参数区的型号，`legacy` 是旧区的型号键，`slot0/slot1` 分别是旧区两条配置记录。各位置独立报告型号、`ABSENT`（确认缺失）、`INVALID`（记录无效）或 `READ_FAILED`（读取故障）。`sync=1` 表明新区型号、旧型号及其配套字段、两个已提交的兼容槽全部核对一致。`laser_state` 另报独立激光字段的状态。原配置查询 `DEVICE:GET_CONFIG` 的 `sensor_profile` 仍为当前运行所用档案。旧固件明确拒绝该查询时，Demo 标为「未提供」。超时显示「读取失败」。
 
-工作人员按实物确认 Base/Plus，或点「重置设备型号」修回 Base。设备持久化目标并回读兼容记录后返回写入结果。Demo 再发 `DEVICE:MODEL?`，核对本次目标和 `sync=1`。断电重连后可用同一查询复核。型号写入保留独立 Plus 参数。存储与恢复规则见[型号设置蓝图](system/demo_model_compatibility.md)。
+工作人员按实物确认 Base/Plus，或点「重置设备型号」修回 Base。设备持久化目标并回读兼容记录后返回写入结果。Demo 再发 `DEVICE:MODEL?`，核对本次目标和 `sync=1`。断电重连后可用同一查询复核。型号写入保留独立 Plus 参数。存储与恢复规则见[型号设置蓝图](../../06_demo_app/demo_model_compatibility.md)。
 
 ## 3. Legacy 协议
 

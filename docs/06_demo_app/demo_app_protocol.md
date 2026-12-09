@@ -224,7 +224,7 @@
 
 #### 8.7 型号读取与修复（1.1.5 起，工作人员 Demo 专用）
 
-> 新增命令，不改变既有 `CAP? / SNAPSHOT / WAVE:* / EVT:* / DEVICE:GET_CONFIG / DEVICE:SET_CONFIG` 的字段与含义。1.1.4 及更早固件会对这些命令回 `NACK`，Demo 需按“未提供”处理。完整存储与恢复规则见 [型号设置蓝图](system/demo_model_compatibility.md)，示例见 [协议 §2.11](protocol.md)。
+> 新增命令，不改变既有 `CAP? / SNAPSHOT / WAVE:* / EVT:* / DEVICE:GET_CONFIG / DEVICE:SET_CONFIG` 的字段与含义。1.1.4 及更早固件会对这些命令回 `NACK`，Demo 需按“未提供”处理。完整存储与恢复规则见 [型号设置蓝图](demo_model_compatibility.md)，示例见 [协议 §2.11](../archive/01_ble_protocol/protocol.md)。
 
 | 帧 | 字段与取值 | 分类 | 源码 |
 | --- | --- | --- | --- |

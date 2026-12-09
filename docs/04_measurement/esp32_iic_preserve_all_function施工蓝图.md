@@ -697,7 +697,7 @@ weight_reason=<体重无效原因，可选>
 - [TestSessionBridge.kt](../../tools/android_demo/app-demo/src/main/java/com/sonicwave/demo/TestSessionBridge.kt)
 - [TelemetryRecorder.kt](../../tools/android_demo/app-demo/src/main/java/com/sonicwave/demo/TelemetryRecorder.kt)
 - [RawConsoleStore.kt](../../tools/android_demo/app-demo/src/main/java/com/sonicwave/demo/RawConsoleStore.kt)
-- [ProtocolCodec.h](../../src/core/ProtocolCodec.h)
+- `ProtocolCodec.h`（2026-12-09 已删除，见 `src/core/ProtocolSupport.h`）
 - [Demo APP ProtocolCodec.kt](../../tools/android_demo/sonicwave-protocol/src/main/kotlin/com/sonicwave/protocol/ProtocolCodec.kt)
 - [Demo APP 协议说明](../06_demo_app/demo_app_protocol.md)
 - [实时流订阅合同](../01_ble_protocol/esp32_realtime_stream_subscription_contract.md)
@@ -1710,7 +1710,7 @@ R_D = |MA12_D - D_b| / |D_b - D_e|
 
 APP 与 ESP32 的操作职责也在此固定：开始和继续都向 ESP32 发开始命令；暂停和停止都向 ESP32 发停止命令。暂停/继续倒计时还是终止倒计时，由 APP 自己区分。运行状态、空载、站稳、离台和危险判断由 ESP32 完成，APP 消费 ESP32 上报的状态；SW APP 继续只使用它现有订阅的状态合同。
 
-离台和摔倒是与 16%/28% 主偏差比例并行的判断支路。确认离台后进入现有 `SystemStateMachine::onUserOff()` 策略，默认停波并上报 `USER_LEFT_PLATFORM`；用户回来并重新满足开始就绪条件后，清除可恢复暂停，由 APP 的“继续”操作重新发送 `START`。确认摔倒后进入现有 `FALL_SUSPECTED` 保护动作，默认停波并上报摔倒原因；阻断状态按现有离台清除条件、冷却和确认时间恢复。两种原因码、停波动作和 APP 事件合同已经存在，不作为新待讨论项。当前 `formalEventCandidate` 只写辅助日志，不能单独触发保护动作；目标实现须将已确认的距离版摔倒判断接入现有 `FALL_SUSPECTED` action owner。主比例危险停波仍按现有入口执行。[离台入口](../../src/core/SystemStateMachine.cpp#L636)；[摔倒候选计算](../../src/modules/laser/RhythmStateJudge.cpp#L270)；[保护动作入口](../../src/modules/laser/LaserModule.cpp#L1743)；[APP 事件合同](../../src/core/ProtocolCodec.h#L456)
+离台和摔倒是与 16%/28% 主偏差比例并行的判断支路。确认离台后进入现有 `SystemStateMachine::onUserOff()` 策略，默认停波并上报 `USER_LEFT_PLATFORM`；用户回来并重新满足开始就绪条件后，清除可恢复暂停，由 APP 的“继续”操作重新发送 `START`。确认摔倒后进入现有 `FALL_SUSPECTED` 保护动作，默认停波并上报摔倒原因；阻断状态按现有离台清除条件、冷却和确认时间恢复。两种原因码、停波动作和 APP 事件合同已经存在，不作为新待讨论项。当前 `formalEventCandidate` 只写辅助日志，不能单独触发保护动作；目标实现须将已确认的距离版摔倒判断接入现有 `FALL_SUSPECTED` action owner。主比例危险停波仍按现有入口执行。[离台入口](../../src/core/SystemStateMachine.cpp#L636)；[摔倒候选计算](../../src/modules/laser/RhythmStateJudge.cpp#L270)；[保护动作入口](../../src/modules/laser/LaserModule.cpp#L1743)；APP 事件合同（原 `ProtocolCodec.h`，2026-12-09 已删除，事件编码见 [EventEncoder.cpp](../../src/core/EventEncoder.cpp)）
 
 #### 本流程是目标，不等于当前固件已经完整实现
 

@@ -168,7 +168,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 
 共享常量与工具（采样新鲜度时限、`ScopedSemaphore` 等）在私有头 `LaserModuleInternal.h`。
 
-## 5. 各模块设计【代码已证实，main@4beda74】
+## 5. 各模块设计【代码已证实，main@4beda74；R7 改动处按 `refactor/complete-refactor-round2` 更新】
 
 本节说明每个功能区内部怎么工作：运行在哪个任务、数据怎么流、状态存在哪里、靠什么保证正确。任务和锁的全局关系见第 6 节。
 
@@ -306,10 +306,10 @@ R2 之后剩下的缺口：状态机在 `BleCtrl` 里读 `LaserModule` 的多个
 
 | 边界 | 机制 | 发送方是否等待 | 满或冲突时 |
 |---|---|---|---|
-| NimBLE 写回调 → `BleCtrl`（命令行） | `controlQueue`，深 8 | 不等待 | 回 `NACK:BUSY`；若发送队列也满，记 `rx_busy_nack` 发送失败 |
-| NimBLE 连接回调 → `BleCtrl` | 同上 | 不等待 | 记生命周期入队失败日志 |
-| NimBLE 断连回调 → `BleCtrl` | 同上，插到队首 | 不等待 | 丢弃最旧消息后再插入，断连优先（`disconnect_priority_recovered`） |
-| NimBLE OTA 写 → `BleOta` | `otaQueue`，深 8 | 不等待 | 数据包：OTA 以 `RX_QUEUE_FULL` 失败；控制包：记日志丢弃 |
+| BLE 写回调（Arduino BLE 库） → `BleCtrl`（命令行） | `controlQueue`，深 8 | 不等待 | 回 `NACK:BUSY`；若发送队列也满，记 `rx_busy_nack` 发送失败 |
+| BLE 连接回调 → `BleCtrl` | 同上 | 不等待 | 记生命周期入队失败日志 |
+| BLE 断连回调 → `BleCtrl` | 同上，插到队首 | 不等待 | 丢弃最旧消息后再插入，断连优先（`disconnect_priority_recovered`） |
+| BLE OTA 写 → `BleOta` | `otaQueue`，深 8 | 不等待 | 数据包：OTA 以 `RX_QUEUE_FULL` 失败；控制包：记日志丢弃 |
 | 任意任务 → `BleTx`（ACK / NACK / 事件） | `txControlQueue`，深 64 | 最多 10 ms | 丢弃并计数（`[BLE TX] queue=control overflow=1`） |
 | `LaserTask` → `BleTx`（`EVT:STREAM`） | `txStreamQueue`，深 1 | 不等待 | 覆盖，只保留最新一帧 |
 | 事件总线 | 同步调用，无自身队列 | 在发布方任务执行 | 最终落入上面两条发送队列 |
@@ -429,12 +429,12 @@ Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`�
 
 | # | 差距 | 现状（代码已证实） | 建议 |
 |---|---|---|---|
-| 1 | 状态机无并发保护（**已修复，R2；待真机验证**） | `SystemStateMachine` 内无锁，被 `BleCtrl`（优先级 3）和 `LaserTask`（优先级 2）同时调用；M11 测试确认数据竞争，并测出“开始被悄悄撤销”“暂停原因被覆盖”两类不一致，见第 6.4 节 | 把状态机输入统一进一个队列，或给公开方法加互斥锁；`LaserModule` 对外事实改为加锁快照；修复后 `run_state_machine_concurrency_tests.py` 应通过 |
-| 2 | `LaserModule` 过大（**部分完成，R7**：按功能区拆为五个文件、去掉 43 个引用别名、`taskLoop` 拆为按步骤命名的方法；仍是一个类） | 原 `LaserModule.cpp` 约 2900 行、137 个函数，横跨 ⑥⑦⑧，并直接打开 NVS | 拆出“测量运行时”“判定运行时”“配置运行时”，`LaserModule` 只做调度 |
-| 3 | 核心状态机单测（**已补单线程与并发检测**） | 2026-12-01 新增 `python3 tools/run_state_machine_unit_tests.py`：原样编译 `SystemStateMachine.cpp`，23 个场景、147 项检查，覆盖开始门禁、离台/摔倒/断连/测量不可用、降级路径、故障恢复计时、“只有 RUNNING 才输出”不变式；5 个人为注入的缺陷均被测出。2026-12-09 补充：并发检测已通过（第 6.5 节）；新增命令解析特征测试与 `RhythmStateJudge` 测试；全部主机测试经 `tools/run_host_tests.py` 接入 CI。仍未覆盖：真机时序；`LaserModule`、`BleTransport`、`WaveModule` 仍无主机测试 | `LaserModule` 拆分（R7）前补齐其主机测试 |
+| 1 | 状态机并发保护（**已修复，R2；待真机冒烟**） | 修复前：`SystemStateMachine` 内无锁，被 `BleCtrl`（优先级 3）和 `LaserTask`（优先级 2）同时调用；M11 测出“开始被悄悄撤销”“暂停原因被覆盖”。现状：每个公开方法持递归锁，测量事实经信箱读取（第 6.5、6.6 节） | 已按“给公开方法加锁”实施；输入队列方案未采用，因为会改变 `requestStart()` 同步返回原因码的 ACK 时序 |
+| 2 | `LaserModule` 过大（**部分完成，R7**：按功能区拆为五个文件、去掉 43 个引用别名、`taskLoop` 拆为按步骤命名的方法；仍是一个类） | main 上 `LaserModule.cpp` 3315 行；合入 1.1.5 后约 2840 行，横跨 ⑥⑦⑧，并直接打开 NVS | 拆出“测量运行时”“判定运行时”“配置运行时”，`LaserModule` 只做调度 |
+| 3 | 核心状态机单测（**已补单线程与并发检测**） | 2026-12-01 新增 `python3 tools/run_state_machine_unit_tests.py`：原样编译 `SystemStateMachine.cpp`，23 个场景、147 项检查，覆盖开始门禁、离台/摔倒/断连/测量不可用、降级路径、故障恢复计时、“只有 RUNNING 才输出”不变式；5 个人为注入的缺陷均被测出。2026-12-09 补充：并发检测已通过（第 6.5 节）；新增命令解析特征测试与 `RhythmStateJudge` 测试；全部主机测试经 `tools/run_host_tests.py` 接入 CI。仍未覆盖：真机时序；`LaserModule`、`BleTransport`、`WaveModule` 仍无主机测试 | 原计划在 `LaserModule` 拆分前补齐其主机测试；R7 实际未补（S6 仍未完成），改用逐行比对与独立审查确认行为不变。再拆成多个类前必须补齐 |
 | 4 | 开始就绪写入点分散（**已完成，R7**：统一经 `writeStartReadiness()`） | 1.1.5 合入后剩 9 处 `setStartReadiness` | 收敛为一个就绪事实出口，④ 仍是最终裁决 |
-| 5 | 配置集中在一个文件（**部分完成，R3 + R7**：安全策略与 BLE 标识已拆出；距离模式各带阈值移入 `RhythmStateConfig.h`；测量阈值仍在 `GlobalConfig.h`） | `GlobalConfig.h` 240 行，混放引脚、阈值、UUID、安全策略 | 按功能区拆分，安全策略单独成文件 |
-| 6 | 命名与死代码（**已完成，R3 + R7**：已删 `ProtocolCodec`、`setWave`、状态机三个空壳方法；`LegacyCommandAdapter` 更名 `CommandDispatcher`；`HubAckBuilder.h` 移到 `services/CommandAckBuilder.h`） | 原 `LegacyCommandAdapter` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；`services/CommandAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
+| 5 | 配置集中在一个文件（**部分完成，R3 + R7**：安全策略与 BLE 标识已拆出；距离模式各带阈值移入 `RhythmStateConfig.h`；测量阈值仍在 `GlobalConfig.h`） | 原 `GlobalConfig.h` 240 行，混放引脚、阈值、UUID、安全策略；现 192 行。CYD 距离链预设仍写在 `LaserModuleConfiguration.cpp`（`configureDistanceStateChain`） | 按功能区拆分，安全策略单独成文件 |
+| 6 | 命名与死代码（**已完成，R3 + R7**：已删 `ProtocolCodec`、`setWave`、状态机三个空壳方法；`LegacyCommandAdapter` 更名 `CommandDispatcher`；`HubAckBuilder.h` 移到 `services/CommandAckBuilder.h`） | 原 `LegacyCommandAdapter` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；原 `HubAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
 | 7 | 目录不反映分区 | ⑥⑦⑧ 的 30 多个文件都在 `modules/laser/`；`core/` 混放协议、裁决、诊断、接口 | 分到 `modules/measurement/`、`judgement/`、`storage/` 与 `core/` 子目录；1.1.5 已合入；目录调整（S5f）不在第二轮范围，单独排期 |
 
 第 2–7 项属于内部重构：不改 BLE 命令、回包字段、事件含义，按 [BLE 重构冻结清单](01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md) 审计后分批施工，每批用 `esp32s3_unified` 构建和主机单测验证。

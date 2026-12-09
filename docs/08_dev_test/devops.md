@@ -110,7 +110,7 @@ python3 tools/test_runner/run_tests.py --config tools/test_runner/config/targets
 
 ## 10. 主机单元测试清单（无需硬件）
 
-这些测试在电脑上直接编译生产源码（配假对象或桩），不烧录、不连设备。`python3 tools/run_host_tests.py` 一次跑完下表全部脚本；CI 的 `host-tests` 任务运行同一命令（2026-12-09，R1）。新增主机测试时把脚本加进 `tools/run_host_tests.py` 的列表。`tools/test_bootchain_baseline_build_flags.py` 名字像测试，实际是回滚基线环境的 PlatformIO 预构建脚本，不在列表中。
+这些测试在电脑上直接编译生产源码（配假对象或桩），不烧录、不连设备。`python3 tools/run_host_tests.py` 一次跑完下表中的测试脚本（表末 `test_bootchain_baseline_build_flags.py` 与 `ble_contract_gap_audit.py` 两行除外，需单独运行）；CI 的 `host-tests` 任务运行同一命令（2026-12-09，R1）。新增主机测试时把脚本加进 `tools/run_host_tests.py` 的列表。`tools/test_bootchain_baseline_build_flags.py` 名字像测试，实际是回滚基线环境的 PlatformIO 预构建脚本，不在列表中。
 
 | 命令 | 测什么 |
 |---|---|

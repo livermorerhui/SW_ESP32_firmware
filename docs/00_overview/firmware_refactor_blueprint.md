@@ -53,7 +53,7 @@ LaserModule 持续报告在位、稳定、离位和测量故障事实
 |---|---|---|
 | BLE | `BleTransport` 保留 RX、控制、OTA、TX 任务和 session/conn fence；快照通过 `PlatformSnapshotOwner` 获取 | 连接和发送归 BLE，业务状态不再由传输层直接依赖具体状态机 |
 | 命令 | `main.cpp` 组装多个命令服务，`CommandDispatcher` 只负责按命令类型转交 | 服务承担命令族业务，旧命令入口保留兼容 |
-| 协议 | `CommandDecoder`、`EventEncoder` 已承载真实解析和编码；`ProtocolCodec` 保留旧调用门面及通用解析/兼容工具 | 旧 APP 字段与语义保持，避免双份解析/编码实现 |
+| 协议 | `CommandDecoder`、`EventEncoder` 承载解析和编码；`ProtocolCodec` 已于 2026-12-09 删除（R3，核实无引用），通用解析/兼容工具在 `ProtocolSupport` | 旧 APP 字段与语义保持，避免双份解析/编码实现 |
 | 状态 | `SystemStateMachine` 管理启停、保护、恢复和快照 | 保留为唯一安全启停 Owner |
 | 波形 | `WaveModule` 独占 I2S/DDS/Cue 任务 | 保留，禁止其他模块直接启动/停止 |
 | 激光 | `LaserModule` 通过测量、稳定、配置、判断和运行零点 runtime 子对象持有职责，门面仍负责编排和兼容字段 | 保留门面作为调用入口，不重复拥有运行零点观察器 |
@@ -199,7 +199,7 @@ APP 登录并输入订单号
 ### 阶段 2：协议边界
 
 - 已完成真实实现拆分：`CommandDecoder.cpp` 负责命令解析，`EventEncoder.cpp` 负责事件和快照编码。
-- `ProtocolCodec` 的旧 API 委托给新实现，作为兼容门面；共享的严格数值解析、协议常量和兼容文案由 `ProtocolSupport` 提供。
+- `ProtocolCodec` 曾作为旧 API 兼容门面，2026-12-09 已删除（R3）；共享的严格数值解析、协议常量和兼容文案由 `ProtocolSupport` 提供。
 - `BleTransport` 已改为消费解码器、编码器及注入的快照接口，不直接依赖具体状态机。
 
 ### 阶段 3：设备能力依赖隔离
@@ -233,7 +233,7 @@ APP 登录并输入订单号
 
 ### 阶段 7：协议实现拆分
 
-- `CommandDecoder`、`EventEncoder` 已是真实解析/编码实现；旧 ACK/NACK 兼容路由由 `CommandDispatcher` 提供。
+- `CommandDecoder`、`EventEncoder` 已是真实解析/编码实现；`CommandDispatcher` 按命令类型分派到各命令服务；旧版 F/I/E 兼容命令由 `WaveCommandService` 处理。
 - 保留旧字符串、字段顺序、错误文案和事件语义；golden frame 与主机测试作为源码级证据。
 
 ### 阶段 8：任务与资源审计
