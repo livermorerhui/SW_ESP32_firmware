@@ -37,6 +37,11 @@ ARDUINO_STUB = r"""
 #define NAN __builtin_nanf("")
 #endif
 
+// The ESP32 Arduino core exposes the C math names globally (math.h). glibc's
+// <cmath> only guarantees std::isfinite / std::isnan, so mirror the core here.
+using std::isfinite;
+using std::isnan;
+
 using std::uint8_t;
 using std::uint16_t;
 using std::uint32_t;
