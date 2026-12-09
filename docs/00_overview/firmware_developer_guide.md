@@ -37,13 +37,15 @@ Android App 是上位机控制端：
 
 ### 4.1 Safety Interlock
 - 启动必须走 `SystemStateMachine::requestStart`。
-- 非 `RUNNING` 状态在 `loop()` 中会被兜底强制 `g_wave.setEnable(false)`。
+- 离开 `RUNNING` 时由状态机 `setState()` 调用 `wave.stopSoft()`；`loop()` 不参与输出控制。
 
 ### 4.2 Fault Stop
 以下任一事件会进入 `FAULT_STOP`：
 - 用户离开（`onUserOff`）。
-- 跌倒怀疑（`onFallSuspected`）。
-- 传感器异常（`onSensorErr`）。
+- 跌倒怀疑（`applyFallSuspectedAction`，由 `LaserTask` 根据 `RhythmStateJudge` 的候选调用）。
+- 传感器异常（`setSensorHealthy(false)`；默认仅告警，见 `config/SafetyPolicyConfig.h`）。
+
+各事件的实际处理方式（可恢复暂停 / 停机 / 仅告警）以[固件安全行为](../02_safety_state/firmware_safety_behavior.md)为准。
 
 同时具备：
 - 冷却锁定窗口：`FAULT_COOLDOWN_MS`。
@@ -327,7 +329,6 @@ pio run -t upload --upload-port <PORT>
 | `MIN_WEIGHT` | `5.0f` | 判定“用户在位”起始阈值，高于该值才进入有效载荷判定。 | 建议与 `LEAVE_TH` 保持滞回（`MIN_WEIGHT > LEAVE_TH`），避免状态抖动。 |
 | `STD_TH` | `0.20f` | 稳定体重判定的标准差阈值，小于该值认为稳定。 | 现场噪声大时可适度放宽；放宽过多会降低稳定判定可信度。 |
 | `WINDOW_N` | `10` | 稳定性判定窗口样本数。 | 增大可提升稳定性但会增加判定延迟；减小会更灵敏但更易误报。 |
-| `FALL_DW_DT_SUSPECT_TH` | `25.0f` (kg/s) | **当前未使用**：只剩定义，无任何代码读取（2026-12-01 核对，见进度表 S5e）。当前摔倒判定见[固件安全行为](../02_safety_state/firmware_safety_behavior.md)。 | 需基于真实人群与场景标定；建议分机型维护基线并逐步收敛。 |
 
 ## 13. 常见维护任务
 

@@ -29,6 +29,86 @@
 
 主线完成标准：M8、M9 完成后，文档可按功能区查找且无重复入口；M11 完成后，并发风险有测试结论（存在或不存在），据此决定是否把 S5 提为优先处理。
 
+## 第二轮主线：完整重构收尾
+
+**用户已定目标（2026-12-09）**：本轮达到[重构蓝图](00_overview/firmware_refactor_blueprint.md)第 10 节“完整重构完成标准”。AI 自动施工到可统一测试，用户最后统一做真机测试。
+
+**范围**：不改 BLE 外部合同（命令字、回包、`EVT:*`、`SNAPSHOT` 字段与含义），按 [BLE 重构冻结清单](01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md) 只做内部改动。不含：1.1.5 发布（S1/S2）、授权开发（蓝图阶段 10）、授权分支（S7）、`src/` 目录调整（S5f）。
+
+**分支**：`refactor/complete-refactor-round2`，工作树 `/Users/sonicwave/dev/SW_ESP32_firmware_worktrees/complete-refactor-round2`，基于 main `3174668`。按蓝图第 11 节，真机统一测试通过前不合入 main。
+
+**基线**：`esp32s3_unified` 构建通过，RAM 49780 B（15.2%），Flash 1038169 B（15.8%）；5 套主机单测通过；并发检测报数据竞争（M11 结论）。
+
+| # | 任务 | 对应完成标准 / 支线 | 验收方法 | 状态 |
+|---|---|---|---|---|
+| R1 | 全部主机单测接入 CI | 标准 8；S3 | CI 新增 host-tests 任务；本地逐个运行通过 | 已完成 `6dfb6a9`（GitHub 上未实跑） |
+| R2 | 状态机并发保护：公开方法统一持有递归互斥锁；锁顺序 `profileTransitionMutex → 状态机锁`，状态机持锁期间不得取激光配置锁 | 标准 6；S5a | `run_state_machine_concurrency_tests.py` 两部分均无问题；单线程单测仍 147/147 | 已完成 `38e165a`；待真机验证 |
+| R3 | 死代码与命名：删 `ProtocolCodec`（核实无引用后）、`WaveModule::setWave`、`onFallSuspected`、`FALL_DW_DT_SUSPECT_TH`；`GlobalConfig.h` 拆出安全策略文件；距离安全带/危险带常量移入配置 | 标准 1–3；S5d、S5e（不含与 1.1.5 冲突的文件） | 构建通过；`git grep` 无残留引用；数值逐项对照不变 | 部分完成 `9c550ac`：距离安全带常量在 `LaserModule.cpp`，与 1.1.5 冲突，移入 R7 |
+| R4 | 补主机测试：`CommandDecoder` 全命令 golden、`RhythmStateJudge` | 标准 8；S6 | 新测试接入 CI | 已完成 `4c548cf`（77 + 70 项） |
+| R5 | 超长函数拆分：`WaveModule::audioTask`、`BleTransport::controlTaskLoop` | 可维护性 | 构建通过；独立逐路径比对；行为由真机统一测试确认 | 部分完成 `9072aee`：`audioTask` 已拆，独立审查无行为差异；`controlTaskLoop` 与 1.1.5 冲突，移入 R7 |
+| R6 | 项目源码开启 `-Wall -Wextra` 并清零告警 | 代码质量 | 构建无项目源码告警 | 已完成 `3285fde`（原本即零告警，改为 `-Werror` 防回退） |
+| R7 | `LaserModule` 拆分（去掉引用别名成员、拆 `taskLoop`）、开始就绪收敛单一出口、命令解析改为按字段匹配、`LegacyCommandAdapter` 更名、`HubAckBuilder.h` 归位 | 标准 5；S5b、S5c、S5e | 见下方“待用户决定” | **暂停：与 1.1.5 冲突** |
+| R8 | 文档更新、产品构建、真机测试矩阵与日志采集脚本 | 标准 7、8 | 交付测试清单；用户统一真机测试后复核日志 | 进行中：文档与测试清单已完成，待真机统一测试 |
+
+**R7 并入项**：`BleTransport::controlTaskLoop` 拆分、`LaserModule.cpp` 内距离安全带/危险带常量移入配置、`LaserModule` 对外事实改为一致快照（锁之外的剩余并发缺口，见固件架构 §6.2）。
+
+**待用户决定**：未合并的 1.1.5 分支改动了 `LaserModule.cpp`（约 990 行）、`CommandDecoder.cpp`、`HubAckBuilder.h` 等，与 R7 大面积重叠。R7 需要先定顺序：先把 1.1.5 合入本分支再重构（统一测试一起覆盖 1.1.5），或先重构、之后手工移植 1.1.5。R1–R6 与 1.1.5 不冲突，先行施工。
+
+## 第二轮真机统一测试清单（R8）
+
+**进入真机验证阶段。** 本轮改动不改 BLE 合同，测试重点是：加锁后的启停与保护、拆分后的波形输出、以及 10 月重构一直欠着的第 9 阶段回归。
+
+**前置条件**
+
+| 项 | 是否需要 |
+|---|---|
+| 重新烧录 ESP32 | **需要**：在工作树 `/Users/sonicwave/dev/SW_ESP32_firmware_worktrees/complete-refactor-round2` 执行 `pio run -e esp32s3_unified -t upload` |
+| 重装 APP | 不需要（Demo APP 与 SW APP 用现有版本；BLE 命令与回包未变） |
+| 重启手机 | 不需要 |
+| 重启 ESP32 | 烧录后自动重启，不需要额外操作 |
+| 清 APP 数据 / 重新登录 / 切网络 / 连服务器 | 不需要；本轮不采服务器日志 |
+| 设备 | Plus（J100 485 激光正常）一台；有 Base 再加测第 1、2、6 组 |
+
+**采集（AI 准备，用户只需在每组开始时告诉 AI 或自己执行 mark）**：使用 SW 仓现成脚本，不自写采集器。
+
+```bash
+cd /Users/sonicwave/dev/SW-Co-development && scripts/device_test_capture.sh devices
+```
+
+```bash
+cd /Users/sonicwave/dev/SW-Co-development && scripts/device_test_capture.sh start --profile esp32_plus_normal --app-package com.sonicwave.demo --esp32-mode platformio --scenario refactor_round2
+```
+
+每组开始前：
+
+```bash
+cd /Users/sonicwave/dev/SW-Co-development && scripts/device_test_capture.sh mark --note "组1 开始"
+```
+
+全部结束：
+
+```bash
+cd /Users/sonicwave/dev/SW-Co-development && scripts/device_test_capture.sh stop --result observe --summary "第二轮重构统一测试"
+```
+
+测 SW APP 时把 `--app-package` 去掉（默认即 SW APP 包名）。
+
+**测试组（用户操作并凭体感判断；AI 之后复核串口与 APP 日志）**
+
+| 组 | 操作 | 预期 | 覆盖 |
+|---|---|---|---|
+| 1 | 上电，Demo APP 连接；断开；再连接，重复 3 次 | 每次连接/断开都有提示音；名称为 `SonicWave_Plus` | 提示音拆分、连接生命周期 |
+| 2 | 站上平台，站稳后点开始；律动 30 秒内调频率和强度；点停止 | 站稳后才能开始；渐强起振、调参平滑；停止时渐弱无爆音 | 波形任务拆分、开始门禁 |
+| 3 | **刚站稳的一瞬间**连续点开始（重复 5 次） | 要么被拒绝，要么开始后持续输出；不出现“APP 显示已开始但设备没有律动” | 并发问题 A（R2 修复点） |
+| 4 | 律动中下平台 | 停波（可恢复暂停）；重新站稳后可再开始 | 离台保护 |
+| 5 | 律动中下平台的同时关闭 APP 蓝牙（或拉开距离断连） | 停波；重连后 APP 显示的暂停原因合理，可恢复开始 | 并发问题 B（R2 修复点） |
+| 6 | 律动中关闭/打开离台保护、摔倒保护开关；断连后重连 | 开关回包正常；断连即停波 | 保护命令、断连语义 |
+| 7 | Demo APP 型号页读配置、记录空载距离；体重校准页清零、采点；采样页开关运动采样 | 各命令回包与改动前一致 | 命令解析、配置链路 |
+| 8 | 律动中模拟大幅动作（单脚、下蹲）不下平台 | 与改动前固件体感一致；不应频繁误停 | 律动判定未变 |
+| 9 | （本轮不测）OTA 由 SW APP 发起，需要后端提供本次构建的固件包 | — | 蓝图第 9 阶段 OTA 回归仍待单独安排；本轮未改 OTA 代码 |
+
+**AI 复核要点**：串口有 `[FSM]` 状态转换、开始放行/拒绝、`[CUE]`、`[WAVE]` 渐变与 `[WAVE_OUTPUT_STOP_COMPLETE]`；组 3、5 无“RUNNING 但无输出”；无看门狗或 panic 重启（`[BOOT_DIAG] reset_reason`）；BLE 控制任务的栈余量日志无异常下降。产品镜像默认只打印人话日志，若证据不足再改用详细日志构建复测。
+
 ## 支线任务
 
 优先级定义：
