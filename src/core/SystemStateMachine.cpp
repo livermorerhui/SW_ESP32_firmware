@@ -792,6 +792,14 @@ FallStopActionDecision SystemStateMachine::decideFallSuspectedAction() const {
       SAFETY_POLICY_FALL_ABNORMAL_STOP);
 }
 
+FallStopActionDecision SystemStateMachine::handleFallSuspected(VerificationStopSource source) {
+  const StateMachineLock::Guard guard(lock_);
+  FallStopActionDecision decision = decideFallSuspectedAction();
+  decision.verificationStopSource = source;
+  applyFallSuspectedAction(decision);
+  return decision;
+}
+
 void SystemStateMachine::applyFallSuspectedAction(const FallStopActionDecision& decision) {
   const StateMachineLock::Guard guard(lock_);
   if (!decision.stopCandidateDetected) return;

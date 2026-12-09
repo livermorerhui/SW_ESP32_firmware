@@ -146,7 +146,13 @@ void setupRunning(Fixture& f) { f.startRunning(); }
 
 void setupArmed(Fixture& f) { f.userReady(); }
 
-void fall(Fixture& f) { f.sm.applyFallSuspectedAction(f.sm.decideFallSuspectedAction()); }
+// Production path: LaserModule::handleFallStopCandidate calls handleFallSuspected().
+void fall(Fixture& f) { f.sm.handleFallSuspected(VerificationStopSource::BASELINE_MAIN_LOGIC); }
+
+void setupRunningFallOff(Fixture& f) {
+  f.startRunning();
+  f.sm.setFallStopEnabled(false);
+}
 
 bool start(Fixture& f) {
   FaultCode reason = FaultCode::NONE;
@@ -174,6 +180,8 @@ int runInterleaving() {
       {"RUNNING: suspected fall  vs  WAVE:STOP", setupRunning, fall, stop},
       {"RUNNING: suspected fall  vs  fall protection off", setupRunning, fall,
        [](Fixture& f) { f.sm.setFallStopEnabled(false); return true; }},
+      {"RUNNING (fall protection off): suspected fall  vs  fall protection on", setupRunningFallOff, fall,
+       [](Fixture& f) { f.sm.setFallStopEnabled(true); return true; }},
       {"RUNNING: sensor unhealthy  vs  WAVE:STOP", setupRunning,
        [](Fixture& f) { f.sm.setSensorHealthy(false); }, stop},
       {"RUNNING: configuration fault stop  vs  WAVE:START", setupRunning,

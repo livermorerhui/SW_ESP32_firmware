@@ -57,7 +57,6 @@ public:
   // Command hooks（由统一命令处理器调用）
   bool setParams(float zero, float factor, String& reason);
   void getParams(float &zero, float &factor) const;
-  float getWeightKg() const;
   bool isUserPresent() const;
   bool baselineReady() const;
   float stableWeightKg() const;
@@ -70,7 +69,6 @@ public:
   bool measurementStartupResolved() const;
   bool configurationValid() const;
   bool protectionDegraded() const;
-  void getDeviceConfig(DeviceConfigSnapshot& out) const;
   bool getProfileConfig(DeviceConfigSnapshot& out, String& reason) override;
   bool setProfileConfig(
       PlatformModel platformModel,
@@ -84,6 +82,9 @@ public:
   bool getModelRecords(ModelRecordsSnapshot& out, String& reason) override;
   bool setPlatformModel(PlatformModel target, String& reason) override;
   bool configOperational() const;
+  // laserAvailable() without the sample-age check; the age check is applied by
+  // laserAvailable() here and by MeasurementFactsMailbox at read time.
+  bool laserAvailableIgnoringAge() const;
   bool configIdentityValid() const;
   bool startConfigurationComplete() const;
   bool protectedStartPolicyAvailable() const;
@@ -352,7 +353,6 @@ private:
   // flags
   volatile bool needSendParams = false;
 
-  volatile float latestWeightKg = 0.0f;
   bool lastMeasurementValid = false;
   uint32_t lastValidityLogMs = 0;
   bool hasLoggedMeasurementBypassState = false;

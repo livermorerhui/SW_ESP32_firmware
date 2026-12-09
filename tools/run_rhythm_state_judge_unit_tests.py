@@ -48,9 +48,11 @@ struct Rig {
   const RhythmStateUpdateResult& feed(float weightKg, float distance = 10.0f,
                                       TopState state = TopState::RUNNING,
                                       bool present = true, bool valid = true,
-                                      bool useDistance = false) {
+                                      bool useDistance = false,
+                                      const RhythmDistanceBands* bands = nullptr) {
     now += 100;
     RhythmStateJudgeInput in{};
+    if (bands) in.applyDistanceBands(*bands);
     in.nowMs = now;
     in.weightKg = weightKg;
     in.distance = distance;
@@ -206,6 +208,43 @@ int main() {
     }
     CHECK(!stopped);
     CHECK(calm.judge.lastResult().status == RhythmStateStatus::NORMAL);
+  }
+  {
+    g_case = "input defaults equal the production J100 bands";
+    const RhythmStateJudgeInput in{};
+    CHECK(in.distanceSafeBand == kRhythmDistanceBandsJ100.safeBand);
+    CHECK(in.distanceDangerBand == kRhythmDistanceBandsJ100.dangerBand);
+    CHECK(in.distanceAdvisoryBand == kRhythmDistanceBandsJ100.advisoryBand);
+    CHECK(in.distanceNearDangerBand == kRhythmDistanceBandsJ100.nearDangerBand);
+    CHECK(in.distanceFallRateThreshold == kRhythmDistanceBandsJ100.fallRateThreshold);
+    CHECK(in.distanceMinimumCumulativeDrop == kRhythmDistanceBandsJ100.minimumCumulativeDrop);
+  }
+  {
+    g_case = "CYD3S1612 bands: J100 danger offset is normal, 0.35 offset stops";
+    const RhythmDistanceBands& cyd = kRhythmDistanceBandsCyd3s1612;
+    Rig calm;
+    bool stopped = false;
+    for (int i = 0; i < 20; ++i) {
+      stopped |= calm.feed(60.0f, 10.05f, TopState::RUNNING, true, true, true, &cyd).shouldStopByDanger;
+    }
+    CHECK(!stopped);
+    CHECK(calm.judge.lastResult().status == RhythmStateStatus::NORMAL);
+    Rig r;
+    for (int i = 0; i < 7; ++i) {
+      const auto& out = r.feed(60.0f, 10.35f, TopState::RUNNING, true, true, true, &cyd);
+      CHECK(out.status == RhythmStateStatus::DANGER);
+      CHECK(!out.shouldStopByDanger);
+    }
+    CHECK(r.feed(60.0f, 10.35f, TopState::RUNNING, true, true, true, &cyd).shouldStopByDanger);
+  }
+  {
+    g_case = "J100 bands applied explicitly behave like the defaults";
+    Rig r;
+    for (int i = 0; i < 7; ++i) {
+      CHECK(r.feed(60.0f, 10.05f, TopState::RUNNING, true, true, true, &kRhythmDistanceBandsJ100).status ==
+            RhythmStateStatus::DANGER);
+    }
+    CHECK(r.feed(60.0f, 10.05f, TopState::RUNNING, true, true, true, &kRhythmDistanceBandsJ100).shouldStopByDanger);
   }
 
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

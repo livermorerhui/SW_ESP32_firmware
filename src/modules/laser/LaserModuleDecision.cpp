@@ -3,8 +3,6 @@
 #include "core/HumanReadableLog.h"
 #include "core/LogMarkers.h"
 #include "core/VerboseSerial.h"
-#include <esp_ota_ops.h>
-#include <esp_app_format.h>
 #include <math.h>
 #include <string.h>
 
@@ -211,10 +209,11 @@ void LaserModule::logFallStopSuppressed(
 void LaserModule::handleFallStopCandidate(const RhythmStateUpdateResult& rhythmResult) {
   if (!rhythmResult.shouldStopByDanger || !statePort) return;
 
-  FallStopActionDecision actionDecision = syncedStatePort()->decideFallSuspectedAction();
-  actionDecision.verificationStopSource = VerificationStopSource::BASELINE_MAIN_LOGIC;
+  // One locked call: the switch state used for the decision is the one the
+  // action is applied under (independent review, 2026-12-09).
+  const FallStopActionDecision actionDecision = syncedStatePort()->handleFallSuspected(
+      VerificationStopSource::BASELINE_MAIN_LOGIC);
   if (actionDecision.stopSuppressedBySwitch) {
     logFallStopSuppressed(rhythmResult, actionDecision);
   }
-  syncedStatePort()->applyFallSuspectedAction(actionDecision);
 }

@@ -20,6 +20,7 @@ TESTS = [
     "tools/run_state_machine_unit_tests.py",
     "tools/run_state_machine_concurrency_tests.py",
     "tools/run_measurement_facts_mailbox_tests.py",
+    "tools/test_laser_facts_publish_gate.py",
     "tools/run_command_decoder_unit_tests.py",
     "tools/run_rhythm_state_judge_unit_tests.py",
     "tools/run_evaluator_unit_tests.py",

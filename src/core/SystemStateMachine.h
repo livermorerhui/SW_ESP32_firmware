@@ -40,6 +40,7 @@ public:
   const char* leaveStopModeName() const;
   FallStopActionDecision decideFallSuspectedAction() const override;
   void applyFallSuspectedAction(const FallStopActionDecision& decision) override;
+  FallStopActionDecision handleFallSuspected(VerificationStopSource source) override;
   void setMotionSamplingMode(bool enabled);
   bool motionSamplingModeEnabled() const;
   void setDegradedStartAuthorized(bool enabled);

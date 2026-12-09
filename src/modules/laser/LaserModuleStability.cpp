@@ -3,8 +3,6 @@
 #include "core/HumanReadableLog.h"
 #include "core/LogMarkers.h"
 #include "core/VerboseSerial.h"
-#include <esp_ota_ops.h>
-#include <esp_app_format.h>
 #include <math.h>
 #include <string.h>
 

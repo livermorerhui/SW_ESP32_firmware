@@ -12,6 +12,21 @@
 
 using namespace laser_module_internal;
 
+// Factory image layout check for first-boot config initialisation (only user:
+// productStore.initialize below).
+static bool hasFactorySlotLayout() {
+  const auto* running = esp_ota_get_running_partition();
+  if (!running || running->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_0) return false;
+  const auto* other = esp_ota_get_next_update_partition(running);
+  uint8_t header[sizeof(esp_image_header_t)]{};
+  if (!other || other->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_1 ||
+      esp_partition_read(other, 0, header, sizeof(header)) != ESP_OK) return false;
+  for (auto byte : header) {
+    if (byte != 0xff) return false;
+  }
+  return true;
+}
+
 bool LaserModule::measurementBypassActive() const {
   return !configurationRuntime.deviceConfig.laserInstalled;
 }
@@ -73,14 +88,6 @@ bool LaserModule::setParams(float zero, float factor, String& reason) {
 void LaserModule::getParams(float &zero, float &factor) const {
   zero = configurationRuntime.zeroDistance;
   factor = configurationRuntime.scaleFactor;
-}
-
-float LaserModule::getWeightKg() const {
-  return latestWeightKg;
-}
-
-void LaserModule::getDeviceConfig(DeviceConfigSnapshot& out) const {
-  out = configurationRuntime.deviceConfig;
 }
 
 bool LaserModule::getProfileConfig(DeviceConfigSnapshot& out, String& reason) {
@@ -187,6 +194,7 @@ bool LaserModule::applyStoredConfigTransition(
   const bool changeProfile = profileCommand && target == PlatformModel::PLUS &&
       (profile != SensorProfileId::NONE || configurationRuntime.deviceConfig.platformModel == PlatformModel::PLUS);
   configurationRuntime.configTransitionActive = true;
+  publishMeasurementFacts();  // readers see configurationValid=false during the write, as before the mailbox
   const bool written = configurationRuntime.productStore.saveIdentity(target, profile, changeProfile, reason);
   String readReason;
   const bool applied = adoptDeviceConfig(configurationRuntime.productStore.load(), source, readReason);
@@ -223,6 +231,7 @@ bool LaserModule::adoptDeviceConfig(const DeviceConfigLoadResult& loaded, const 
       return false;
     }
     configurationRuntime.configTransitionActive = true;
+    publishMeasurementFacts();  // readers see configurationValid=false during the transition
     resetStreamSubscription(source);
     measurementRuntime.reader().stop();
     currentSampleValid = false;
@@ -703,7 +712,6 @@ void LaserModule::applyDeviceConfigRuntimeEffects(const char* source) {
   stabilityRuntime.invalidPresenceSamples = 0;
   stabilityRuntime.stableExitConfirmCount = 0;
   stabilityRuntime.stableExitPendingReason = nullptr;
-  latestWeightKg = 0.0f;
   lastMeasurementValid = false;
   currentSampleValid = false;
   currentSamplePhysicalMm = NAN;

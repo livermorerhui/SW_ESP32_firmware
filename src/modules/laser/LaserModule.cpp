@@ -3,8 +3,6 @@
 #include "core/HumanReadableLog.h"
 #include "core/LogMarkers.h"
 #include "core/VerboseSerial.h"
-#include <esp_ota_ops.h>
-#include <esp_app_format.h>
 #include <math.h>
 #include <string.h>
 
@@ -105,14 +103,18 @@ bool LaserModule::laserProfileConfigured() const {
       isKnownSensorProfile(configurationRuntime.deviceConfig.sensorProfile);
 }
 
-bool LaserModule::laserAvailable() const {
+bool LaserModule::laserAvailableIgnoringAge() const {
   return configOperational() && configurationRuntime.deviceConfig.laserInstalled &&
       lastMeasurementValid &&
       measurementRuntime.health().state() == MeasurementHealthState::READY &&
       currentSampleValid &&
       currentSampleProfile == configurationRuntime.deviceConfig.sensorProfile &&
       currentSampleReaderEpoch == measurementRuntime.reader().readerEpoch() &&
-      currentSampleAtMs != 0 &&
+      currentSampleAtMs != 0;
+}
+
+bool LaserModule::laserAvailable() const {
+  return laserAvailableIgnoringAge() &&
       (millis() - currentSampleAtMs) <=
           sampleFreshnessLimitMs(configurationRuntime.deviceConfig.sensorProfile);
 }
@@ -162,15 +164,8 @@ MeasurementFactsSnapshot LaserModule::captureMeasurementFacts() const {
   facts.platformModel = platformModel();
   facts.laserInstalled = laserInstalled();
   facts.laserProfileConfigured = laserProfileConfigured();
-  // Same conditions as laserAvailable() minus the age check, which the
-  // mailbox evaluates at read time with the same limit.
-  facts.laserAvailableIgnoringAge = configOperational() && configurationRuntime.deviceConfig.laserInstalled &&
-      lastMeasurementValid &&
-      measurementRuntime.health().state() == MeasurementHealthState::READY &&
-      currentSampleValid &&
-      currentSampleProfile == configurationRuntime.deviceConfig.sensorProfile &&
-      currentSampleReaderEpoch == measurementRuntime.reader().readerEpoch() &&
-      currentSampleAtMs != 0;
+  // The mailbox applies the age check at read time with the same limit.
+  facts.laserAvailableIgnoringAge = laserAvailableIgnoringAge();
   facts.sampleAtMs = currentSampleAtMs;
   facts.sampleFreshnessLimitMs = sampleFreshnessLimitMs(configurationRuntime.deviceConfig.sensorProfile);
   facts.measurementHealth = measurementHealth();
@@ -587,7 +582,6 @@ void LaserModule::applySampleToPresence(
   // suppress the independent distance state chain.
   updateMeasurementHealth(now, true, true, weightValid ? nullptr : "WEIGHT_INVALID");
   observeProbeAfterRead(now, true, readResult, sample.readAttemptTopState);
-  latestWeightKg = weightValid ? weight : 0.0f;
   stabilityRuntime.invalidPresenceSamples = 0;
   publishMeasurementSample(
       now,
@@ -689,12 +683,7 @@ bool LaserModule::evaluateStableAndRhythm(SampleContext& sample) {
         measurementRuntime.reader().backend() == LaserMeasurementBackend::CYD3S1612_IIC
             ? kRhythmDistanceBandsCyd3s1612
             : kRhythmDistanceBandsJ100;
-    rhythmInput.distanceSafeBand = bands.safeBand;
-    rhythmInput.distanceDangerBand = bands.dangerBand;
-    rhythmInput.distanceAdvisoryBand = bands.advisoryBand;
-    rhythmInput.distanceNearDangerBand = bands.nearDangerBand;
-    rhythmInput.distanceFallRateThreshold = bands.fallRateThreshold;
-    rhythmInput.distanceMinimumCumulativeDrop = bands.minimumCumulativeDrop;
+    rhythmInput.applyDistanceBands(bands);
   }
   rhythmInput.userPresent = stabilityRuntime.stableContract.userPresent;
   rhythmInput.topState = currentTopState;
