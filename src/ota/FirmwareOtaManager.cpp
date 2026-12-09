@@ -1,4 +1,5 @@
 #include "FirmwareOtaManager.h"
+#include "ota/FirmwareOtaAbortPolicy.h"
 #include "ota/FirmwareRollbackConfirmation.h"
 #include "ota/OtaDiagnosticLog.h"
 #include <ctype.h>
@@ -128,6 +129,17 @@ FirmwareOtaError FirmwareOtaManager::handleBegin(const FirmwareOtaBeginRequest& 
       static_cast<unsigned>(updatePartition->size),
       static_cast<unsigned>(targetSize));
 
+  // esp_ota_begin erases the update partition. If an earlier READY_TO_REBOOT
+  // failure could not restore the boot selection, it still points at that
+  // partition: restore it first and never erase the image the bootloader is
+  // told to start.
+  if (samePartition(bootPartition, updatePartition)) {
+    if (!restoreBootPartitionToRunning(otaState, "begin")) {
+      fail(FirmwareOtaError::BOOT_SWITCH_FAILED, FirmwareOtaAbortPolicy::kBeginRestoreFailedDetail);
+      return FirmwareOtaError::BOOT_SWITCH_FAILED;
+    }
+  }
+
   const esp_err_t beginErr = esp_ota_begin(updatePartition, targetSize, &otaHandle);
   if (beginErr != ESP_OK) {
     SW_OTA_LOGF("[OTA] event=ota_begin_failed err=%d", static_cast<int>(beginErr));
@@ -249,12 +261,18 @@ FirmwareOtaError FirmwareOtaManager::handleEnd(size_t expectedSize, const String
 }
 
 FirmwareOtaError FirmwareOtaManager::handleAbort(FirmwareOtaError reason) {
-  if (otaState == FirmwareOtaState::IDLE) {
+  const FirmwareOtaError requested = reason == FirmwareOtaError::NONE ? FirmwareOtaError::APP_ABORT : reason;
+  const FirmwareOtaAbortEffect effect = FirmwareOtaAbortPolicy::effectForState(otaState);
+  SW_OTA_LOGF("[OTA] event=abort_received reason=%s state=%s effect=%s",
+      errorCodeName(requested),
+      stateName(otaState),
+      FirmwareOtaAbortPolicy::effectName(effect));
+  if (effect == FirmwareOtaAbortEffect::STATUS_ONLY) {
     emitStateStatus();
     return FirmwareOtaError::NONE;
   }
-  fail(reason == FirmwareOtaError::NONE ? FirmwareOtaError::USER_CANCEL : reason, "abort");
-  return reason;
+  fail(requested, "abort");
+  return lastError;
 }
 
 FirmwareOtaError FirmwareOtaManager::handleReboot() {
@@ -309,31 +327,50 @@ FirmwareOtaError FirmwareOtaManager::validatePreconditions(const FirmwareOtaBegi
 
 void FirmwareOtaManager::fail(FirmwareOtaError error, const char* detail) {
   const FirmwareOtaState previousState = otaState;
-  abortUpdateIfNeeded(previousState, detail);
-  lastError = error;
+  FirmwareOtaError reportedError = error;
+  const char* reportedDetail = detail ? detail : "unknown";
+  switch (FirmwareOtaAbortPolicy::effectForState(previousState)) {
+    case FirmwareOtaAbortEffect::ABORT_UPDATE_HANDLE:
+      abortUpdateHandle(previousState, reportedDetail);
+      break;
+    case FirmwareOtaAbortEffect::RESTORE_BOOT_PARTITION: {
+      // FAILED must mean "the current version keeps booting". The new image
+      // is already selected for the next boot, so undo that selection; if it
+      // cannot be undone, report BOOT_SWITCH_FAILED instead of a clean cancel.
+      const bool restored = restoreBootPartitionToRunning(previousState, errorCodeName(error));
+      reportedError = FirmwareOtaAbortPolicy::reportedErrorAfterRestore(error, restored);
+      if (!restored) {
+        reportedDetail = FirmwareOtaAbortPolicy::kAbortRestoreFailedDetail;
+      }
+      break;
+    }
+    case FirmwareOtaAbortEffect::STATUS_ONLY:
+    case FirmwareOtaAbortEffect::NO_SIDE_EFFECT:
+      break;
+  }
+  lastError = reportedError;
   otaState = FirmwareOtaState::FAILED;
-  SW_OTA_LOGF("[OTA] event=error code=%s detail=%s previous_state=%s received=%u size=%u",
+  SW_OTA_LOGF("[OTA] event=error code=%s detail=%s cause=%s previous_state=%s received=%u size=%u",
+      errorCodeName(reportedError),
+      reportedDetail,
       errorCodeName(error),
-      detail ? detail : "unknown",
       stateName(previousState),
       static_cast<unsigned>(receivedBytes),
       static_cast<unsigned>(targetSize));
   String json = "{\"type\":\"ota_error\",\"code\":\"";
-  json += errorCodeName(error);
+  json += errorCodeName(reportedError);
   json += "\",\"message\":\"";
-  json += detail ? detail : "unknown";
+  json += reportedDetail;
   json += "\",\"state\":\"FAILED\"}";
   emitStatus(json);
 }
 
-void FirmwareOtaManager::abortUpdateIfNeeded(FirmwareOtaState previousState, const char* detail) {
+void FirmwareOtaManager::abortUpdateHandle(FirmwareOtaState previousState, const char* detail) {
   // The detailed OTA log is compile-time disabled in daily mode. Keep the
   // control path warning-free when its arguments are not expanded by the log
   // macro.
+  (void)previousState;
   (void)detail;
-  if (!shouldAbortUpdateOnFailure(previousState)) {
-    return;
-  }
   if (otaHandleActive) {
     const esp_err_t abortErr = esp_ota_abort(otaHandle);
     (void)abortErr;
@@ -350,10 +387,56 @@ void FirmwareOtaManager::abortUpdateIfNeeded(FirmwareOtaState previousState, con
       static_cast<unsigned>(targetSize));
 }
 
-bool FirmwareOtaManager::shouldAbortUpdateOnFailure(FirmwareOtaState state) {
-  return state == FirmwareOtaState::PREPARED ||
-      state == FirmwareOtaState::RECEIVING ||
-      state == FirmwareOtaState::VERIFYING;
+bool FirmwareOtaManager::restoreBootPartitionToRunning(FirmwareOtaState previousState, const char* trigger) {
+  (void)previousState;
+  (void)trigger;
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  if (!running) {
+    SW_OTA_LOGF("[OTA] event=boot_restore result=failure trigger=%s previous_state=%s boot_restored=0 reason=running_partition_unavailable",
+        trigger ? trigger : "unknown",
+        stateName(previousState));
+    return false;
+  }
+  esp_ota_img_states_t runningImageState = ESP_OTA_IMG_UNDEFINED;
+  const bool runningPendingVerify =
+      esp_ota_get_state_partition(running, &runningImageState) == ESP_OK &&
+      runningImageState == ESP_OTA_IMG_PENDING_VERIFY;
+
+  const esp_err_t setErr = esp_ota_set_boot_partition(running);
+  const esp_partition_t* bootAfter = esp_ota_get_boot_partition();
+  bootPartition = bootAfter;
+  // Verify by reading the selection back instead of trusting the return code.
+  const bool restored = setErr == ESP_OK && samePartition(bootAfter, running);
+  if (!restored) {
+    SW_OTA_LOGF("[OTA] event=boot_restore result=failure trigger=%s previous_state=%s boot_restored=0 err=%d running=%s boot=%s",
+        trigger ? trigger : "unknown",
+        stateName(previousState),
+        static_cast<int>(setErr),
+        running->label,
+        bootAfter ? bootAfter->label : "unknown");
+    return false;
+  }
+
+  esp_err_t confirmErr = ESP_OK;
+  const bool reconfirm = FirmwareOtaAbortPolicy::shouldReconfirmRunningImage(runningPendingVerify);
+  if (reconfirm) {
+    confirmErr = esp_ota_mark_app_valid_cancel_rollback();
+  }
+  (void)confirmErr;
+  // A failed re-confirmation does not change which image boots next; it only
+  // means the current image goes through the normal first-boot self-check.
+  SW_OTA_LOGF("[OTA] event=boot_restore result=success trigger=%s previous_state=%s boot_restored=1 running=%s boot=%s reconfirm=%d confirm_err=%d",
+      trigger ? trigger : "unknown",
+      stateName(previousState),
+      running->label,
+      bootAfter->label,
+      reconfirm ? 1 : 0,
+      static_cast<int>(confirmErr));
+  return true;
+}
+
+bool FirmwareOtaManager::samePartition(const esp_partition_t* left, const esp_partition_t* right) {
+  return left && right && left->address == right->address;
 }
 
 void FirmwareOtaManager::emitStatus(const String& json) {
@@ -547,48 +630,11 @@ bool FirmwareOtaManager::finishSha256Matches(const String& expected) {
 }
 
 const char* FirmwareOtaManager::stateName(FirmwareOtaState state) {
-  switch (state) {
-    case FirmwareOtaState::IDLE: return "IDLE";
-    case FirmwareOtaState::PREPARED: return "PREPARED";
-    case FirmwareOtaState::RECEIVING: return "RECEIVING";
-    case FirmwareOtaState::VERIFYING: return "VERIFYING";
-    case FirmwareOtaState::READY_TO_REBOOT: return "READY_TO_REBOOT";
-    case FirmwareOtaState::REBOOTING: return "REBOOTING";
-    case FirmwareOtaState::FAILED: return "FAILED";
-  }
-  return "FAILED";
+  return firmwareOtaStateName(state);
 }
 
 const char* FirmwareOtaManager::errorCodeName(FirmwareOtaError error) {
-  switch (error) {
-    case FirmwareOtaError::NONE: return "NONE";
-    case FirmwareOtaError::BUSY_RUNNING: return "BUSY_RUNNING";
-    case FirmwareOtaError::UNSUPPORTED_BOARD: return "UNSUPPORTED_BOARD";
-    case FirmwareOtaError::IMAGE_TOO_LARGE: return "IMAGE_TOO_LARGE";
-    case FirmwareOtaError::INVALID_METADATA: return "INVALID_METADATA";
-    case FirmwareOtaError::INVALID_STATE: return "INVALID_STATE";
-    case FirmwareOtaError::SEQ_MISMATCH: return "SEQ_MISMATCH";
-    case FirmwareOtaError::OFFSET_MISMATCH: return "OFFSET_MISMATCH";
-    case FirmwareOtaError::WRITE_FAILED: return "WRITE_FAILED";
-    case FirmwareOtaError::VERIFY_FAILED: return "VERIFY_FAILED";
-    case FirmwareOtaError::ANTI_ROLLBACK_BLOCKED: return "ANTI_ROLLBACK_BLOCKED";
-    case FirmwareOtaError::BOOT_SWITCH_FAILED: return "BOOT_SWITCH_FAILED";
-    case FirmwareOtaError::BLE_DISCONNECTED: return "BLE_DISCONNECTED";
-    case FirmwareOtaError::USER_CANCEL: return "USER_CANCEL";
-    case FirmwareOtaError::UNSUPPORTED_COMMAND: return "UNSUPPORTED_COMMAND";
-    case FirmwareOtaError::UNSUPPORTED_TRANSFER_MODE: return "UNSUPPORTED_TRANSFER_MODE";
-    case FirmwareOtaError::GATT_BUSY: return "GATT_BUSY";
-    case FirmwareOtaError::RX_QUEUE_FULL: return "RX_QUEUE_FULL";
-    case FirmwareOtaError::SEQ_DUPLICATE_UNSUPPORTED: return "SEQ_DUPLICATE_UNSUPPORTED";
-    case FirmwareOtaError::WINDOW_TIMEOUT: return "WINDOW_TIMEOUT";
-    case FirmwareOtaError::WINDOW_OVERFLOW: return "WINDOW_OVERFLOW";
-    case FirmwareOtaError::VERSION_CONFIRM_FAILED: return "VERSION_CONFIRM_FAILED";
-    case FirmwareOtaError::MANIFEST_SIGNATURE_INVALID: return "MANIFEST_SIGNATURE_INVALID";
-    case FirmwareOtaError::MANIFEST_EXPIRED: return "MANIFEST_EXPIRED";
-    case FirmwareOtaError::ROLLBACK_CONFIRM_FAILED: return "ROLLBACK_CONFIRM_FAILED";
-    case FirmwareOtaError::INTERNAL_ERROR: return "INTERNAL_ERROR";
-  }
-  return "INTERNAL_ERROR";
+  return firmwareOtaErrorCodeName(error);
 }
 
 bool FirmwareOtaManager::parseBeginRequest(const String& rawJson, FirmwareOtaBeginRequest& out, FirmwareOtaError& error) {
@@ -699,9 +745,7 @@ long FirmwareOtaManager::readJsonLong(const String& rawJson, const char* key, lo
 
 FirmwareOtaError FirmwareOtaManager::parseAbortReason(const String& rawJson) {
   const String reason = readJsonString(rawJson, "reason");
-  if (reason == "BLE_DISCONNECTED") return FirmwareOtaError::BLE_DISCONNECTED;
-  if (reason == "USER_CANCEL" || reason.length() == 0) return FirmwareOtaError::USER_CANCEL;
-  return FirmwareOtaError::USER_CANCEL;
+  return FirmwareOtaAbortPolicy::reasonFromWire(reason.c_str());
 }
 
 FirmwareOtaTransferMode FirmwareOtaManager::parseTransferMode(const String& value, bool& supported) {

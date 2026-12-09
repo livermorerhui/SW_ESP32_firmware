@@ -5,7 +5,7 @@
 文档类型：合同
 适用范围：SW APP 通过 BLE 更新 SonicWave ESP32-S3 N16R8 固件
 Owner：SW_ESP3_Firmware OTA / SW Android 设备接入
-更新日期：2026-05-18
+更新日期：2026-12-09（ABORT 按状态的语义、APP_ABORT）
 真相源：本文件、`src/ota/FirmwareOtaManager.*`、`src/transport/ble/BleTransport.*`
 证据源：host-side evaluator tests、PlatformIO build、Android JVM tests、OTA capture 产物
 
@@ -112,9 +112,9 @@ Firmware OTA states:
 | `PREPARED` | Metadata accepted, inactive partition selected, OTA handle opened. |
 | `RECEIVING` | Firmware bytes are being written sequentially. |
 | `VERIFYING` | sha256 validation, `esp_ota_end`, and boot partition switch are running. |
-| `READY_TO_REBOOT` | Boot partition has been switched; reboot is allowed. |
+| `READY_TO_REBOOT` | Boot partition has been switched; reboot is allowed. An `ota_abort` or any failure in this state switches the boot partition back to the running image (see [ABORT semantics by state](#abort-semantics-by-state)). |
 | `REBOOTING` | ESP32 is rebooting. |
-| `FAILED` | OTA session failed and must be aborted/cleared before retry. |
+| `FAILED` | OTA session failed and must be aborted/cleared before retry. The running firmware stays the boot selection; the only exception is `BOOT_SWITCH_FAILED` with message `abort_restore_failed`. |
 
 Only firmware may advance the authoritative OTA state. Android may request state transitions but must not infer success without firmware confirmation.
 
@@ -171,6 +171,8 @@ Runtime short aliases:
 {"type":"ota_abort","reason":"USER_CANCEL"}
 ```
 
+`reason` values: `USER_CANCEL` (the user pressed cancel), `APP_ABORT` (the APP gave up after an APP-side failure), `BLE_DISCONNECTED`. A missing or unknown `reason` is reported as `APP_ABORT`. Firmware behaviour per state is defined in [ABORT semantics by state](#abort-semantics-by-state).
+
 ```json
 {"type":"ota_reboot"}
 ```
@@ -212,6 +214,35 @@ Control JSON should stay below 244 bytes on the negotiated control characteristi
 `ota_query` must include current transfer mode, supported transfer modes, window settings, `max_inflight_chunks`, `ack_policy`, `busy_policy`, `next_seq`, `received`, and `expected_offset` so Android can distinguish v1 fallback from v2 high-throughput mode. Short keys may be used for the runtime status path as long as Android accepts both aliases. v2 does not support byte-level resume; interrupted transfers are aborted and retried from the beginning.
 
 For v2 high-throughput mode, `ota_window_ack` is a credit confirmation, not only a UI progress event. Android may only advance the next window after the expected `next_seq` and `expected_offset` are acknowledged. If Android receives a local GATT busy / not accepted result, it must retry the same chunk and must not advance `seq` or `offset`.
+
+## ABORT semantics by state
+
+> 用户已定目标（2026-12-09）：重启前收到的 ABORT 一律保留当前版本。代码已证实：`src/ota/FirmwareOtaAbortPolicy.*`（纯判定）+ `FirmwareOtaManager::fail()/handleAbort()/handleBegin()`；主机测试 `tools/run_ota_abort_policy_unit_tests.py`、`tools/run_evaluator_unit_tests.py`。真机：待验证。
+
+OTA control frames are processed one at a time by the OTA task, so an `ota_abort` sent while the APP shows 「正在校验」 is handled only after `ota_end` has finished, normally in `READY_TO_REBOOT`, where the new image is already selected for the next boot. The same per-state effect applies to `ota_abort` and to every internal failure (BLE disconnect, invalid request, RX queue full):
+
+| State when ABORT / failure arrives | Firmware effect | Resulting state and code |
+| --- | --- | --- |
+| `IDLE` | Status only, nothing to undo. | Stays `IDLE`; replies `ota_status`. |
+| `PREPARED` / `RECEIVING` / `VERIFYING` | `esp_ota_abort` releases the write handle; the boot selection was never changed. | `FAILED` with the requested code. |
+| `READY_TO_REBOOT` | `esp_ota_set_boot_partition(esp_ota_get_running_partition())`, then reads `esp_ota_get_boot_partition()` back to verify it equals the running partition. | Restored: `FAILED` with the requested code (for example `USER_CANCEL`, `APP_ABORT`, `BLE_DISCONNECTED`). Not restored: `FAILED` with `BOOT_SWITCH_FAILED`, message `abort_restore_failed`. |
+| `REBOOTING` / `FAILED` | No side effect (FAILED was cleaned up when entered). | `FAILED` with the requested code. |
+
+Restore details:
+
+- Success log: `[OTA] event=boot_restore result=success trigger=<code> previous_state=READY_TO_REBOOT boot_restored=1 running=<label> boot=<label> reconfirm=<0|1>`; failure log has `boot_restored=0` and the ESP-IDF error. `ota_query` shows `boot` equal to `run` after a successful restore.
+- `esp_ota_set_boot_partition` writes a fresh `otadata` entry in state NEW. The running image was already accepted when it booted (`esp_ota_begin` refuses while it is `PENDING_VERIFY`), so after a successful restore the firmware calls `esp_ota_mark_app_valid_cancel_rollback()` to keep it VALID. Otherwise the next boot would rerun the first-boot self-check and, if that failed, roll back into the aborted image. If the running image were `PENDING_VERIFY`, it is not re-confirmed and keeps its own self-check.
+- A restore failure is never reported as a clean cancel: the device would boot the new image on the next power cycle. The APP must not show 「设备会保留当前版本」 for `BOOT_SWITCH_FAILED`.
+- Retry safety: `esp_ota_begin` erases the update partition. Before erasing, `ota_begin` checks whether the boot selection points at that partition (only possible after a failed restore) and restores it first; if that restore fails too, `ota_begin` is rejected with `BOOT_SWITCH_FAILED`, message `begin_boot_restore_failed`, and nothing is erased.
+
+APP rule (cross-repo): once `ota_end` has been sent, the APP no longer offers cancel. Firmware still handles an ABORT after END as above, because older APPs and APP-side failure paths can send it.
+
+Compatibility:
+
+- `APP_ABORT` is a new error code. iOS already sends `reason=APP_ABORT` for APP-side failures; older firmware reported it as `USER_CANCEL`. Android sends `USER_CANCEL` for both user cancel and failures; that stays `USER_CANCEL`, which only affects the label, not the effect.
+- A missing or unknown `reason` changed from `USER_CANCEL` to `APP_ABORT`. No current APP sends either.
+- `BLE_DISCONNECTED` after `READY_TO_REBOOT` (APP gone before `ota_reboot`) now also keeps the current version, instead of silently switching on the next power cycle.
+- APPs must add `APP_ABORT` to their error mapping; an unknown code falls back to the APP's generic failure text.
 
 ## Data Frames
 
@@ -268,9 +299,10 @@ All user-facing Android text must be Chinese first, with the code in parentheses
 | `OFFSET_MISMATCH` | Chunk offset is not expected. | 固件分片偏移错误（OFFSET_MISMATCH） |
 | `WRITE_FAILED` | `esp_ota_write` failed. | 写入固件失败（WRITE_FAILED） |
 | `VERIFY_FAILED` | `esp_ota_end` or sha256 validation failed. | 固件校验未通过（VERIFY_FAILED） |
-| `BOOT_SWITCH_FAILED` | `esp_ota_set_boot_partition` failed. | 设置启动分区失败（BOOT_SWITCH_FAILED） |
+| `BOOT_SWITCH_FAILED` | `esp_ota_set_boot_partition` failed. With message `abort_restore_failed` / `begin_boot_restore_failed`: the boot partition could not be switched back to the running image after an abort or failure in `READY_TO_REBOOT`; the next power cycle may boot the new image. | 设置启动分区失败（BOOT_SWITCH_FAILED） |
 | `BLE_DISCONNECTED` | BLE disconnected during OTA. | 蓝牙连接中断（BLE_DISCONNECTED） |
 | `USER_CANCEL` | User canceled OTA. | 用户已取消升级（USER_CANCEL） |
+| `APP_ABORT` | The APP aborted OTA after an APP-side failure (not a user cancel). | 升级已中止（APP_ABORT） |
 | `UNSUPPORTED_TRANSFER_MODE` | Requested transfer mode is not supported. | 升级模式不支持（UNSUPPORTED_TRANSFER_MODE） |
 | `GATT_BUSY` | Android local GATT write queue is busy. | 蓝牙写入繁忙（GATT_BUSY） |
 | `RX_QUEUE_FULL` | ESP32 OTA receive queue is full. | 设备接收队列已满（RX_QUEUE_FULL） |
@@ -304,7 +336,7 @@ Firmware must treat OTA as a dedicated safety mode:
 - Existing BLE transport remains responsible for business text commands.
 - System state machine remains owner of training/wave runtime state.
 - OTA precheck consumes system state snapshots but must not redefine training state.
-- OTA failure must abort the OTA handle and leave the current running firmware bootable.
+- OTA failure must abort the OTA handle and leave the current running firmware bootable and selected for the next boot; a failure after the boot switch restores the boot partition (see [ABORT semantics by state](#abort-semantics-by-state)).
 
 ## Version Confirmation
 
@@ -332,6 +364,8 @@ Minimum validation before release:
 | BLE disconnect mid-transfer | OTA aborts, old firmware remains bootable. |
 | Wrong board manifest | Rejects with `UNSUPPORTED_BOARD`. |
 | Wrong sha256 | Rejects with `VERIFY_FAILED`; boot partition is unchanged. |
+| ABORT after verification (`READY_TO_REBOOT`) | `FAILED` with the requested code; `ota_query` shows `boot` = `run`; after a power cycle the old firmware identity is reported. |
+| Disconnect after verification, before `ota_reboot` | `FAILED` / `BLE_DISCONNECTED`; boot partition restored; old firmware after power cycle. |
 | Oversized image | Rejects with `IMAGE_TOO_LARGE`. |
 | APP process restart during OTA | Device reports recoverable/failed OTA state via `ota_query`. |
 

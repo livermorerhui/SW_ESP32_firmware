@@ -147,6 +147,8 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 ### ⑨ OTA 与设备身份区
 `ota/FirmwareOtaManager`、`ota/FirmwareRollbackConfirmation`、`core/FirmwareDeviceIdentityProvider`、`core/FirmwareSecurityVersionProvider`、`config/FirmwareIdentity.h`。
 
+其中 `ota/FirmwareOtaTypes`（OTA 状态与错误码名称）和 `ota/FirmwareOtaAbortPolicy`（各状态收到 ABORT / 失败时的处理，READY_TO_REBOOT 恢复启动分区）是不依赖 ESP-IDF 的纯判定层，由 `FirmwareOtaManager` 执行；主机测试 `python3 tools/run_ota_abort_policy_unit_tests.py`，带桩整链测试在 `python3 tools/run_evaluator_unit_tests.py`。
+
 ### ⑩ 诊断与日志区
 `core/FirmwareDiagnostics*`（任务 `DiagnosticLog`）、`core/FirmwareLogPolicy`、`core/HumanReadableLog`、`core/VerboseSerial`、`core/LogMarkers`。
 
