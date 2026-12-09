@@ -7,13 +7,15 @@
 #include "LaserStatePort.h"
 #include "RuntimeProtectionPolicy.h"
 #include "SafetyActionContractEvaluator.h"
+#include "StateMachineLock.h"
 #include "config/GlobalConfig.h"
 
+// Thread safety: every public method takes lock_ (recursive). BleCtrl and
+// LaserTask may call any of them concurrently.
 class SystemStateMachine : public PlatformSnapshotOwner, public LaserStatePort {
 public:
   void begin(EventBus* eb, WaveControl* waveControl);
   void attachMeasurementFacts(const MeasurementFacts* measurementFacts);
-  static const SystemStateMachine* activeInstance();
 
   TopState state() const override;
   bool isFaultLocked() const;
@@ -137,5 +139,6 @@ private:
   VerificationStopSource last_stop_source = VerificationStopSource::NONE;
   SafetySignalKind last_stop_safety_effect = SafetySignalKind::NONE;
 
-  static SystemStateMachine* active_instance;
+  // Every public method holds this lock; see StateMachineLock.h.
+  mutable StateMachineLock lock_;
 };

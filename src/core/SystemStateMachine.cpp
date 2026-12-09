@@ -47,10 +47,9 @@ FaultOrigin faultOrigin(FaultCode code) {
 
 }  // namespace
 
-SystemStateMachine* SystemStateMachine::active_instance = nullptr;
-
 void SystemStateMachine::begin(EventBus* eb, WaveControl* waveControl) {
-  active_instance = this;
+  lock_.create();
+  const StateMachineLock::Guard guard(lock_);
   bus = eb;
   wave = waveControl;
   measurement = nullptr;
@@ -85,34 +84,37 @@ void SystemStateMachine::begin(EventBus* eb, WaveControl* waveControl) {
 
 void SystemStateMachine::attachMeasurementFacts(
     const MeasurementFacts* measurementFacts) {
+  const StateMachineLock::Guard guard(lock_);
   measurement = measurementFacts;
 }
 
-const SystemStateMachine* SystemStateMachine::activeInstance() {
-  return active_instance;
-}
-
 TopState SystemStateMachine::state() const {
+  const StateMachineLock::Guard guard(lock_);
   return st;
 }
 
 bool SystemStateMachine::isFaultLocked() const {
+  const StateMachineLock::Guard guard(lock_);
   return blocking_fault_code != FaultCode::NONE;
 }
 
 FaultCode SystemStateMachine::activeFault() const {
+  const StateMachineLock::Guard guard(lock_);
   return visibleReasonCode();
 }
 
 bool SystemStateMachine::runtimeReady() const {
+  const StateMachineLock::Guard guard(lock_);
   return effectiveRuntimeReady();
 }
 
 FaultCode SystemStateMachine::currentReasonCode() const {
+  const StateMachineLock::Guard guard(lock_);
   return snapshot_reason_code;
 }
 
 SafetySignalKind SystemStateMachine::currentSafetyEffect() const {
+  const StateMachineLock::Guard guard(lock_);
   return snapshot_safety_effect;
 }
 
@@ -142,10 +144,12 @@ DegradedStartPolicyDecision SystemStateMachine::degradedStartPolicyDecision() co
 }
 
 bool SystemStateMachine::degradedStartAvailable() const {
+  const StateMachineLock::Guard guard(lock_);
   return degradedStartPolicyDecision().degradedStartAvailable;
 }
 
 bool SystemStateMachine::degradedStartAuthorized() const {
+  const StateMachineLock::Guard guard(lock_);
   return degraded_start_authorized;
 }
 
@@ -199,6 +203,7 @@ bool SystemStateMachine::effectiveProtectionDegraded() const {
 }
 
 PlatformSnapshot SystemStateMachine::snapshot() const {
+  const StateMachineLock::Guard guard(lock_);
   PlatformSnapshot out{};
   out.topState = st;
   out.userPresent = measurement ? measurement->isUserPresent() : false;
@@ -228,14 +233,17 @@ PlatformSnapshot SystemStateMachine::snapshot() const {
 }
 
 bool SystemStateMachine::fallStopEnabled() const {
+  const StateMachineLock::Guard guard(lock_);
   return fall_stop_enabled;
 }
 
 const char* SystemStateMachine::fallStopModeName() const {
+  const StateMachineLock::Guard guard(lock_);
   return fall_stop_enabled ? "ENABLED_STOP" : "DETECT_ONLY";
 }
 
 void SystemStateMachine::setLeaveStopEnabled(bool enabled) {
+  const StateMachineLock::Guard guard(lock_);
   if (leave_stop_enabled == enabled) return;
 
   leave_stop_enabled = enabled;
@@ -247,34 +255,42 @@ void SystemStateMachine::setLeaveStopEnabled(bool enabled) {
 }
 
 bool SystemStateMachine::leaveStopEnabled() const {
+  const StateMachineLock::Guard guard(lock_);
   return leave_stop_enabled;
 }
 
 const char* SystemStateMachine::leaveStopModeName() const {
+  const StateMachineLock::Guard guard(lock_);
   return leave_stop_enabled ? "ENABLED_PAUSE" : "WARNING_ONLY";
 }
 
 bool SystemStateMachine::motionSamplingModeEnabled() const {
+  const StateMachineLock::Guard guard(lock_);
   return motion_sampling_mode_enabled;
 }
 
 bool SystemStateMachine::startReady() const {
+  const StateMachineLock::Guard guard(lock_);
   return effectiveStartReady();
 }
 
 bool SystemStateMachine::leaveDetectionEnabled() const {
+  const StateMachineLock::Guard guard(lock_);
   return decideUserLeftAction().eligible;
 }
 
 const char* SystemStateMachine::lastStopReasonText() const {
+  const StateMachineLock::Guard guard(lock_);
   return last_stop_reason_text ? last_stop_reason_text : "NONE";
 }
 
 const char* SystemStateMachine::lastStopSourceText() const {
+  const StateMachineLock::Guard guard(lock_);
   return verificationStopSourceName(last_stop_source);
 }
 
 SafetySignalKind SystemStateMachine::lastStopSafetyEffect() const {
+  const StateMachineLock::Guard guard(lock_);
   return last_stop_safety_effect;
 }
 
@@ -677,10 +693,12 @@ void SystemStateMachine::syncReadyState() {
 }
 
 void SystemStateMachine::onUserOn() {
+  const StateMachineLock::Guard guard(lock_);
   setRuntimeReady(true);
 }
 
 void SystemStateMachine::onUserOff() {
+  const StateMachineLock::Guard guard(lock_);
   runtime_ready = false;
   const UserLeftProtectionDecision decision = decideUserLeftAction();
 
@@ -734,6 +752,7 @@ void SystemStateMachine::onUserOff() {
 }
 
 void SystemStateMachine::onBleConnected() {
+  const StateMachineLock::Guard guard(lock_);
   clearWarningFault(FaultCode::BLE_DISCONNECTED, "ble_connected");
   clearRecoverablePause(FaultCode::BLE_DISCONNECTED, "ble_connected");
   if (sensor_state_known && !sensor_healthy) {
@@ -742,6 +761,7 @@ void SystemStateMachine::onBleConnected() {
 }
 
 void SystemStateMachine::onBleDisconnected() {
+  const StateMachineLock::Guard guard(lock_);
   degraded_start_authorized = false;
   switch (SAFETY_POLICY_BLE_DISCONNECT_WAVE_POLICY) {
     case BleDisconnectWavePolicy::BLOCKING_FAULT:
@@ -759,10 +779,12 @@ void SystemStateMachine::onBleDisconnected() {
 }
 
 void SystemStateMachine::onFallSuspected() {
+  const StateMachineLock::Guard guard(lock_);
   applyFallSuspectedAction(decideFallSuspectedAction());
 }
 
 void SystemStateMachine::setFallStopEnabled(bool enabled) {
+  const StateMachineLock::Guard guard(lock_);
   if (fall_stop_enabled == enabled) return;
 
   fall_stop_enabled = enabled;
@@ -774,12 +796,14 @@ void SystemStateMachine::setFallStopEnabled(bool enabled) {
 }
 
 FallStopActionDecision SystemStateMachine::decideFallSuspectedAction() const {
+  const StateMachineLock::Guard guard(lock_);
   return SafetyActionContractEvaluator::decideFallSuspected(
       fall_stop_enabled,
       SAFETY_POLICY_FALL_ABNORMAL_STOP);
 }
 
 void SystemStateMachine::applyFallSuspectedAction(const FallStopActionDecision& decision) {
+  const StateMachineLock::Guard guard(lock_);
   if (!decision.stopCandidateDetected) return;
 
   if (decision.stopSuppressedBySwitch) {
@@ -804,6 +828,7 @@ void SystemStateMachine::applyFallSuspectedAction(const FallStopActionDecision& 
 }
 
 void SystemStateMachine::setMotionSamplingMode(bool enabled) {
+  const StateMachineLock::Guard guard(lock_);
   if (motion_sampling_mode_enabled == enabled) return;
 
   motion_sampling_mode_enabled = enabled;
@@ -812,6 +837,7 @@ void SystemStateMachine::setMotionSamplingMode(bool enabled) {
 }
 
 void SystemStateMachine::setDegradedStartAuthorized(bool enabled) {
+  const StateMachineLock::Guard guard(lock_);
   const bool available = degradedStartAvailable();
   const bool nextAuthorized = enabled && available;
   if (degraded_start_authorized == nextAuthorized) return;
@@ -828,10 +854,12 @@ void SystemStateMachine::setDegradedStartAuthorized(bool enabled) {
 }
 
 void SystemStateMachine::onSensorErr() {
+  const StateMachineLock::Guard guard(lock_);
   setSensorHealthy(false);
 }
 
 void SystemStateMachine::setRuntimeReady(bool ready) {
+  const StateMachineLock::Guard guard(lock_);
   const bool changed = (runtime_ready != ready);
   runtime_ready = ready;
 
@@ -860,6 +888,7 @@ void SystemStateMachine::setRuntimeReady(bool ready) {
 }
 
 void SystemStateMachine::setStartReadiness(bool ready, float stableWeightKg) {
+  const StateMachineLock::Guard guard(lock_);
   const float nextStableWeightKg = ready ? stableWeightKg : 0.0f;
   start_ready = ready;
   start_ready_stable_weight_kg = nextStableWeightKg;
@@ -899,6 +928,7 @@ void SystemStateMachine::setStartReadiness(bool ready, float stableWeightKg) {
 }
 
 void SystemStateMachine::setSensorHealthy(bool healthy) {
+  const StateMachineLock::Guard guard(lock_);
   if (!laserConfiguredInstalled()) {
     sensor_state_known = false;
     sensor_healthy = false;
@@ -952,6 +982,7 @@ void SystemStateMachine::setSensorHealthy(bool healthy) {
 }
 
 bool SystemStateMachine::requestStart(FaultCode& reason) {
+  const StateMachineLock::Guard guard(lock_);
   uint32_t now = millis();
   if (blocking_fault_code != FaultCode::NONE) {
     maybeClearBlockingFault(now);
@@ -1086,6 +1117,7 @@ bool SystemStateMachine::requestStart(FaultCode& reason) {
 }
 
 void SystemStateMachine::stopForConfigurationFault() {
+  const StateMachineLock::Guard guard(lock_);
   // Keep the existing EVT:STOP field set and numeric code. The textual reason
   // distinguishes this device-initiated maintenance stop from MANUAL_STOP;
   // no fall/leave safety event is fabricated.
@@ -1095,6 +1127,7 @@ void SystemStateMachine::stopForConfigurationFault() {
 }
 
 void SystemStateMachine::requestStop() {
+  const StateMachineLock::Guard guard(lock_);
   const bool wasRunning = (st == TopState::RUNNING);
   SW_VERBOSE_SERIAL_PRINTF(
       "%s [FSM] STOP REQUEST state=%s baseline_ready=%d stable_weight_kg=%.2f runtime_ready=%d active_block=%s active_visible=%s\n",
@@ -1152,6 +1185,7 @@ void SystemStateMachine::requestStop() {
 }
 
 void SystemStateMachine::onWeightSample(float w) {
+  const StateMachineLock::Guard guard(lock_);
   (void)w;
   maybeClearBlockingFault(millis());
 }

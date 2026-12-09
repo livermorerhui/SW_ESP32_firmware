@@ -1,16 +1,18 @@
 // Concurrency tests for SystemStateMachine (firmware_architecture.md §6.3).
 //
 // On the device, LaserTask (priority 2) and BleCtrl (priority 3) both call the
-// state machine on core 1 with no lock. BleCtrl can therefore run a whole
-// state-machine call in the middle of a LaserTask call.
+// state machine on core 1. BleCtrl can preempt LaserTask at any point.
 //
 // Part 1 - interleaving (default build): a LaserTask-side call is started and,
 // at the n-th point where the state machine calls a collaborator (measurement
-// facts, wave output, event sink, readable log), a BleCtrl-side call runs to
-// completion before the LaserTask call continues. Every n is tried. The result
-// must equal one of the two serial orders (LaserTask first, or BleCtrl first);
-// otherwise the interleaving produced a state no serial run can, and the case
-// is reported. Preemption between two plain statements is not modelled.
+// facts, wave output, event sink, readable log), BleCtrl wakes up. If the
+// state-machine lock is free it runs its call to completion right there; if
+// the lock is held (the host FreeRTOS stub reports this) it blocks and runs as
+// soon as the lock is released, as a higher-priority FreeRTOS task would.
+// Every n is tried. The result must equal one of the two serial orders
+// (LaserTask first, or BleCtrl first); otherwise the interleaving produced a
+// state no serial run can, and the case is reported. Preemption between two
+// plain statements is not modelled.
 //
 // Part 2 - stress (built with -fsanitize=thread, run with --stress): two real
 // threads call the state machine the way the two tasks do. ThreadSanitizer
@@ -106,15 +108,26 @@ void runScenario(const Scenario& s) {
     int countdown = n;
     bool armed = true;
     bool fired = false;
+    bool blocked = false;
     bool result = false;
     g_callout = [&] {
       if (!armed || --countdown != 0) return;
       armed = false;  // the preempting call itself is not interrupted
       fired = true;
+      if (g_fakeMutexDepth > 0) {
+        blocked = true;  // BleCtrl waits for the state-machine lock
+        return;
+      }
+      result = s.ble(f);
+    };
+    g_onFakeMutexReleased = [&] {
+      if (!blocked) return;
+      blocked = false;
       result = s.ble(f);
     };
     s.laser(f);
     g_callout = nullptr;
+    g_onFakeMutexReleased = nullptr;
     if (!fired) continue;
     ++g_points;
     const Outcome got = snapshotOf(f, result);

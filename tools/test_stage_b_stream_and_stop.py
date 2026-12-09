@@ -271,8 +271,12 @@ struct StopEvent {
   std::string reason;
   VerificationStopSource source;
 };
+struct StateMachineLock {
+  struct Guard { explicit Guard(StateMachineLock&) {} };
+};
 class SystemStateMachine {
 public:
+  mutable StateMachineLock lock_;
   TopState st = TopState::IDLE;
   FaultCode blocking_fault_code = FaultCode::NONE;
   FaultCode pause_reason_code = FaultCode::NONE;
