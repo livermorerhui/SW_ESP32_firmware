@@ -177,7 +177,8 @@ struct SerialStub {
   void println(const String&) {}
 };
 
-static SerialStub Serial;
+// inline (C++17), not static: gcc -Werror rejects an unused static object.
+inline SerialStub Serial;
 
 inline void delay(unsigned long) {}
 
@@ -185,7 +186,7 @@ struct EspStub {
   void restart() {}
 };
 
-static EspStub ESP;
+inline EspStub ESP;
 """
 
 

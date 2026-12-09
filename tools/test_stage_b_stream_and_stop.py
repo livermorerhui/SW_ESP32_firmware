@@ -383,6 +383,7 @@ int main() {
 CAL_RESET_HARNESS = r'''
 #include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <string>
 
