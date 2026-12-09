@@ -150,6 +150,7 @@ void LaserModule::startTask() {
 
 bool LaserModule::setParams(float zero, float factor, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held()) {
     reason = "CONFIG_ERROR";
     return false;
@@ -176,8 +177,7 @@ bool LaserModule::setParams(float zero, float factor, String& reason) {
   rhythmStateJudge.reset("scale_cal_reset");
   clearStableContractBridge("scale_cal");
   if (statePort) {
-    logStartReadyWriteback(millis(), "scale_cal", statePort->state(), false, 0.0f, "scale_cal");
-    statePort->setStartReadiness(false, 0.0f);
+    writeStartReadiness(millis(), "scale_cal", statePort->state(), false, 0.0f, "scale_cal");
   }
   needSendParams = true;
   return true;
@@ -268,6 +268,62 @@ void LaserModule::getDeviceConfig(DeviceConfigSnapshot& out) const {
   out = deviceConfig;
 }
 
+void LaserModule::attachFactsMailbox(MeasurementFactsMailbox* mailbox) {
+  factsMailbox = mailbox;
+  publishMeasurementFacts();
+}
+
+MeasurementFactsSnapshot LaserModule::captureMeasurementFacts() const {
+  MeasurementFactsSnapshot facts{};
+  facts.userPresent = isUserPresent();
+  facts.baselineReady = baselineReady();
+  facts.stableWeightKg = stableWeightKg();
+  facts.platformModel = platformModel();
+  facts.laserInstalled = laserInstalled();
+  facts.laserProfileConfigured = laserProfileConfigured();
+  // Same conditions as laserAvailable() minus the age check, which the
+  // mailbox evaluates at read time with the same limit.
+  facts.laserAvailableIgnoringAge = configOperational() && deviceConfig.laserInstalled &&
+      lastMeasurementValid &&
+      measurementHealthMachine.state() == MeasurementHealthState::READY &&
+      currentSampleValid &&
+      currentSampleProfile == deviceConfig.sensorProfile &&
+      currentSampleReaderEpoch == measurementReader.readerEpoch() &&
+      currentSampleAtMs != 0;
+  facts.sampleAtMs = currentSampleAtMs;
+  facts.sampleFreshnessLimitMs = sampleFreshnessLimitMs(deviceConfig.sensorProfile);
+  facts.measurementHealth = measurementHealth();
+  facts.measurementFaultConfirmed = measurementFaultConfirmed();
+  facts.measurementStartupResolved = measurementStartupResolved();
+  facts.configurationValid = configurationValid();
+  facts.startConfigurationComplete = startConfigurationComplete();
+  facts.protectedStartPolicyAvailable = protectedStartPolicyAvailable();
+  return facts;
+}
+
+void LaserModule::publishMeasurementFacts() {
+  if (factsMailbox) factsMailbox->publish(captureMeasurementFacts());
+}
+
+LaserStatePort* LaserModule::syncedStatePort() {
+  publishMeasurementFacts();
+  return statePort;
+}
+
+void LaserModule::writeStartReadiness(
+    uint32_t now,
+    const char* logSource,
+    TopState topState,
+    bool ready,
+    float stableWeightKgValue,
+    const char* bridge) {
+  if (!statePort) return;
+  if (logSource) {
+    logStartReadyWriteback(now, logSource, topState, ready, stableWeightKgValue, bridge);
+  }
+  syncedStatePort()->setStartReadiness(ready, stableWeightKgValue);
+}
+
 bool LaserModule::configOperational() const {
   if (!profileTransitionMutex || configTransitionActive ||
       !configIdentityValid() || configStatus == DeviceConfigStoreStatus::LEGACY_RESERVED ||
@@ -322,6 +378,7 @@ bool LaserModule::protectedStartPolicyAvailable() const {
 
 bool LaserModule::getProfileConfig(DeviceConfigSnapshot& out, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held()) {
     reason = "CONFIG_ERROR";
     return false;
@@ -373,6 +430,7 @@ const char* LaserModule::activeConfigNamespace() const {
 
 bool LaserModule::getModelRecords(ModelRecordsSnapshot& out, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !productStore.records(out)) {
     reason = "READ_FAILED";
     return false;
@@ -398,6 +456,7 @@ bool LaserModule::applyStoredConfigTransition(
     PlatformModel target, SensorProfileId profile, bool profileCommand,
     const char* source, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !statePort || !waveObservation) {
     reason = "CONFIG_ERROR";
     return false;
@@ -480,6 +539,7 @@ bool LaserModule::adoptDeviceConfig(const DeviceConfigLoadResult& loaded, const 
 
 bool LaserModule::readCalibrationModel(CalibrationModel& out, bool& ready, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   ready = false;
   out = CalibrationModel{};
   if (!lock.held() || !configIdentityValid()) { reason = "CONFIG_ERROR"; return false; }
@@ -522,6 +582,7 @@ bool LaserModule::getEmptyDistance(EmptyDistanceRecord& out) const {
 bool LaserModule::getProfileEmptyDistance(
     ProfileEmptyDistanceRecord& out, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !deviceConfig.schema1Managed) {
     reason = "UNSUPPORTED";
     return false;
@@ -585,6 +646,7 @@ bool LaserModule::setEmptyDistanceFromCurrent(
 bool LaserModule::setEmptyDistanceFromCurrent(
     ProfileEmptyDistanceRecord& out, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held()) {
     reason = "CONFIG_ERROR";
     return false;
@@ -639,8 +701,8 @@ bool LaserModule::setEmptyDistanceFromCurrent(
   rhythmStateJudge.reset("empty_set_current");
   clearStableContractBridge("empty_set_current");
   if (statePort) {
-    statePort->setRuntimeReady(false);
-    statePort->setStartReadiness(false, 0.0f);
+    syncedStatePort()->setRuntimeReady(false);
+    writeStartReadiness(millis(), nullptr, TopState::IDLE, false, 0.0f, nullptr);
   }
   SW_VERBOSE_SERIAL_PRINTF(
       "[EMPTY_DISTANCE] action=set_current result=ok distance_mm=%.2f tolerance_mm=%.2f profile=%s generation=%lu empty_revision=%lu sample_seq=%lu sample_age_ms=%lu\n",
@@ -661,6 +723,7 @@ bool LaserModule::setEmptyDistance(float, String& reason) {
 
 bool LaserModule::clearEmptyDistance(String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !configIdentityValid()) { reason = "CONFIG_ERROR"; return false; }
   if (configurationMutationBlocked(reason)) return false;
   if (!laserProfileConfigured()) { reason = "UNSUPPORTED_PROFILE"; return false; }
@@ -684,6 +747,7 @@ bool LaserModule::clearEmptyDistance(String& reason) {
 
 bool LaserModule::clearWeightModel(String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held()) {
     reason = "CONFIG_ERROR";
     return false;
@@ -720,8 +784,8 @@ bool LaserModule::clearWeightModel(String& reason) {
   rhythmStateJudge.reset("weight_model_clear");
   clearStableContractBridge("weight_model_clear");
   if (statePort) {
-    statePort->setRuntimeReady(false);
-    statePort->setStartReadiness(false, 0.0f);
+    syncedStatePort()->setRuntimeReady(false);
+    writeStartReadiness(millis(), nullptr, TopState::IDLE, false, 0.0f, nullptr);
   }
   // CAL:ZERO/SCALE:ZERO used to publish EVT:PARAM after the asynchronous
   // reset. Keep that existing consumer update, but only after NVS confirms
@@ -741,6 +805,7 @@ bool LaserModule::clearCalibrationParameters(String& reason) {
 
 bool LaserModule::setCalibrationModel(const CalibrationModel& model, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !configOperational()) {
     reason = "CONFIG_ERROR";
     return false;
@@ -756,8 +821,7 @@ bool LaserModule::setCalibrationModel(const CalibrationModel& model, String& rea
   rhythmStateJudge.reset("cal_model_reset");
   clearStableContractBridge("cal_model");
   if (statePort) {
-    logStartReadyWriteback(millis(), "cal_model", statePort->state(), false, 0.0f, "cal_model");
-    statePort->setStartReadiness(false, 0.0f);
+    writeStartReadiness(millis(), "cal_model", statePort->state(), false, 0.0f, "cal_model");
   }
   needSendParams = true;
   return true;
@@ -765,6 +829,7 @@ bool LaserModule::setCalibrationModel(const CalibrationModel& model, String& rea
 
 bool LaserModule::captureCalibrationPoint(float referenceWeightKg, CalibrationCapture& out, String& reason) {
   ScopedSemaphore lock(profileTransitionMutex);
+  const FactsPublishOnExit publishFactsOnExit(*this);
   if (!lock.held() || !configOperational()) {
     reason = "CONFIG_ERROR";
     return false;
@@ -938,15 +1003,15 @@ void LaserModule::logMeasurementHealthChange(
 void LaserModule::syncSensorHealthToStateMachine() {
   if (!statePort) return;
   if (!deviceConfig.laserInstalled) {
-    statePort->setSensorHealthy(false);
+    syncedStatePort()->setSensorHealthy(false);
     return;
   }
   if (measurementHealthMachine.state() == MeasurementHealthState::READY) {
-    statePort->setSensorHealthy(true);
+    syncedStatePort()->setSensorHealthy(true);
     return;
   }
   if (measurementHealthMachine.state() == MeasurementHealthState::FAULT) {
-    statePort->setSensorHealthy(false);
+    syncedStatePort()->setSensorHealthy(false);
   }
 }
 
@@ -1125,15 +1190,14 @@ void LaserModule::applyDeviceConfigRuntimeEffects(const char* source) {
 
   if (!statePort) return;
 
-  statePort->setRuntimeReady(false);
-  logStartReadyWriteback(
+  syncedStatePort()->setRuntimeReady(false);
+  writeStartReadiness(
       millis(),
       source ? source : "device_config",
       statePort->state(),
       false,
       0.0f,
       source ? source : "device_config");
-  statePort->setStartReadiness(false, 0.0f);
   syncSensorHealthToStateMachine();
 }
 
@@ -1142,7 +1206,7 @@ void LaserModule::stopWaveForConfigurationFault(const char* source) {
   SW_VERBOSE_SERIAL_PRINTF(
       "[DEVICE] CONFIG_FAULT source=%s action=stop_for_config_fault reason=CONFIG_ERROR\n",
       source ? source : "unknown");
-  statePort->stopForConfigurationFault();
+  syncedStatePort()->stopForConfigurationFault();
 }
 
 void LaserModule::invalidateEmptyReferenceAfterStorageFailure(
@@ -2087,14 +2151,13 @@ void LaserModule::handleInvalidMeasurement(const char* reason) {
     stableContract.startReadyWeightKg = 0.0f;
     stableContract.startReadyBridge = "measurement_invalid";
     if (statePort) {
-      logStartReadyWriteback(
+      writeStartReadiness(
           millis(),
           "measurement_invalid",
           currentTopState,
           false,
           0.0f,
           stableContract.startReadyBridge);
-      statePort->setStartReadiness(false, 0.0f);
     }
   }
 
@@ -2112,15 +2175,14 @@ void LaserModule::handleInvalidMeasurement(const char* reason) {
       releaseOccupiedCycle(reason, millis());
     }
     if (statePort) {
-      statePort->setRuntimeReady(false);
-      logStartReadyWriteback(
+      syncedStatePort()->setRuntimeReady(false);
+      writeStartReadiness(
           millis(),
           "user_not_present_invalid",
           currentTopState,
           false,
           0.0f,
           "user_not_present");
-      statePort->setStartReadiness(false, 0.0f);
     }
   }
 }
@@ -2329,12 +2391,12 @@ void LaserModule::logFallStopSuppressed(
 void LaserModule::handleFallStopCandidate(const RhythmStateUpdateResult& rhythmResult) {
   if (!rhythmResult.shouldStopByDanger || !statePort) return;
 
-  FallStopActionDecision actionDecision = statePort->decideFallSuspectedAction();
+  FallStopActionDecision actionDecision = syncedStatePort()->decideFallSuspectedAction();
   actionDecision.verificationStopSource = VerificationStopSource::BASELINE_MAIN_LOGIC;
   if (actionDecision.stopSuppressedBySwitch) {
     logFallStopSuppressed(rhythmResult, actionDecision);
   }
-  statePort->applyFallSuspectedAction(actionDecision);
+  syncedStatePort()->applyFallSuspectedAction(actionDecision);
 }
 
 void LaserModule::taskLoop() {
@@ -2363,6 +2425,9 @@ void LaserModule::taskLoop() {
     // state/stream work finish before the profile SET may be ACKed.
     ScopedSemaphore iterationLock(profileTransitionMutex);
     if (!iterationLock.held()) continue;
+    // Every exit from this iteration (continue or end) publishes the facts
+    // while the iteration still holds the configuration lock.
+    const FactsPublishOnExit publishFactsOnExit(*this);
     const uint32_t activeReaderEpoch = measurementReader.readerEpoch();
     if (loopReaderEpoch != activeReaderEpoch) {
       loopReaderEpoch = activeReaderEpoch;
@@ -2651,14 +2716,14 @@ void LaserModule::taskLoop() {
     }
     if (presenceChanged && !stableContract.userPresent) {
 #if !DIAG_DISABLE_LASER_SAFETY
-      if (statePort) statePort->onUserOff();
+      if (statePort) syncedStatePort()->onUserOff();
 #endif
     }
-    if (statePort) statePort->setRuntimeReady(stableContract.userPresent);
+    if (statePort) syncedStatePort()->setRuntimeReady(stableContract.userPresent);
     if (weightValid) observeRuntimeZero(dist, weight, now);
 
     // ===== Fault clear feed (Gemini rule) =====
-    if (statePort && weightValid) statePort->onWeightSample(weight);
+    if (statePort && weightValid) syncedStatePort()->onWeightSample(weight);
 
     const uint32_t stateEvalIntervalMs =
         shouldUseFastStableBuildReadInterval()
@@ -2720,16 +2785,13 @@ void LaserModule::taskLoop() {
     if (statePort) {
       // baseline_ready 才是正式 start/leave gate；
       // runtime_ready 仍仅表示人在平台上，不再单独承担“可开始”语义。
-      logStartReadyWriteback(
+      writeStartReadiness(
           now,
           "loop_contract_writeback",
           statePort->state(),
           stableContract.startReady,
           stableContract.startReadyWeightKg,
           stableContract.startReadyBridge);
-      statePort->setStartReadiness(
-          stableContract.startReady,
-          stableContract.startReadyWeightKg);
     }
     logRhythmStateUpdate(rhythmResult);
     publishBaselineMainVerification(now, rhythmResult);
@@ -2752,14 +2814,13 @@ void LaserModule::taskLoop() {
       rhythmStateJudge.reset("user_left_platform_confirmed");
       clearStableContractBridge("user_left_platform_confirmed");
       if (statePort) {
-        logStartReadyWriteback(
+        writeStartReadiness(
             now,
             "user_left_platform_confirmed",
             currentTopState,
             false,
             0.0f,
             "user_left_platform_confirmed");
-        statePort->setStartReadiness(false, 0.0f);
       }
     } else if (!stableContract.userPresent &&
                currentTopState != TopState::RUNNING &&

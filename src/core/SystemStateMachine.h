@@ -16,6 +16,10 @@ class SystemStateMachine : public PlatformSnapshotOwner, public LaserStatePort {
 public:
   void begin(EventBus* eb, WaveControl* waveControl);
   void attachMeasurementFacts(const MeasurementFacts* measurementFacts);
+  // The lock that serialises every public method. Exposed only so
+  // MeasurementFactsMailbox::publish() can exclude a running state machine
+  // method; see StateMachineLock.h for the lock order.
+  StateMachineLock& entryLock() { return lock_; }
 
   TopState state() const override;
   bool isFaultLocked() const;

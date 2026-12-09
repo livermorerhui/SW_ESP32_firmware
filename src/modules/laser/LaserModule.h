@@ -4,7 +4,7 @@
 #include "config/LaserPhase2Config.h"
 #include "core/DeviceConfig.h"
 #include "core/DeviceConfigPorts.h"
-#include "core/MeasurementFacts.h"
+#include "core/MeasurementFactsMailbox.h"
 #include "core/LaserStatePort.h"
 #include "core/EventBus.h"
 #include "core/ProtocolSupport.h"
@@ -44,26 +44,31 @@ struct CalibrationCapture {
   bool validFlag = false;
 };
 
-class LaserModule : public IDeviceConfigOwner, public MeasurementFacts {
+class LaserModule : public IDeviceConfigOwner {
 public:
   void begin(EventBus* eb, LaserStatePort* statePort, WaveObservation* waveObservation);
   void startTask();
+  // The state machine reads measurement facts only through this mailbox.
+  // LaserModule publishes a coherent snapshot at the end of every LaserTask
+  // iteration, before every call into the state machine, and at the end of
+  // every method that holds the configuration lock.
+  void attachFactsMailbox(MeasurementFactsMailbox* mailbox);
 
   // Command hooks（由统一命令处理器调用）
   bool setParams(float zero, float factor, String& reason);
   void getParams(float &zero, float &factor) const;
   float getWeightKg() const;
-  bool isUserPresent() const override;
-  bool baselineReady() const override;
-  float stableWeightKg() const override;
-  PlatformModel platformModel() const override;
-  bool laserInstalled() const override;
-  bool laserProfileConfigured() const override;
-  bool laserAvailable() const override;
-  MeasurementHealthState measurementHealth() const override;
-  bool measurementFaultConfirmed() const override;
-  bool measurementStartupResolved() const override;
-  bool configurationValid() const override;
+  bool isUserPresent() const;
+  bool baselineReady() const;
+  float stableWeightKg() const;
+  PlatformModel platformModel() const;
+  bool laserInstalled() const;
+  bool laserProfileConfigured() const;
+  bool laserAvailable() const;
+  MeasurementHealthState measurementHealth() const;
+  bool measurementFaultConfirmed() const;
+  bool measurementStartupResolved() const;
+  bool configurationValid() const;
   bool protectionDegraded() const;
   void getDeviceConfig(DeviceConfigSnapshot& out) const;
   bool getProfileConfig(DeviceConfigSnapshot& out, String& reason) override;
@@ -80,8 +85,8 @@ public:
   bool setPlatformModel(PlatformModel target, String& reason) override;
   bool configOperational() const;
   bool configIdentityValid() const;
-  bool startConfigurationComplete() const override;
-  bool protectedStartPolicyAvailable() const override;
+  bool startConfigurationComplete() const;
+  bool protectedStartPolicyAvailable() const;
   bool readCalibrationModel(CalibrationModel& out, bool& ready, String& reason);
   bool setCalibrationModel(const CalibrationModel& model, String& reason);
   bool getEmptyDistance(EmptyDistanceRecord& out) const;
@@ -184,6 +189,31 @@ private:
       uint32_t now,
       const char* reason,
       const StableContractState& before) const;
+  MeasurementFactsSnapshot captureMeasurementFacts() const;
+  void publishMeasurementFacts();
+  // Publishes the current facts, then returns statePort, so the state machine
+  // sees exactly the values this task is acting on. Callers check statePort.
+  LaserStatePort* syncedStatePort();
+  // The single writer of start readiness into the state machine. logSource
+  // nullptr skips the [START_READY] writeback log (and topState/bridge).
+  void writeStartReadiness(
+      uint32_t now,
+      const char* logSource,
+      TopState topState,
+      bool ready,
+      float stableWeightKg,
+      const char* bridge);
+  // Publishes facts when a configuration-locked scope ends. Declare it right
+  // after the ScopedSemaphore so it runs while the lock is still held.
+  class FactsPublishOnExit {
+  public:
+    explicit FactsPublishOnExit(LaserModule& owner) : owner_(owner) {}
+    ~FactsPublishOnExit() { owner_.publishMeasurementFacts(); }
+    FactsPublishOnExit(const FactsPublishOnExit&) = delete;
+    FactsPublishOnExit& operator=(const FactsPublishOnExit&) = delete;
+  private:
+    LaserModule& owner_;
+  };
   void logStartReadyWriteback(
       uint32_t now,
       const char* source,
@@ -241,6 +271,7 @@ private:
 
   EventBus* bus = nullptr;
   LaserStatePort* statePort = nullptr;
+  MeasurementFactsMailbox* factsMailbox = nullptr;
   WaveObservation* waveObservation = nullptr;
 
   LaserMeasurementRuntime measurementRuntime;

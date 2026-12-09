@@ -420,8 +420,21 @@ struct FakeStateMachine {
   void setRuntimeReady(bool) {}
   void setStartReadiness(bool, float) {}
 };
+enum class TopState { IDLE };
+inline uint32_t millis() { return 0; }
 class LaserModule {
 public:
+  int factsPublished = 0;
+  int startReadinessWrites = 0;
+  struct FactsPublishOnExit {
+    explicit FactsPublishOnExit(LaserModule& owner) : owner_(owner) {}
+    ~FactsPublishOnExit() { ++owner_.factsPublished; }
+    LaserModule& owner_;
+  };
+  FakeStateMachine* syncedStatePort() { ++factsPublished; return statePort; }
+  void writeStartReadiness(uint32_t, const char*, TopState, bool, float, const char*) {
+    ++startReadinessWrites;
+  }
   bool profileTransitionMutex = true;
   bool identityValid = true;
   bool mutationBlocked = false;
@@ -475,8 +488,14 @@ int main() {
   {
     LaserModule laser;
     String reason;
+    FakeStateMachine fsm;
+    laser.statePort = &fsm;
     assert(laser.clearCalibrationParameters(reason));
     assert(laser.needSendParams);
+    // R7c: the clear writes start readiness through the single exit and
+    // publishes measurement facts before the configuration lock is released.
+    assert(laser.startReadinessWrites == 1);
+    assert(laser.factsPublished >= 2);
     assert(!laser.calibrationModelReady);
     assert(laser.emptyDistanceReady);
     assert(laser.emptyDistanceRecord.distanceRuntime == 112.55f);

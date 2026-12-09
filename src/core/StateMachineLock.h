@@ -14,7 +14,7 @@
 // Lock order (deadlock rule): a task may hold LaserModule's
 // profileTransitionMutex and then take this lock, never the reverse. While
 // holding this lock the state machine only calls MeasurementFacts getters
-// (lock free), WaveControl (short critical sections) and the event sink
+// (MeasurementFactsMailbox, lock free; its publish() takes this lock), WaveControl (short critical sections) and the event sink
 // (bounded queue timeout), none of which takes profileTransitionMutex.
 class StateMachineLock {
  public:

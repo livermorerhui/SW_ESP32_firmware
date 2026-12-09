@@ -5,6 +5,7 @@
 #include <string.h>
 #include "config/GlobalConfig.h"
 #include "core/EventBus.h"
+#include "core/MeasurementFactsMailbox.h"
 #include "core/CommandBus.h"
 #include "core/FirmwareDeviceIdentityProvider.h"
 #include "core/FirmwareSecurityVersionProvider.h"
@@ -32,6 +33,8 @@ static SystemStateMachine g_fsm;
 
 static WaveModule g_wave;
 static LaserModule g_laser;
+// SystemStateMachine reads measurement facts only from this mailbox.
+static MeasurementFactsMailbox g_measurementFacts;
 static BleTransport g_ble;
 static BleDeviceConfigEffects g_bleConfigEffects(&g_ble);
 
@@ -148,7 +151,9 @@ void setup() {
 
   g_wave.begin(&g_eventBus);
   g_laser.begin(&g_eventBus, &g_fsm, &g_wave);
-  g_fsm.attachMeasurementFacts(&g_laser);
+  g_measurementFacts.bindLock(&g_fsm.entryLock());
+  g_laser.attachFactsMailbox(&g_measurementFacts);
+  g_fsm.attachMeasurementFacts(&g_measurementFacts);
   g_laser.startTask();
   g_cmdBus.setHandler(&g_dispatcher);
 
