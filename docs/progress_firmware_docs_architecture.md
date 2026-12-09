@@ -79,7 +79,8 @@
 
 | 项 | 是否需要 |
 |---|---|
-| 重新烧录 ESP32 | **需要**：在工作树 `/Users/sonicwave/dev/SW_ESP32_firmware_worktrees/complete-refactor-round2` 执行 `pio run -e esp32s3_unified -t upload` |
+| 在哪台机器 | 真机测试在 **Mac mini** 上做；本机（Mac Studio）只改代码。分支需先推到远端，Mac mini 才能检出 |
+| 重新烧录 ESP32 | **需要**：在 Mac mini 的固件仓检出 `refactor/complete-refactor-round2`，执行 `pio run -e esp32s3_unified -t upload` |
 | 重装 APP | **需要重装 Demo APP**：用 Android Studio 打开本工作树的 `tools/android_demo`，Run 到工作人员手机（1.1.5 型号修复页面在这个版本里）。SW APP 不需要重装 |
 | 重启手机 | 不需要 |
 | 重启 ESP32 | 烧录后自动重启，不需要额外操作 |
@@ -87,7 +88,7 @@
 | 设备 | Plus（J100 485 激光正常）一台；有 Base 再加测第 0、1、2、6 组 |
 | 烧录前 | 先用旧 Demo 或串口记下板上当前固件版本和型号（组 0 要对比） |
 
-**采集（AI 准备，用户只需在每组开始时告诉 AI 或自己执行 mark）**：使用 SW 仓现成脚本，不自写采集器。
+**采集（AI 准备，用户只需在每组开始时告诉 AI 或自己执行 mark）**：使用 SW 仓现成脚本，不自写采集器。下列命令在 Mac mini 的 SW 仓目录执行；`/Users/sonicwave/dev/SW-Co-development` 是 Mac Studio 的路径，在 Mac mini 上要换成那里的 SW 仓路径（**待核实**）。
 
 ```bash
 cd /Users/sonicwave/dev/SW-Co-development && scripts/device_test_capture.sh devices
