@@ -18,3 +18,15 @@ This command compiles the pure baseline/presence evaluator sources with a tiny
 local Arduino stub and runs assertion-based tests on the host machine. It does
 not require ESP32 hardware and does not exercise BLE, LaserModule action timing,
 or PlatformIO device tests.
+
+Host-side OTA abort policy tests:
+
+- `python3 tools/run_ota_abort_policy_unit_tests.py`
+
+This command compiles only the pure `src/ota/FirmwareOtaAbortPolicy.*` and
+`src/ota/FirmwareOtaTypes.*` sources (no Arduino or ESP-IDF stubs) and checks
+the per-state ABORT/failure effect, `ota_abort.reason` mapping and error code
+names. The `FirmwareOtaManager` flow with fake OTA partitions (abort after
+verification restores the boot partition, restore failure, retry guard) runs
+inside `python3 tools/run_evaluator_unit_tests.py`. Neither replaces a real
+device OTA.

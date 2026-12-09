@@ -6,45 +6,7 @@
 #include <mbedtls/sha256.h>
 #include "core/PlatformSnapshotOwner.h"
 #include "config/GlobalConfig.h"
-
-enum class FirmwareOtaState : uint8_t {
-  IDLE,
-  PREPARED,
-  RECEIVING,
-  VERIFYING,
-  READY_TO_REBOOT,
-  REBOOTING,
-  FAILED,
-};
-
-enum class FirmwareOtaError : uint8_t {
-  NONE,
-  BUSY_RUNNING,
-  UNSUPPORTED_BOARD,
-  IMAGE_TOO_LARGE,
-  INVALID_METADATA,
-  INVALID_STATE,
-  SEQ_MISMATCH,
-  OFFSET_MISMATCH,
-  WRITE_FAILED,
-  VERIFY_FAILED,
-  ANTI_ROLLBACK_BLOCKED,
-  BOOT_SWITCH_FAILED,
-  BLE_DISCONNECTED,
-  USER_CANCEL,
-  UNSUPPORTED_COMMAND,
-  UNSUPPORTED_TRANSFER_MODE,
-  GATT_BUSY,
-  RX_QUEUE_FULL,
-  SEQ_DUPLICATE_UNSUPPORTED,
-  WINDOW_TIMEOUT,
-  WINDOW_OVERFLOW,
-  VERSION_CONFIRM_FAILED,
-  MANIFEST_SIGNATURE_INVALID,
-  MANIFEST_EXPIRED,
-  ROLLBACK_CONFIRM_FAILED,
-  INTERNAL_ERROR,
-};
+#include "ota/FirmwareOtaTypes.h"
 
 enum class FirmwareOtaTransferMode : uint8_t {
   WRITE_REQUEST,
@@ -106,8 +68,9 @@ private:
   FirmwareOtaError acceptDataFrame(const FirmwareOtaDataFrame& frame);
   FirmwareOtaError validatePreconditions(const FirmwareOtaBeginRequest& request) const;
   void fail(FirmwareOtaError error, const char* detail);
-  void abortUpdateIfNeeded(FirmwareOtaState previousState, const char* detail);
-  static bool shouldAbortUpdateOnFailure(FirmwareOtaState state);
+  void abortUpdateHandle(FirmwareOtaState previousState, const char* detail);
+  bool restoreBootPartitionToRunning(FirmwareOtaState previousState, const char* trigger);
+  static bool samePartition(const esp_partition_t* left, const esp_partition_t* right);
   void emitStatus(const String& json);
   void emitStateStatus();
   void emitQueryStatus();

@@ -259,30 +259,47 @@ typedef enum {
   ESP_OTA_IMG_INVALID_ROLLBACK = 6,
 } esp_ota_img_states_t;
 
-static esp_partition_t running_partition_stub{"app0", 16, 0x10000, 0x640000};
-static esp_partition_t update_partition_stub{"app1", 17, 0x650000, 0x640000};
-static esp_partition_t boot_partition_stub{"app0", 16, 0x10000, 0x640000};
+// `inline` (not `static`) so the test and FirmwareOtaManager.cpp share one
+// fake flash/otadata state across translation units.
+inline esp_partition_t running_partition_stub{"app0", 16, 0x10000, 0x640000};
+inline esp_partition_t update_partition_stub{"app1", 17, 0x650000, 0x640000};
+inline esp_partition_t boot_partition_stub{"app0", 16, 0x10000, 0x640000};
+inline esp_err_t set_boot_partition_result_stub = ESP_OK;
+inline int set_boot_partition_calls_stub = 0;
+inline int ota_begin_calls_stub = 0;
+inline int ota_abort_calls_stub = 0;
+inline int mark_valid_calls_stub = 0;
+inline esp_ota_img_states_t running_image_state_stub = ESP_OTA_IMG_VALID;
 
 inline const esp_partition_t* esp_ota_get_running_partition() { return &running_partition_stub; }
 inline const esp_app_desc_t* esp_ota_get_app_description() { return &app_desc_stub; }
 inline const esp_partition_t* esp_ota_get_next_update_partition(const void*) { return &update_partition_stub; }
 inline const esp_partition_t* esp_ota_get_boot_partition() { return &boot_partition_stub; }
 inline esp_err_t esp_ota_begin(const esp_partition_t*, size_t, esp_ota_handle_t* handle) {
+  ota_begin_calls_stub += 1;
   if (handle) *handle = 1;
   return ESP_OK;
 }
 inline esp_err_t esp_ota_write(esp_ota_handle_t, const void*, size_t) { return ESP_OK; }
 inline esp_err_t esp_ota_end(esp_ota_handle_t) { return ESP_OK; }
 inline esp_err_t esp_ota_set_boot_partition(const esp_partition_t* partition) {
+  set_boot_partition_calls_stub += 1;
+  if (set_boot_partition_result_stub != ESP_OK) return set_boot_partition_result_stub;
   if (partition) boot_partition_stub = *partition;
   return ESP_OK;
 }
-inline esp_err_t esp_ota_abort(esp_ota_handle_t) { return ESP_OK; }
-inline esp_err_t esp_ota_get_state_partition(const esp_partition_t*, esp_ota_img_states_t* state) {
-  if (state) *state = ESP_OTA_IMG_VALID;
+inline esp_err_t esp_ota_abort(esp_ota_handle_t) {
+  ota_abort_calls_stub += 1;
   return ESP_OK;
 }
-inline esp_err_t esp_ota_mark_app_valid_cancel_rollback() { return ESP_OK; }
+inline esp_err_t esp_ota_get_state_partition(const esp_partition_t*, esp_ota_img_states_t* state) {
+  if (state) *state = running_image_state_stub;
+  return ESP_OK;
+}
+inline esp_err_t esp_ota_mark_app_valid_cancel_rollback() {
+  mark_valid_calls_stub += 1;
+  return ESP_OK;
+}
 inline esp_err_t esp_ota_mark_app_invalid_rollback_and_reboot() {
   return ESP_ERR_OTA_ROLLBACK_FAILED;
 }
@@ -1914,6 +1931,169 @@ void test_firmware_ota_runtime_status_frames_fit_att_budget() {
   }
 }
 
+class RecordingOtaSink : public FirmwareOtaStatusSink {
+public:
+  void notifyOtaStatus(const String& json) override {
+    last = json;
+    frames += 1;
+  }
+  String last;
+  int frames = 0;
+};
+
+constexpr const char* kOtaZeroSha256 =
+    "0000000000000000000000000000000000000000000000000000000000000000";
+
+void reset_ota_stubs() {
+  boot_partition_stub = running_partition_stub;
+  set_boot_partition_result_stub = ESP_OK;
+  set_boot_partition_calls_stub = 0;
+  ota_begin_calls_stub = 0;
+  ota_abort_calls_stub = 0;
+  mark_valid_calls_stub = 0;
+  running_image_state_stub = ESP_OTA_IMG_VALID;
+}
+
+bool boot_selects(const esp_partition_t& partition) {
+  return boot_partition_stub.address == partition.address;
+}
+
+String ota_begin_json() {
+  String json = "{\"type\":\"ota_begin\",\"protocol\":1,\"version\":\"1.0.1\",\"build_id\":\"b1\",";
+  json += "\"board\":\"sonicwave_esp32s3_n16r8\",\"size\":3,\"sha256\":\"";
+  json += kOtaZeroSha256;
+  json += "\",\"chunk_size\":244}";
+  return json;
+}
+
+// The mbedtls host stub finishes every digest as 32 zero bytes, so the zero
+// sha256 above is the "matching" image hash for this fake transfer.
+void drive_ota_to_receiving(FirmwareOtaManager& manager, RecordingOtaSink& sink) {
+  manager.begin(nullptr, &sink);
+  assert(manager.handleControlJson(ota_begin_json()) == FirmwareOtaError::NONE);
+  const uint8_t frame[] = {0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0x11, 0x22, 0x33};
+  assert(manager.handleDataFrame(frame, sizeof(frame)) == FirmwareOtaError::NONE);
+  assert(manager.state() == FirmwareOtaState::RECEIVING);
+}
+
+void drive_ota_to_ready_to_reboot(FirmwareOtaManager& manager, RecordingOtaSink& sink) {
+  drive_ota_to_receiving(manager, sink);
+  String end = "{\"type\":\"ota_end\",\"size\":3,\"sha256\":\"";
+  end += kOtaZeroSha256;
+  end += "\"}";
+  assert(manager.handleControlJson(end) == FirmwareOtaError::NONE);
+  assert(manager.state() == FirmwareOtaState::READY_TO_REBOOT);
+  assert(boot_selects(update_partition_stub));
+}
+
+void test_firmware_ota_abort_after_verify_restores_boot_partition() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  drive_ota_to_ready_to_reboot(manager, sink);
+  const int bootSetsBeforeAbort = set_boot_partition_calls_stub;
+
+  manager.handleControlJson("{\"type\":\"ota_abort\",\"reason\":\"USER_CANCEL\"}");
+  assert(manager.state() == FirmwareOtaState::FAILED);
+  assert(boot_selects(running_partition_stub));
+  assert(set_boot_partition_calls_stub == bootSetsBeforeAbort + 1);
+  assert(mark_valid_calls_stub == 1);
+  expect_contains(sink.last, "\"code\":\"USER_CANCEL\"");
+  expect_contains(sink.last, "\"state\":\"FAILED\"");
+}
+
+void test_firmware_ota_app_abort_after_verify_keeps_current_version() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  drive_ota_to_ready_to_reboot(manager, sink);
+  manager.handleControlJson("{\"type\":\"ota_abort\",\"reason\":\"APP_ABORT\"}");
+  assert(manager.state() == FirmwareOtaState::FAILED);
+  assert(boot_selects(running_partition_stub));
+  expect_contains(sink.last, "\"code\":\"APP_ABORT\"");
+}
+
+void test_firmware_ota_disconnect_after_verify_keeps_current_version() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  drive_ota_to_ready_to_reboot(manager, sink);
+  manager.onBleDisconnected();
+  assert(manager.state() == FirmwareOtaState::FAILED);
+  assert(boot_selects(running_partition_stub));
+  expect_contains(sink.last, "\"code\":\"BLE_DISCONNECTED\"");
+}
+
+void test_firmware_ota_pending_verify_running_image_is_not_reconfirmed() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  drive_ota_to_ready_to_reboot(manager, sink);
+  running_image_state_stub = ESP_OTA_IMG_PENDING_VERIFY;
+  manager.handleControlJson("{\"type\":\"ota_abort\",\"reason\":\"USER_CANCEL\"}");
+  assert(boot_selects(running_partition_stub));
+  assert(mark_valid_calls_stub == 0);
+}
+
+void test_firmware_ota_restore_failure_is_reported_and_retried_before_begin() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  drive_ota_to_ready_to_reboot(manager, sink);
+
+  set_boot_partition_result_stub = -1;
+  manager.handleControlJson("{\"type\":\"ota_abort\",\"reason\":\"USER_CANCEL\"}");
+  assert(manager.state() == FirmwareOtaState::FAILED);
+  assert(boot_selects(update_partition_stub));
+  expect_contains(sink.last, "\"code\":\"BOOT_SWITCH_FAILED\"");
+  expect_contains(sink.last, "\"message\":\"abort_restore_failed\"");
+  expect_not_contains(sink.last, "USER_CANCEL");
+
+  // A retry must not erase the partition the bootloader is still told to start.
+  const int beginsBeforeRetry = ota_begin_calls_stub;
+  assert(manager.handleControlJson(ota_begin_json()) == FirmwareOtaError::BOOT_SWITCH_FAILED);
+  assert(ota_begin_calls_stub == beginsBeforeRetry);
+  expect_contains(sink.last, "\"message\":\"begin_boot_restore_failed\"");
+
+  // Once the restore succeeds the retry proceeds.
+  set_boot_partition_result_stub = ESP_OK;
+  assert(manager.handleControlJson(ota_begin_json()) == FirmwareOtaError::NONE);
+  assert(boot_selects(running_partition_stub));
+  assert(ota_begin_calls_stub == beginsBeforeRetry + 1);
+  assert(manager.state() == FirmwareOtaState::PREPARED);
+}
+
+void test_firmware_ota_abort_during_transfer_only_releases_handle() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  drive_ota_to_receiving(manager, sink);
+  manager.handleControlJson("{\"type\":\"ota_abort\",\"reason\":\"SOMETHING_NEW\"}");
+  assert(manager.state() == FirmwareOtaState::FAILED);
+  assert(ota_abort_calls_stub == 1);
+  assert(set_boot_partition_calls_stub == 0);
+  assert(boot_selects(running_partition_stub));
+  expect_contains(sink.last, "\"code\":\"APP_ABORT\"");
+
+  // FAILED -> abort again: no further flash side effect.
+  manager.handleControlJson("{\"type\":\"ota_abort\",\"reason\":\"USER_CANCEL\"}");
+  assert(ota_abort_calls_stub == 1);
+  assert(set_boot_partition_calls_stub == 0);
+}
+
+void test_firmware_ota_abort_in_idle_is_status_only() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  manager.begin(nullptr, &sink);
+  assert(manager.handleControlJson("{\"type\":\"ota_abort\",\"reason\":\"USER_CANCEL\"}") == FirmwareOtaError::NONE);
+  assert(manager.state() == FirmwareOtaState::IDLE);
+  expect_contains(sink.last, "\"type\":\"ota_status\"");
+  expect_contains(sink.last, "\"st\":\"IDLE\"");
+  assert(set_boot_partition_calls_stub == 0);
+  assert(ota_abort_calls_stub == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -1963,6 +2143,13 @@ int main() {
   test_hub_ack_builder_safety_contracts();
   test_firmware_ota_begin_parser_and_data_frame();
   test_firmware_ota_runtime_status_frames_fit_att_budget();
+  test_firmware_ota_abort_after_verify_restores_boot_partition();
+  test_firmware_ota_app_abort_after_verify_keeps_current_version();
+  test_firmware_ota_disconnect_after_verify_keeps_current_version();
+  test_firmware_ota_pending_verify_running_image_is_not_reconfirmed();
+  test_firmware_ota_restore_failure_is_reported_and_retried_before_begin();
+  test_firmware_ota_abort_during_transfer_only_releases_handle();
+  test_firmware_ota_abort_in_idle_is_status_only();
   std::cout << "evaluator unit tests passed\n";
   return 0;
 }
@@ -2219,6 +2406,8 @@ def run() -> None:
       str(ROOT / "src/transport/ble/BleIdentityTag.cpp"),
       str(ROOT / "src/ota/FirmwareRollbackConfirmation.cpp"),
       str(ROOT / "src/ota/FirmwareOtaManager.cpp"),
+      str(ROOT / "src/ota/FirmwareOtaAbortPolicy.cpp"),
+      str(ROOT / "src/ota/FirmwareOtaTypes.cpp"),
       "-o",
       str(binary),
     ]
