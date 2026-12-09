@@ -46,13 +46,14 @@ public:
   // Read-only snapshot used by firmware-side test summaries.
   void getSummaryParams(float& hz, int& intensity, float& intensityNormalized) override;
 
-  // Compatibility wrappers used by legacy command path.
+  // Used by the legacy F/I/E command path (WaveCommandService).
   void setFreq(float hz);        // 0..50
   void setIntensity(int inten);  // 0..120
-  void setEnable(bool en);
-  void setWave(float hz, int inten, bool en);
 
 private:
+  // Output enable is owned by start()/stopSoft(); only SystemStateMachine
+  // decides when those run.
+  void setEnable(bool en);
   enum class RampState : uint8_t { IDLE, RAMP_UP, RAMP_DOWN, RAMP_FREQ };
 
   static void taskThunk(void* arg);

@@ -535,12 +535,6 @@ void WaveModule::setIntensity(int new_intensity) {
   portEXIT_CRITICAL(&mux);
 }
 
-void WaveModule::setWave(float hz, int inten, bool en) {
-  setFreq(hz);
-  setIntensity(inten);
-  setEnable(en);
-}
-
 void WaveModule::taskThunk(void* arg) {
   static_cast<WaveModule*>(arg)->audioTask();
 }

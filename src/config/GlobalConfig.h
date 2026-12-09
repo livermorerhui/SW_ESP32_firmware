@@ -2,6 +2,13 @@
 #include <Arduino.h>
 #include "FirmwareIdentity.h"
 
+// GlobalConfig.h keeps pins, audio, measurement and stream parameters.
+// Pin changes must stay in this file (see docs/07_hardware/esp32s3_pin_profiles.md).
+// Safety policy and BLE identifiers live in their own files and are included
+// here so existing includes keep working.
+#include "SafetyPolicyConfig.h"
+#include "BleConfig.h"
+
 // ===== Versions =====
 #ifndef FW_BOARD_ID
 #define FW_BOARD_ID   "sonicwave_esp32s3_n16r8"
@@ -179,61 +186,6 @@ static constexpr bool BASELINE_CONTRACT_DIAG_ENABLED = false;
 // ===== Diagnostic Flags =====
 #define DIAG_DISABLE_LASER_SAFETY 0
 #define DIAG_DISABLE_WAVE_RAMP 0
-
-// ===== Safety =====
-#define FALL_DW_DT_SUSPECT_TH 25.0f   // kg/s（先用保守默认，后续真机调）
-#define FAULT_COOLDOWN_MS     3000
-#define CLEAR_CONFIRM_MS      1000
-static constexpr uint32_t MOTION_SAMPLING_SUPPRESSED_FALL_NOTICE_INTERVAL_MS = 1000UL;
-static constexpr bool MOTION_SAFETY_SHADOW_RUNTIME_ENABLED = true;
-static constexpr uint32_t MOTION_SAFETY_SHADOW_LOG_INTERVAL_MS = 2000UL;
-static constexpr bool MOTION_SAFETY_SHADOW_VERBOSE_RESET_LOG = false;
-// 摔倒停波保护默认开启：达到跌倒危险停波候选时执行真实停波动作。
-static constexpr bool FALL_STOP_ENABLED_DEFAULT = true;
-// 律动离开保护默认开启：用户离开平台时执行可恢复暂停 / 停波动作。
-static constexpr bool LEAVE_STOP_ENABLED_DEFAULT = true;
-
-// ===== Safety Policy（Task-4 对齐）=====
-// 用户离台默认走“可恢复暂停”风格：停波，但不进入异常停机。
-static constexpr bool SAFETY_POLICY_USER_LEFT_RECOVERABLE_PAUSE = true;
-// 跌倒疑似默认走“异常停机”风格：停波并进入 FAULT_STOP。
-static constexpr bool SAFETY_POLICY_FALL_ABNORMAL_STOP = true;
-// BLE 断连策略需要显式区分：
-// - WARNING_ONLY：仅提醒，不主动停波（更接近未来 device-owned session 方向）
-// - RECOVERABLE_PAUSE：断连即停波，但不进入 fault cooldown（当前 APP-driven 默认）
-// - BLOCKING_FAULT：断连即停波，并进入 fault cooldown
-enum class BleDisconnectWavePolicy : uint8_t {
-  WARNING_ONLY = 0,
-  RECOVERABLE_PAUSE = 1,
-  BLOCKING_FAULT = 2,
-};
-static constexpr BleDisconnectWavePolicy SAFETY_POLICY_BLE_DISCONNECT_WAVE_POLICY =
-    BleDisconnectWavePolicy::RECOVERABLE_PAUSE;
-// The disconnect cue contract requires WAVE to be silent before the cue is
-// emitted. A WARNING_ONLY BLE disconnect policy would leave WAVE running and
-// violate that ordering, so reject that combination at compile time.
-static_assert(
-    SAFETY_POLICY_BLE_DISCONNECT_WAVE_POLICY != BleDisconnectWavePolicy::WARNING_ONLY,
-    "WARNING_ONLY BLE disconnect policy is incompatible with disconnect cue sequencing");
-// 测量不可用默认仅告警，不强制停波；产品策略可按需改为 true。
-static constexpr bool SAFETY_POLICY_MEASUREMENT_UNAVAILABLE_STOPS_WAVE = false;
-
-// ===== BLE =====
-#define BLE_DEVICE_NAME "SonicWave_Hub"
-
-#define SERVICE_UUID           "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
-#define CHAR_UUID_RX           "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
-#define CHAR_UUID_TX           "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
-
-// ===== BLE Firmware OTA =====
-#define OTA_SERVICE_UUID        "7D2A0001-3F6A-4F1D-9B2C-0D9A5E7C0001"
-#define OTA_CHAR_UUID_CONTROL   "7D2A0002-3F6A-4F1D-9B2C-0D9A5E7C0001"
-#define OTA_CHAR_UUID_DATA      "7D2A0003-3F6A-4F1D-9B2C-0D9A5E7C0001"
-#define OTA_CHAR_UUID_STATUS    "7D2A0004-3F6A-4F1D-9B2C-0D9A5E7C0001"
-static constexpr uint16_t OTA_PROTOCOL_VERSION = 1;
-static constexpr uint16_t OTA_DEFAULT_CHUNK_SIZE = 244;
-static constexpr uint8_t OTA_DEFAULT_WINDOW_SIZE = 4;
-static constexpr uint16_t OTA_DEFAULT_ACK_INTERVAL_CHUNKS = 16;
 
 // ===== WDT (optional) =====
 #define ENABLE_WDT 1

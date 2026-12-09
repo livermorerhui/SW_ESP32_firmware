@@ -692,11 +692,6 @@ void SystemStateMachine::syncReadyState() {
   setState(canEnterArmedState() ? TopState::ARMED : TopState::IDLE);
 }
 
-void SystemStateMachine::onUserOn() {
-  const StateMachineLock::Guard guard(lock_);
-  setRuntimeReady(true);
-}
-
 void SystemStateMachine::onUserOff() {
   const StateMachineLock::Guard guard(lock_);
   runtime_ready = false;
@@ -778,11 +773,6 @@ void SystemStateMachine::onBleDisconnected() {
   setWarningFault(FaultCode::BLE_DISCONNECTED, "ble_disconnected");
 }
 
-void SystemStateMachine::onFallSuspected() {
-  const StateMachineLock::Guard guard(lock_);
-  applyFallSuspectedAction(decideFallSuspectedAction());
-}
-
 void SystemStateMachine::setFallStopEnabled(bool enabled) {
   const StateMachineLock::Guard guard(lock_);
   if (fall_stop_enabled == enabled) return;
@@ -851,11 +841,6 @@ void SystemStateMachine::setDegradedStartAuthorized(bool enabled) {
       sensor_state_known ? 1 : 0,
       sensor_healthy ? 1 : 0);
   syncReadyState();
-}
-
-void SystemStateMachine::onSensorErr() {
-  const StateMachineLock::Guard guard(lock_);
-  setSensorHealthy(false);
 }
 
 void SystemStateMachine::setRuntimeReady(bool ready) {

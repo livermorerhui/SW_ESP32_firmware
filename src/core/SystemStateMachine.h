@@ -25,12 +25,9 @@ public:
   SafetySignalKind currentSafetyEffect() const;
   PlatformSnapshot snapshot() const override;
 
-  void onUserOn();
   void onUserOff() override;
   void onBleConnected();
   void onBleDisconnected();
-  void onFallSuspected();
-  void onSensorErr();
   void setFallStopEnabled(bool enabled);
   bool fallStopEnabled() const override;
   const char* fallStopModeName() const;
