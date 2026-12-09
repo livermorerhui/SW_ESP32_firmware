@@ -1,6 +1,6 @@
-#include "LegacyCommandAdapter.h"
+#include "CommandDispatcher.h"
 
-#include "HubAckBuilder.h"
+#include "services/CommandAckBuilder.h"
 #include "services/CalibrationCommandService.h"
 #include "services/CapabilityCommandService.h"
 #include "services/DeviceConfigCommandService.h"
@@ -8,7 +8,7 @@
 #include "services/ProtectionCommandService.h"
 #include "services/WaveCommandService.h"
 
-LegacyCommandAdapter::LegacyCommandAdapter(
+CommandDispatcher::CommandDispatcher(
     WaveCommandService* waveCommands,
     CapabilityCommandService* capabilityCommands,
     CalibrationCommandService* calibrationCommands,
@@ -22,7 +22,7 @@ LegacyCommandAdapter::LegacyCommandAdapter(
       streamCommands_(streamCommands),
       protectionCommands_(protectionCommands) {}
 
-bool LegacyCommandAdapter::handle(
+bool CommandDispatcher::handle(
     const Command& command,
     String& outAck) {
   if (waveCommands_ && waveCommands_->handles(command.type)) {
@@ -44,6 +44,6 @@ bool LegacyCommandAdapter::handle(
     return protectionCommands_->handle(command, outAck);
   }
 
-  outAck = HubAckBuilder::unsupported();
+  outAck = CommandAckBuilder::unsupported();
   return false;
 }

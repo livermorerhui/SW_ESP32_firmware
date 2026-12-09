@@ -360,7 +360,7 @@ TEST_MAIN = r"""
 #include "core/ProtocolSupport.h"
 #include "GoldenFrames.h"
 #include "IdentityTagVectors.h"
-#include "HubAckBuilder.h"
+#include "services/CommandAckBuilder.h"
 #include "services/DeviceConfigCommandService.h"
 #include "core/FirmwareDeviceIdentityProvider.h"
 #include "core/FirmwareSecurityVersionProvider.h"
@@ -1447,9 +1447,9 @@ void test_model_repair_commands() {
   expect_reason(reply.c_str(), "ACK:DEVICE_MODEL op=GET active=BASE legacy=BASE slot0=BASE slot1=BASE sync=1 laser_state=ABSENT");
   assert(config.writes == 2 && effects.advertisements == 2 && effects.last == PlatformModel::BASE);
   const uint32_t zero = 0;
-  expect_reason(HubAckBuilder::deviceInfo("SW-ESP32-1.1.5", &zero, "device_cfg").c_str(),
+  expect_reason(CommandAckBuilder::deviceInfo("SW-ESP32-1.1.5", &zero, "device_cfg").c_str(),
       "ACK:DEVICE_INFO fw=SW-ESP32-1.1.5 app_sv=0 config_ns=device_cfg model_repair=1");
-  expect_reason(HubAckBuilder::deviceInfo("test", nullptr, nullptr).c_str(),
+  expect_reason(CommandAckBuilder::deviceInfo("test", nullptr, nullptr).c_str(),
       "ACK:DEVICE_INFO fw=test app_sv=READ_FAILED config_ns=READ_FAILED model_repair=1");
 }
 
@@ -1608,7 +1608,7 @@ void test_protocol_snapshot_contract_spec_required_slim_fields() {
 }
 
 void test_protocol_ack_cap_contract_stays_bootstrap_truth() {
-  const String encoded = HubAckBuilder::cap(
+  const String encoded = CommandAckBuilder::cap(
       "SW-HUB-1.0.0",
       "dev-local",
       "sonicwave_esp32s3_n16r8",
@@ -1636,7 +1636,7 @@ void test_protocol_ack_cap_contract_stays_bootstrap_truth() {
 
 void test_protocol_golden_frame_fixture_core_cases() {
   {
-    const String encoded = HubAckBuilder::cap(
+    const String encoded = CommandAckBuilder::cap(
         "SW-HUB-1.0.0",
         "dev-local",
         "sonicwave_esp32s3_n16r8",
@@ -1751,10 +1751,10 @@ void test_protocol_encode_stop_and_safety_contract() {
 }
 
 void test_hub_ack_builder_core_contracts() {
-  String encoded = HubAckBuilder::cap("1.2.3", "build-1", "sonicwave_esp32s3_n16r8", 1, PlatformModel::PLUS, true);
+  String encoded = CommandAckBuilder::cap("1.2.3", "build-1", "sonicwave_esp32s3_n16r8", 1, PlatformModel::PLUS, true);
   expect_reason(encoded.c_str(), "ACK:CAP fw=1.2.3 build=build-1 board=sonicwave_esp32s3_n16r8 proto=1 platform_model=PLUS laser_installed=1 leave_stop_supported=1 stream_control_supported=1 cue_supported=1");
 
-  encoded = HubAckBuilder::cap("1.2.3", "build-1", "sonicwave_esp32s3_n16r8", 1, PlatformModel::BASE, false);
+  encoded = CommandAckBuilder::cap("1.2.3", "build-1", "sonicwave_esp32s3_n16r8", 1, PlatformModel::BASE, false);
   expect_reason(encoded.c_str(), "ACK:CAP fw=1.2.3 build=build-1 board=sonicwave_esp32s3_n16r8 proto=1 platform_model=BASE laser_installed=0 leave_stop_supported=1 stream_control_supported=1 cue_supported=1");
   expect_not_contains(encoded, "measurement_health=");
   expect_not_contains(encoded, "degraded_start_available=");
@@ -1762,51 +1762,51 @@ void test_hub_ack_builder_core_contracts() {
   expect_not_contains(encoded, "ota_slot=");
   assert(encoded.length() + 1 <= ProtocolSupport::kCapTruthPayloadBudgetBytes);
 
-  encoded = HubAckBuilder::deviceConfig(PlatformModel::BASE, false);
+  encoded = CommandAckBuilder::deviceConfig(PlatformModel::BASE, false);
   expect_reason(encoded.c_str(), "ACK:DEVICE_CONFIG platform_model=BASE laser_installed=0");
 
-  encoded = HubAckBuilder::deviceConfig(PlatformModel::PLUS, true);
+  encoded = CommandAckBuilder::deviceConfig(PlatformModel::PLUS, true);
   expect_reason(encoded.c_str(), "ACK:DEVICE_CONFIG platform_model=PLUS laser_installed=1");
 
-  encoded = HubAckBuilder::deviceProfileConfig(
+  encoded = CommandAckBuilder::deviceProfileConfig(
       "GET", PlatformModel::BASE, SensorProfileId::NONE, 0);
   expect_reason(encoded.c_str(),
       "ACK:DEVICE_CONFIG op=GET schema=1 platform_model=BASE sensor_profile=NONE laser_installed=0 generation=0");
   assert(encoded.length() + 1 <= ProtocolSupport::kSingleNotifyPayloadBudget);
 
-  encoded = HubAckBuilder::deviceProfileConfig(
+  encoded = CommandAckBuilder::deviceProfileConfig(
       "SET", PlatformModel::PLUS, SensorProfileId::CYD3S1612_IIC, UINT32_MAX);
   expect_reason(encoded.c_str(),
       "ACK:DEVICE_CONFIG op=SET schema=1 platform_model=PLUS sensor_profile=CYD3S1612_IIC laser_installed=1 generation=4294967295");
   assert(encoded.length() + 1 <= ProtocolSupport::kSingleNotifyPayloadBudget);
 
-  encoded = HubAckBuilder::deviceProfileConfigNack("SET", "INVALID_COMBINATION");
+  encoded = CommandAckBuilder::deviceProfileConfigNack("SET", "INVALID_COMBINATION");
   expect_reason(encoded.c_str(), "NACK:DEVICE_CONFIG op=SET reason=INVALID_COMBINATION");
-  encoded = HubAckBuilder::deviceProfileConfigNack("GET", "CONFIG_ERROR");
+  encoded = CommandAckBuilder::deviceProfileConfigNack("GET", "CONFIG_ERROR");
   expect_reason(encoded.c_str(), "NACK:DEVICE_CONFIG op=GET reason=CONFIG_ERROR");
 
   PlatformSnapshot snapshot{};
   snapshot.degradedStartEnabled = true;
   snapshot.degradedStartAvailable = true;
-  encoded = HubAckBuilder::degradedStart(snapshot);
+  encoded = CommandAckBuilder::degradedStart(snapshot);
   expect_reason(encoded.c_str(), "ACK:DEGRADED_START enabled=1 available=1");
 
   snapshot.degradedStartEnabled = false;
   snapshot.degradedStartAvailable = false;
-  encoded = HubAckBuilder::degradedStart(snapshot);
+  encoded = CommandAckBuilder::degradedStart(snapshot);
   expect_reason(encoded.c_str(), "ACK:DEGRADED_START enabled=0 available=0");
 
-  expect_reason(HubAckBuilder::ok().c_str(), "ACK:OK");
-  expect_reason(HubAckBuilder::unsupported().c_str(), "NACK:UNSUPPORTED");
-  expect_reason(HubAckBuilder::simpleNack("INVALID_PARAM").c_str(), "NACK:INVALID_PARAM");
-  expect_reason(HubAckBuilder::simpleNack("").c_str(), "NACK:");
-  expect_reason(HubAckBuilder::startRejected(FaultCode::FAULT_LOCKED).c_str(), "NACK:FAULT_LOCKED");
-  expect_reason(HubAckBuilder::startRejected(FaultCode::NOT_ARMED).c_str(), "NACK:NOT_ARMED");
+  expect_reason(CommandAckBuilder::ok().c_str(), "ACK:OK");
+  expect_reason(CommandAckBuilder::unsupported().c_str(), "NACK:UNSUPPORTED");
+  expect_reason(CommandAckBuilder::simpleNack("INVALID_PARAM").c_str(), "NACK:INVALID_PARAM");
+  expect_reason(CommandAckBuilder::simpleNack("").c_str(), "NACK:");
+  expect_reason(CommandAckBuilder::startRejected(FaultCode::FAULT_LOCKED).c_str(), "NACK:FAULT_LOCKED");
+  expect_reason(CommandAckBuilder::startRejected(FaultCode::NOT_ARMED).c_str(), "NACK:NOT_ARMED");
 
-  encoded = HubAckBuilder::deviceIdentity("sw1_b2de0cafc15d6c4e6c1bb70db34fafaf", 1);
+  encoded = CommandAckBuilder::deviceIdentity("sw1_b2de0cafc15d6c4e6c1bb70db34fafaf", 1);
   expect_reason(encoded.c_str(), GoldenFrames::ack_device_identity_v1);
 
-  encoded = HubAckBuilder::deviceSecurity(3, 2, 3, false);
+  encoded = CommandAckBuilder::deviceSecurity(3, 2, 3, false);
   expect_reason(encoded.c_str(), "ACK:DEVICE_SECURITY v=1 app_sv=3 efuse_sv=2 floor_sv=3 app_gate=0");
 }
 
@@ -1861,7 +1861,7 @@ void test_ble_identity_tag_contract() {
 }
 
 void test_hub_ack_builder_calibration_contracts() {
-  String encoded = HubAckBuilder::calibrationPoint(
+  String encoded = CommandAckBuilder::calibrationPoint(
       3,
       1234,
       12.345f,
@@ -1880,50 +1880,50 @@ void test_hub_ack_builder_calibration_contracts() {
   model.coefficients[1] = 2.345678f;
   model.coefficients[2] = 3.456789f;
 
-  encoded = HubAckBuilder::calibrationModel(model);
+  encoded = CommandAckBuilder::calibrationModel(model);
   expect_reason(
       encoded.c_str(),
       "ACK:CAL_MODEL type=QUADRATIC ref=10.1235 c0=1.234567 c1=2.345678 c2=3.456789 ready=1");
 
-  encoded = HubAckBuilder::calibrationSetModel(model);
+  encoded = CommandAckBuilder::calibrationSetModel(model);
   expect_reason(
       encoded.c_str(),
       "ACK:CAL_SET_MODEL type=QUADRATIC ref=10.1235 c0=1.234567 c1=2.345678 c2=3.456789 ready=1");
 
-  encoded = HubAckBuilder::calibrationSetModelRejected(CalibrationModelType::LINEAR, "NON_MONOTONIC");
+  encoded = CommandAckBuilder::calibrationSetModelRejected(CalibrationModelType::LINEAR, "NON_MONOTONIC");
   expect_reason(encoded.c_str(), "NACK:CAL_SET_MODEL type=LINEAR reason=NON_MONOTONIC");
 
-  encoded = HubAckBuilder::calibrationSetModelRejected(CalibrationModelType::QUADRATIC, "");
+  encoded = CommandAckBuilder::calibrationSetModelRejected(CalibrationModelType::QUADRATIC, "");
   expect_reason(encoded.c_str(), "NACK:CAL_SET_MODEL type=QUADRATIC reason=");
 }
 
 void test_hub_ack_builder_safety_contracts() {
-  String encoded = HubAckBuilder::fallStop(false, "WARNING_ONLY");
+  String encoded = CommandAckBuilder::fallStop(false, "WARNING_ONLY");
   expect_reason(encoded.c_str(), "ACK:FALL_STOP enabled=0 mode=WARNING_ONLY");
 
-  encoded = HubAckBuilder::fallStop(true, "ABNORMAL_STOP");
+  encoded = CommandAckBuilder::fallStop(true, "ABNORMAL_STOP");
   expect_reason(encoded.c_str(), "ACK:FALL_STOP enabled=1 mode=ABNORMAL_STOP");
 
-  encoded = HubAckBuilder::leaveProtection(true, "ENABLED_PAUSE");
+  encoded = CommandAckBuilder::leaveProtection(true, "ENABLED_PAUSE");
   expect_reason(
       encoded.c_str(),
       "ACK:LEAVE_PROTECTION enabled=1 supported=1 effect=ENABLED_PAUSE");
 
-  encoded = HubAckBuilder::leaveProtection(false, "WARNING_ONLY");
+  encoded = CommandAckBuilder::leaveProtection(false, "WARNING_ONLY");
   expect_reason(
       encoded.c_str(),
       "ACK:LEAVE_PROTECTION enabled=0 supported=1 effect=WARNING_ONLY");
 
-  encoded = HubAckBuilder::motionSampling(true, true);
+  encoded = CommandAckBuilder::motionSampling(true, true);
   expect_reason(encoded.c_str(), "ACK:MOTION_SAMPLING enabled=1 fall_action_suppressed=1");
 
-  encoded = HubAckBuilder::motionSampling(false, false);
+  encoded = CommandAckBuilder::motionSampling(false, false);
   expect_reason(encoded.c_str(), "ACK:MOTION_SAMPLING enabled=0 fall_action_suppressed=0");
 
-  encoded = HubAckBuilder::streamSubscription(true, 10);
+  encoded = CommandAckBuilder::streamSubscription(true, 10);
   expect_reason(encoded.c_str(), "ACK:STREAM enabled=1 supported=1 rate_hz=10");
 
-  encoded = HubAckBuilder::streamSubscription(false, ProtocolSupport::kStreamDefaultRateHz);
+  encoded = CommandAckBuilder::streamSubscription(false, ProtocolSupport::kStreamDefaultRateHz);
   expect_reason(encoded.c_str(), "ACK:STREAM enabled=0 supported=1 rate_hz=10");
 }
 

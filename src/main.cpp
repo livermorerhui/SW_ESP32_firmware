@@ -12,7 +12,7 @@
 #include "core/BleLifecycleCoordinator.h"
 #include "core/VerboseSerial.h"
 #include "core/SystemStateMachine.h"
-#include "HubAckBuilder.h"
+#include "services/CommandAckBuilder.h"
 #include "modules/wave/WaveModule.h"
 #include "modules/laser/LaserModule.h"
 #include "ota/FirmwareRollbackConfirmation.h"
@@ -23,7 +23,7 @@
 #include "services/DeviceConfigCommandService.h"
 #include "services/MeasurementStreamCommandService.h"
 #include "services/ProtectionCommandService.h"
-#include "services/LegacyCommandAdapter.h"
+#include "services/CommandDispatcher.h"
 #include "transport/ble/BleDeviceConfigEffects.h"
 
 static EventBus g_eventBus;
@@ -91,7 +91,7 @@ static DeviceConfigCommandService g_deviceConfigCommands(
     &g_fsm);
 static MeasurementStreamCommandService g_streamCommands(&g_laser);
 static ProtectionCommandService g_protectionCommands(&g_fsm);
-static LegacyCommandAdapter g_handler(
+static CommandDispatcher g_dispatcher(
     &g_waveCommands, &g_capabilityCommands, &g_calibrationCommands,
     &g_deviceConfigCommands, &g_streamCommands, &g_protectionCommands);
 static BleLifecycleCoordinator g_bleLifecycle(
@@ -150,7 +150,7 @@ void setup() {
   g_laser.begin(&g_eventBus, &g_fsm, &g_wave);
   g_fsm.attachMeasurementFacts(&g_laser);
   g_laser.startTask();
-  g_cmdBus.setHandler(&g_handler);
+  g_cmdBus.setHandler(&g_dispatcher);
 
   g_ble.setDisconnectSink(&g_bleLifecycle);
   g_ble.setPlatformSnapshotOwner(&g_fsm);

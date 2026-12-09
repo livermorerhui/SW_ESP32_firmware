@@ -2690,20 +2690,17 @@ void LaserModule::taskLoop() {
     rhythmInput.weightKg = weightValid ? weight : 0.0f;
     rhythmInput.sampleValid = true;
     rhythmInput.useDistance = distanceStateEnabled;
-    if (distanceStateEnabled && measurementReader.backend() == LaserMeasurementBackend::CYD3S1612_IIC) {
-      rhythmInput.distanceSafeBand = 0.10f;
-      rhythmInput.distanceDangerBand = 0.30f;
-      rhythmInput.distanceAdvisoryBand = 0.20f;
-      rhythmInput.distanceNearDangerBand = 0.25f;
-      rhythmInput.distanceFallRateThreshold = 0.30f;
-      rhythmInput.distanceMinimumCumulativeDrop = 0.30f;
-    } else if (distanceStateEnabled) {
-      rhythmInput.distanceSafeBand = 0.01f;
-      rhythmInput.distanceDangerBand = 0.03f;
-      rhythmInput.distanceAdvisoryBand = 0.02f;
-      rhythmInput.distanceNearDangerBand = 0.025f;
-      rhythmInput.distanceFallRateThreshold = 0.10f;
-      rhythmInput.distanceMinimumCumulativeDrop = 0.10f;
+    if (distanceStateEnabled) {
+      const RhythmDistanceBands& bands =
+          measurementReader.backend() == LaserMeasurementBackend::CYD3S1612_IIC
+              ? kRhythmDistanceBandsCyd3s1612
+              : kRhythmDistanceBandsJ100;
+      rhythmInput.distanceSafeBand = bands.safeBand;
+      rhythmInput.distanceDangerBand = bands.dangerBand;
+      rhythmInput.distanceAdvisoryBand = bands.advisoryBand;
+      rhythmInput.distanceNearDangerBand = bands.nearDangerBand;
+      rhythmInput.distanceFallRateThreshold = bands.fallRateThreshold;
+      rhythmInput.distanceMinimumCumulativeDrop = bands.minimumCumulativeDrop;
     }
     rhythmInput.userPresent = stableContract.userPresent;
     rhythmInput.topState = currentTopState;

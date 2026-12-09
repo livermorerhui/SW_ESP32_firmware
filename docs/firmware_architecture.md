@@ -89,10 +89,10 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | `core/CommandDecoder` | 文本命令 → `Command`（命令全集见 `CommandBus.h` 的 `CmdType`） |
 | `core/EventEncoder` | `Event` → `EVT:*` / `SNAPSHOT` 文本 |
 | `core/ProtocolSupport`、`ProtocolBoundary` | 查询类命令识别（如 `SNAPSHOT?`）、编解码统一入口 |
-| `HubAckBuilder.h` | `ACK:*` / `NACK:*` 文本构造 |
+| `services/CommandAckBuilder.h` | `ACK:*` / `NACK:*` 文本构造 |
 | `core/CommandBus`、`core/EventBus` | 命令分发、事件发布（当前单 sink = BLE） |
 
-### ③ 命令服务区（`LegacyCommandAdapter` 按命令类型只分派一次）
+### ③ 命令服务区（`CommandDispatcher` 按命令类型只分派一次）
 | 服务 | 命令 | 调用的区 |
 |---|---|---|
 | `WaveCommandService` | `WAVE:SET/START/STOP`、`AUDIO:CUE`、旧 F/I/E | ④ → ⑤ |
@@ -179,13 +179,13 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 |---|---|
 | 上行格式 | 每条消息一行文本，`\n` 结尾；APP 端按行重组 |
 | 解码 | `CommandDecoder::decode()` 把一行解析成统一的 `Command` 结构（`CmdType` + 各命令族载荷）。精确匹配的查询命令放在旧 `F/I/E` 子串解析之前，避免 `DEVICE:GET_CONFIG` 中的 `E:` 被误判 |
-| 编码 | `EventEncoder::encode/encodeSnapshot` 生成 `EVT:*` 与 `SNAPSHOT`；`HubAckBuilder.h` 生成 `ACK:*`/`NACK:*` |
+| 编码 | `EventEncoder::encode/encodeSnapshot` 生成 `EVT:*` 与 `SNAPSHOT`；`services/CommandAckBuilder.h` 生成 `ACK:*`/`NACK:*` |
 | 兼容 | 旧 `F/I/E`、`SCALE:*`、旧 ACK 形态在协议层保留，含义不得在固件侧单独改变（见 BLE 冻结清单） |
 | 合同检查 | `tools/ble_contract_gap_audit.py` 比对源码里的命令/回包与正式合同文档 |
 
 ### 5.3 ③ 命令服务：按命令族拆分，只调公开接口
 
-每个服务实现 `handles(type)` 与 `handle(command, outAck)`，由 `LegacyCommandAdapter` 对每条命令只分派一次（名字沿用历史，实际是主分派器）。服务持有状态机、`LaserModule`、`WaveModule` 的指针，只调用它们的公开接口，回包文本统一由 `HubAckBuilder` 构造。服务全部运行在 `BleCtrl` 任务里。
+每个服务实现 `handles(type)` 与 `handle(command, outAck)`，由 `CommandDispatcher`（R7 前名为 `LegacyCommandAdapter`）对每条命令只分派一次。服务持有状态机、`LaserModule`、`WaveModule` 的指针，只调用它们的公开接口，回包文本统一由 `CommandAckBuilder` 构造。服务全部运行在 `BleCtrl` 任务里。
 
 ### 5.4 ④ 安全与状态裁决：一个 Owner，三类原因
 
@@ -285,7 +285,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 1. 串口与诊断日志
 2. `SystemStateMachine.begin` → 回滚确认（新镜像可启动性不依赖传感器）
 3. `WaveModule.begin` → `LaserModule.begin` → 状态机挂接测量事实 → 启动 `LaserTask`
-4. 命令总线挂接 `LegacyCommandAdapter`；BLE 挂接断连协调器和快照源
+4. 命令总线挂接 `CommandDispatcher`；BLE 挂接断连协调器和快照源
 5. 等待测量启动结果，按型号确定广播名
 6. `BleTransport.begin` → 事件总线接到 BLE（启动期样本由 `SNAPSHOT` 补齐）
 
@@ -317,7 +317,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 ```text
 开始律动
 APP WAVE:SET + WAVE:START → BLE RX 回调入控制队列 → BleCtrl 校验会话
-→ CommandDecoder::decode → CommandBus → LegacyCommandAdapter → WaveCommandService
+→ CommandDecoder::decode → CommandBus → CommandDispatcher → WaveCommandService
 → SystemStateMachine::requestStart（开始门禁）→ setState(RUNNING) → WaveModule::start
 → BleTx 回 ACK（拒绝时回 NACK:<原因>）
 
@@ -357,7 +357,7 @@ BLE onConnect 回调 → 投递控制队列 → BleCtrl 校验当前连接
 | 用途 | 接口 |
 |---|---|
 | 编解码 | `CommandDecoder::decode`、`EventEncoder::encode` / `encodeSnapshot` |
-| 命令分派 | `CommandBus::dispatch` → `LegacyCommandAdapter` → `services/*CommandService::handle` |
+| 命令分派 | `CommandBus::dispatch` → `CommandDispatcher` → `services/*CommandService::handle` |
 | 事件 | `EventBus::publish` → `BleTransport::onEvent` |
 | 连接生命周期 | `BleLifecycleCoordinator::onBleConnected` / `onBleDisconnect` |
 | 状态机 | `requestStart` / `requestStop` / `onUserOff` / `setRuntimeReady` / `setStartReadiness` / `decideFallSuspectedAction` / `applyFallSuspectedAction` / `onBleConnected` / `onBleDisconnected` / `setSensorHealthy` / `snapshot` |
@@ -393,7 +393,7 @@ Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`�
 | 3 | 核心状态机单测（**已补单线程与并发检测**） | 2026-12-01 新增 `python3 tools/run_state_machine_unit_tests.py`：原样编译 `SystemStateMachine.cpp`，23 个场景、147 项检查，覆盖开始门禁、离台/摔倒/断连/测量不可用、降级路径、故障恢复计时、“只有 RUNNING 才输出”不变式；5 个人为注入的缺陷均被测出。2026-12-09 补充：并发检测已通过（第 6.5 节）；新增命令解析特征测试与 `RhythmStateJudge` 测试；全部主机测试经 `tools/run_host_tests.py` 接入 CI。仍未覆盖：真机时序；`LaserModule`、`BleTransport`、`WaveModule` 仍无主机测试 | `LaserModule` 拆分（R7）前补齐其主机测试 |
 | 4 | 开始就绪写入点分散 | `LaserModule.cpp` 内 13 处 `setStartReadiness` | 收敛为一个就绪事实出口，④ 仍是最终裁决 |
 | 5 | 配置集中在一个文件（**部分完成，R3**：安全策略与 BLE 标识已拆出；测量阈值仍在 `GlobalConfig.h`） | `GlobalConfig.h` 240 行，混放引脚、阈值、UUID、安全策略 | 按功能区拆分，安全策略单独成文件 |
-| 6 | 命名与死代码（**部分完成，R3**：已删 `ProtocolCodec`、`setWave`、状态机三个空壳方法；更名与 `HubAckBuilder.h` 归位与 1.1.5 冲突，留 R7） | `LegacyCommandAdapter` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；`HubAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
+| 6 | 命名与死代码（**部分完成，R3**：已删 `ProtocolCodec`、`setWave`、状态机三个空壳方法；更名与 `services/CommandAckBuilder.h` 归位与 1.1.5 冲突，留 R7） | `CommandDispatcher` 实为主分派器；`ProtocolCodec` 无引用；`WaveModule::setEnable/setWave` 无调用；`services/CommandAckBuilder.h` 位于 `src/` 根 | 更名、删除或归位 |
 | 7 | 目录不反映分区 | ⑥⑦⑧ 的 30 多个文件都在 `modules/laser/`；`core/` 混放协议、裁决、诊断、接口 | 分到 `modules/measurement/`、`judgement/`、`storage/` 与 `core/` 子目录；等 1.1.5 分支去留确定后再做 |
 
 第 2–7 项属于内部重构：不改 BLE 命令、回包字段、事件含义，按 [BLE 重构冻结清单](01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md) 审计后分批施工，每批用 `esp32s3_unified` 构建和主机单测验证。

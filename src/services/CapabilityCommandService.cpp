@@ -1,6 +1,6 @@
 #include "CapabilityCommandService.h"
 
-#include "HubAckBuilder.h"
+#include "services/CommandAckBuilder.h"
 #include "core/FirmwareDeviceIdentityProvider.h"
 #include "core/FirmwareSecurityVersionProvider.h"
 #include "core/SystemStateMachine.h"
@@ -28,7 +28,7 @@ bool CapabilityCommandService::handles(CmdType type) const {
 bool CapabilityCommandService::handle(const Command& command,
                                       String& outAck) const {
   if (!stateMachine_ || !laserModule_) {
-    outAck = HubAckBuilder::simpleNack("CAPABILITY_SERVICE_UNAVAILABLE");
+    outAck = CommandAckBuilder::simpleNack("CAPABILITY_SERVICE_UNAVAILABLE");
     return false;
   }
 
@@ -53,7 +53,7 @@ bool CapabilityCommandService::handle(const Command& command,
           snapshot.startReady ? 1 : 0,
           snapshot.baselineReady ? 1 : 0,
           topStateName(snapshot.topState));
-      outAck = HubAckBuilder::cap(
+      outAck = CommandAckBuilder::cap(
           FW_VER,
           FW_BUILD_ID,
           FW_BOARD_ID,
@@ -76,7 +76,7 @@ bool CapabilityCommandService::handle(const Command& command,
           "[DEVICE_IDENTITY] result=ok version=%d id_suffix=%s\n",
           FirmwareDeviceIdentityProvider::kIdentityVersion,
           FirmwareDeviceIdentityProvider::logSuffix(deviceId).c_str());
-      outAck = HubAckBuilder::deviceIdentity(
+      outAck = CommandAckBuilder::deviceIdentity(
           deviceId,
           FirmwareDeviceIdentityProvider::kIdentityVersion);
       return true;
@@ -85,7 +85,7 @@ bool CapabilityCommandService::handle(const Command& command,
     case CmdType::DEVICE_INFO_QUERY: {
       FirmwareSecurityVersionFacts facts{};
       const bool readSecurity = FirmwareSecurityVersionProvider::read(facts);
-      outAck = HubAckBuilder::deviceInfo(FW_VER,
+      outAck = CommandAckBuilder::deviceInfo(FW_VER,
           readSecurity ? &facts.appSecurityVersion : nullptr,
           laserModule_->activeConfigNamespace());
       SW_VERBOSE_SERIAL_PRINTF("[DEVICE_INFO] %s\n", outAck.c_str());
@@ -105,7 +105,7 @@ bool CapabilityCommandService::handle(const Command& command,
           static_cast<unsigned long>(facts.efuseSecurityVersion),
           static_cast<unsigned long>(facts.currentSecurityVersion),
           facts.appAntiRollbackGate ? 1 : 0);
-      outAck = HubAckBuilder::deviceSecurity(
+      outAck = CommandAckBuilder::deviceSecurity(
           facts.appSecurityVersion,
           facts.efuseSecurityVersion,
           facts.currentSecurityVersion,
@@ -117,11 +117,11 @@ bool CapabilityCommandService::handle(const Command& command,
       // Legacy clients may still send this command. Readiness is now an ESP32
       // local decision, so acknowledge the current projection without letting
       // an APP command mutate it.
-      outAck = HubAckBuilder::degradedStart(stateMachine_->snapshot());
+      outAck = CommandAckBuilder::degradedStart(stateMachine_->snapshot());
       return true;
 
     default:
-      outAck = HubAckBuilder::unsupported();
+      outAck = CommandAckBuilder::unsupported();
       return false;
   }
 }

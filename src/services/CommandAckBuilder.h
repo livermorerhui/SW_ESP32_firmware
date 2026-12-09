@@ -6,7 +6,7 @@
 #include "core/ProtocolSupport.h"
 #include "modules/laser/CalibrationModelStore.h"
 
-namespace HubAckBuilder {
+namespace CommandAckBuilder {
 
 inline void appendKeyValue(String& out, const char* key, const char* value) {
   out += key;
@@ -382,4 +382,4 @@ inline String streamSubscription(bool enabled, uint8_t rateHz) {
   return out;
 }
 
-}  // namespace HubAckBuilder
+}  // namespace CommandAckBuilder

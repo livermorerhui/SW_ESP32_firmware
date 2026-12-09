@@ -227,7 +227,7 @@ wave->setEnable(true);
 
 ### 9.2 模块划分原则
 - 单一职责：采样、控制、通信、状态治理分离。
-- 统一入口：控制流经 `CommandBus + LegacyCommandAdapter + services/` 命令服务。
+- 统一入口：控制流经 `CommandBus + CommandDispatcher + services/` 命令服务。
 - 统一出口：事件流经 `EventBus`。
 
 ### 9.3 跨模块调用约束
@@ -335,8 +335,8 @@ pio run -t upload --upload-port <PORT>
 ### 13.1 修改 BLE 协议：需要改哪些文件
 - 指令解析：`src/core/CommandDecoder.cpp`
 - 命令类型定义：`src/core/CommandBus.h`
-- 命令处理分发：`src/services/LegacyCommandAdapter.cpp` → 对应 `src/services/*CommandService.cpp`
-- ACK/NACK 构造：`src/HubAckBuilder.h`
+- 命令处理分发：`src/services/CommandDispatcher.cpp` → 对应 `src/services/*CommandService.cpp`
+- ACK/NACK 构造：`src/services/CommandAckBuilder.h`
 - 事件编码：`src/core/EventEncoder.cpp`（`encode` / `encodeSnapshot`）
 - 改动前先按 [BLE 重构冻结清单](../01_ble_protocol/esp32_ble_safe_refactor_freeze_checklist.md) 判断是否属于正式协议变更
 - BLE 传输实现：`src/transport/ble/BleTransport.cpp/.h`
