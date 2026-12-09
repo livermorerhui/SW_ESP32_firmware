@@ -235,6 +235,8 @@ Restore details:
 - A restore failure is never reported as a clean cancel: the device would boot the new image on the next power cycle. The APP must not show 「设备会保留当前版本」 for `BOOT_SWITCH_FAILED`.
 - Retry safety: `esp_ota_begin` erases the update partition. Before erasing, `ota_begin` checks whether the boot selection points at that partition (only possible after a failed restore) and restores it first; if that restore fails too, `ota_begin` is rejected with `BOOT_SWITCH_FAILED`, message `begin_boot_restore_failed`, and nothing is erased.
 
+Task ownership (code-verified 2026-12-09, A10): every OTA state change, ESP-IDF OTA call (`esp_ota_begin/write/end/abort`, boot-partition set/restore) and OTA status notify runs on the `BleOta` task. The OTA data characteristic's write callback runs on the Bluedroid `BTC_TASK` (core 0, priority 19, 3072-byte stack), while `BleOta` runs on core 1; when the callback cannot queue a data write it only records the rejection in `FirmwareOtaRxOverflowLatch` (an atomic counter) and tries to queue a payload-less `RX_OVERFLOW` wake-up event. `BleOta` takes the record before processing its next queued message and fails the session with `RX_QUEUE_FULL` using the per-state effect above (`RECEIVING` → `esp_ota_abort`; `READY_TO_REBOOT` → boot restored, or `BOOT_SWITCH_FAILED` if the restore fails; `IDLE` / `FAILED` → dropped). Several rejected writes before `BleOta` runs produce one `RX_QUEUE_FULL`. Before this change the callback called `fail()` itself, so `esp_ota_abort()` could free the write handle while `BleOta` was inside `esp_ota_write()`, or a `VERIFYING` failure could be overwritten by `BleOta` moving on to `READY_TO_REBOOT` with the new image selected. Wire format and codes are unchanged; host tests: `tools/run_evaluator_unit_tests.py` (`test_firmware_ota_rx_overflow_*`), `tools/run_ota_abort_policy_unit_tests.py` (latch, multi-thread). Device: pending.
+
 APP rule (cross-repo): once `ota_end` has been sent, the APP no longer offers cancel. Firmware still handles an ABORT after END as above, because older APPs and APP-side failure paths can send it.
 
 Compatibility:
@@ -305,7 +307,7 @@ All user-facing Android text must be Chinese first, with the code in parentheses
 | `APP_ABORT` | The APP aborted OTA after an APP-side failure (not a user cancel). | 升级已中止（APP_ABORT） |
 | `UNSUPPORTED_TRANSFER_MODE` | Requested transfer mode is not supported. | 升级模式不支持（UNSUPPORTED_TRANSFER_MODE） |
 | `GATT_BUSY` | Android local GATT write queue is busy. | 蓝牙写入繁忙（GATT_BUSY） |
-| `RX_QUEUE_FULL` | ESP32 OTA receive queue is full. | 设备接收队列已满（RX_QUEUE_FULL） |
+| `RX_QUEUE_FULL` | ESP32 OTA receive queue was full and an OTA data write was dropped. Raised by the `BleOta` task (see "Task ownership" above); after `READY_TO_REBOOT` the boot selection is restored first. | 设备接收队列已满（RX_QUEUE_FULL） |
 | `SEQ_DUPLICATE_UNSUPPORTED` | Duplicate chunk cannot be idempotently confirmed. | 固件分片重复且无法确认（SEQ_DUPLICATE_UNSUPPORTED） |
 | `WINDOW_TIMEOUT` | Android did not receive a required window ACK in time. | 窗口确认超时（WINDOW_TIMEOUT） |
 | `WINDOW_OVERFLOW` | Window settings or received chunks exceed allowed limits. | 窗口数据超限（WINDOW_OVERFLOW） |

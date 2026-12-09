@@ -2094,6 +2094,97 @@ void test_firmware_ota_abort_in_idle_is_status_only() {
   assert(ota_abort_calls_stub == 0);
 }
 
+// A data write dropped by the BLE callback (Bluedroid BTC task, core 0) is
+// only recorded there; the session fails when the OTA task services the
+// record, so esp_ota_abort() / the boot restore never run beside the OTA
+// task's own esp_ota_write() / esp_ota_end().
+void test_firmware_ota_rx_overflow_while_receiving_fails_on_ota_task() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  drive_ota_to_receiving(manager, sink);
+  const int framesBeforeOverflow = sink.frames;
+
+  // Producer side: several rejected writes, no OTA side effect.
+  manager.noteRxQueueRejected();
+  manager.noteRxQueueRejected();
+  manager.noteRxQueueRejected();
+  assert(manager.state() == FirmwareOtaState::RECEIVING);
+  assert(ota_abort_calls_stub == 0);
+  assert(sink.frames == framesBeforeOverflow);
+
+  // OTA task side: one RX_QUEUE_FULL failure for all of them.
+  assert(manager.servicePendingRxOverflow());
+  assert(manager.state() == FirmwareOtaState::FAILED);
+  assert(ota_abort_calls_stub == 1);
+  assert(set_boot_partition_calls_stub == 0);
+  assert(boot_selects(running_partition_stub));
+  assert(sink.frames == framesBeforeOverflow + 1);
+  expect_contains(sink.last, "\"code\":\"RX_QUEUE_FULL\"");
+  expect_contains(sink.last, "\"message\":\"rx_queue_full\"");
+  expect_contains(sink.last, "\"state\":\"FAILED\"");
+
+  // Serviced once: nothing pending afterwards.
+  assert(!manager.servicePendingRxOverflow());
+  assert(ota_abort_calls_stub == 1);
+  assert(sink.frames == framesBeforeOverflow + 1);
+}
+
+void test_firmware_ota_rx_overflow_after_verify_keeps_current_version() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  drive_ota_to_ready_to_reboot(manager, sink);
+  const int bootSetsBeforeOverflow = set_boot_partition_calls_stub;
+
+  manager.noteRxQueueRejected();
+  assert(manager.state() == FirmwareOtaState::READY_TO_REBOOT);
+  assert(boot_selects(update_partition_stub));
+  assert(set_boot_partition_calls_stub == bootSetsBeforeOverflow);
+
+  assert(manager.servicePendingRxOverflow());
+  assert(manager.state() == FirmwareOtaState::FAILED);
+  assert(boot_selects(running_partition_stub));
+  assert(set_boot_partition_calls_stub == bootSetsBeforeOverflow + 1);
+  assert(mark_valid_calls_stub == 1);
+  expect_contains(sink.last, "\"code\":\"RX_QUEUE_FULL\"");
+}
+
+void test_firmware_ota_rx_overflow_after_verify_restore_failure_is_reported() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  drive_ota_to_ready_to_reboot(manager, sink);
+
+  set_boot_partition_result_stub = -1;
+  manager.noteRxQueueRejected();
+  assert(manager.servicePendingRxOverflow());
+  assert(manager.state() == FirmwareOtaState::FAILED);
+  assert(boot_selects(update_partition_stub));
+  expect_contains(sink.last, "\"code\":\"BOOT_SWITCH_FAILED\"");
+  expect_contains(sink.last, "\"message\":\"abort_restore_failed\"");
+  expect_not_contains(sink.last, "RX_QUEUE_FULL");
+}
+
+void test_firmware_ota_rx_overflow_without_transfer_is_dropped() {
+  reset_ota_stubs();
+  FirmwareOtaManager manager;
+  RecordingOtaSink sink;
+  manager.begin(nullptr, &sink);
+
+  // Data written with no session (IDLE): serviced as a no-op and cleared, so
+  // it cannot fail a session that starts afterwards.
+  manager.noteRxQueueRejected();
+  assert(!manager.servicePendingRxOverflow());
+  assert(manager.state() == FirmwareOtaState::IDLE);
+  assert(sink.frames == 0);
+  assert(ota_abort_calls_stub == 0);
+
+  assert(manager.handleControlJson(ota_begin_json()) == FirmwareOtaError::NONE);
+  assert(!manager.servicePendingRxOverflow());
+  assert(manager.state() == FirmwareOtaState::PREPARED);
+}
+
 }  // namespace
 
 int main() {
@@ -2150,6 +2241,10 @@ int main() {
   test_firmware_ota_restore_failure_is_reported_and_retried_before_begin();
   test_firmware_ota_abort_during_transfer_only_releases_handle();
   test_firmware_ota_abort_in_idle_is_status_only();
+  test_firmware_ota_rx_overflow_while_receiving_fails_on_ota_task();
+  test_firmware_ota_rx_overflow_after_verify_keeps_current_version();
+  test_firmware_ota_rx_overflow_after_verify_restore_failure_is_reported();
+  test_firmware_ota_rx_overflow_without_transfer_is_dropped();
   std::cout << "evaluator unit tests passed\n";
   return 0;
 }

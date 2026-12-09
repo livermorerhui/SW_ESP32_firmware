@@ -1,9 +1,13 @@
-// Host test for the pure OTA abort policy (no Arduino / ESP-IDF).
+// Host test for the pure OTA abort policy and the RX overflow latch
+// (no Arduino / ESP-IDF).
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
+#include <vector>
 
 #include "ota/FirmwareOtaAbortPolicy.h"
+#include "ota/FirmwareOtaRxOverflowLatch.h"
 #include "ota/FirmwareOtaTypes.h"
 
 namespace {
@@ -58,8 +62,49 @@ void testReportedErrorAfterRestore() {
       "restore failed -> BOOT_SWITCH_FAILED, never a clean cancel");
   expect(reportedErrorAfterRestore(FirmwareOtaError::BLE_DISCONNECTED, false) == FirmwareOtaError::BOOT_SWITCH_FAILED,
       "restore failed after disconnect -> BOOT_SWITCH_FAILED");
+  expect(reportedErrorAfterRestore(FirmwareOtaError::RX_QUEUE_FULL, true) == FirmwareOtaError::RX_QUEUE_FULL,
+      "restored after RX overflow -> RX_QUEUE_FULL");
+  expect(reportedErrorAfterRestore(FirmwareOtaError::RX_QUEUE_FULL, false) == FirmwareOtaError::BOOT_SWITCH_FAILED,
+      "restore failed after RX overflow -> BOOT_SWITCH_FAILED");
   expect(std::strcmp(FirmwareOtaAbortPolicy::kAbortRestoreFailedDetail, "abort_restore_failed") == 0,
       "restore failure detail");
+}
+
+void testRxOverflowLatchSingleTask() {
+  FirmwareOtaRxOverflowLatch latch;
+  expect(latch.takeRejectedWrites() == 0, "fresh latch has nothing pending");
+  latch.noteRejectedWrite();
+  latch.noteRejectedWrite();
+  expect(latch.takeRejectedWrites() == 2, "rejections collapse into one take");
+  expect(latch.takeRejectedWrites() == 0, "take clears the latch");
+}
+
+// Producers stand in for the BLE stack callback, the consumer for the OTA
+// task. Every rejection is seen by exactly one take: none lost, none doubled.
+void testRxOverflowLatchAcrossThreads() {
+  constexpr int kProducers = 4;
+  constexpr uint32_t kNotesPerProducer = 20000;
+  FirmwareOtaRxOverflowLatch latch;
+  std::vector<std::thread> producers;
+  producers.reserve(kProducers);
+  for (int i = 0; i < kProducers; ++i) {
+    producers.emplace_back([&latch]() {
+      for (uint32_t n = 0; n < kNotesPerProducer; ++n) {
+        latch.noteRejectedWrite();
+      }
+    });
+  }
+  uint64_t taken = 0;
+  for (int round = 0; round < 1000; ++round) {
+    taken += latch.takeRejectedWrites();
+  }
+  for (std::thread& producer : producers) {
+    producer.join();
+  }
+  taken += latch.takeRejectedWrites();
+  expect(taken == static_cast<uint64_t>(kProducers) * kNotesPerProducer,
+      "every concurrent rejection is taken exactly once");
+  expect(latch.takeRejectedWrites() == 0, "latch empty after the producers finish");
 }
 
 void testReconfirmRunningImage() {
@@ -73,6 +118,8 @@ void testWireNames() {
   expect(std::strcmp(firmwareOtaErrorCodeName(FirmwareOtaError::USER_CANCEL), "USER_CANCEL") == 0, "USER_CANCEL name");
   expect(std::strcmp(firmwareOtaErrorCodeName(FirmwareOtaError::BOOT_SWITCH_FAILED), "BOOT_SWITCH_FAILED") == 0,
       "BOOT_SWITCH_FAILED name");
+  expect(std::strcmp(firmwareOtaErrorCodeName(FirmwareOtaError::RX_QUEUE_FULL), "RX_QUEUE_FULL") == 0,
+      "RX_QUEUE_FULL name");
   expect(std::strcmp(firmwareOtaStateName(FirmwareOtaState::READY_TO_REBOOT), "READY_TO_REBOOT") == 0,
       "READY_TO_REBOOT name");
 }
@@ -84,6 +131,8 @@ int main() {
   testReasonMapping();
   testReportedErrorAfterRestore();
   testReconfirmRunningImage();
+  testRxOverflowLatchSingleTask();
+  testRxOverflowLatchAcrossThreads();
   testWireNames();
   std::printf("ota abort policy tests passed (%d checks)\n", checks);
   return 0;
