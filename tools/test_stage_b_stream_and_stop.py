@@ -523,7 +523,7 @@ def compile_and_run(source: str, label: str, directory: Path) -> None:
 def main() -> None:
     ble = (ROOT / "src/transport/ble/BleTransport.cpp").read_text()
     state = (ROOT / "src/core/SystemStateMachine.cpp").read_text()
-    laser = (ROOT / "src/modules/laser/LaserModule.cpp").read_text()
+    laser = (ROOT / "src/modules/laser/LaserModuleConfiguration.cpp").read_text()
     ble_methods = "\n\n".join(
         method(ble, signature)
         for signature in (
