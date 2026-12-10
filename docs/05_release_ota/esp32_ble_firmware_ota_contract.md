@@ -168,10 +168,10 @@ Runtime short aliases:
 ```
 
 ```json
-{"type":"ota_abort","reason":"USER_CANCEL"}
+{"type":"ota_abort","reason":"APP_ABORT"}
 ```
 
-`reason` values: `USER_CANCEL` (the user pressed cancel), `APP_ABORT` (the APP gave up after an APP-side failure), `BLE_DISCONNECTED`. A missing or unknown `reason` is reported as `APP_ABORT`. Firmware behaviour per state is defined in [ABORT semantics by state](#abort-semantics-by-state).
+`reason` values: `USER_CANCEL` (the user pressed cancel; no current APP sends it, see below), `APP_ABORT` (the APP gave up after an APP-side failure), `BLE_DISCONNECTED`. A missing or unknown `reason` is reported as `APP_ABORT`. Firmware behaviour per state is defined in [ABORT semantics by state](#abort-semantics-by-state).
 
 ```json
 {"type":"ota_reboot"}
@@ -237,11 +237,11 @@ Restore details:
 
 Task ownership (code-verified 2026-12-09, A10): every OTA state change, ESP-IDF OTA call (`esp_ota_begin/write/end/abort`, boot-partition set/restore) and OTA status notify runs on the `BleOta` task. The OTA data characteristic's write callback runs on the Bluedroid `BTC_TASK` (core 0, priority 19, 3072-byte stack), while `BleOta` runs on core 1; when the callback cannot queue a data write it only records the rejection in `FirmwareOtaRxOverflowLatch` (an atomic counter) and tries to queue a payload-less `RX_OVERFLOW` wake-up event. `BleOta` takes the record before processing its next queued message and fails the session with `RX_QUEUE_FULL` using the per-state effect above (`RECEIVING` → `esp_ota_abort`; `READY_TO_REBOOT` → boot restored, or `BOOT_SWITCH_FAILED` if the restore fails; `IDLE` / `FAILED` → dropped). Several rejected writes before `BleOta` runs produce one `RX_QUEUE_FULL`. Before this change the callback called `fail()` itself, so `esp_ota_abort()` could free the write handle while `BleOta` was inside `esp_ota_write()`, or a `VERIFYING` failure could be overwritten by `BleOta` moving on to `READY_TO_REBOOT` with the new image selected. Wire format and codes are unchanged; host tests: `tools/run_evaluator_unit_tests.py` (`test_firmware_ota_rx_overflow_*`), `tools/run_ota_abort_policy_unit_tests.py` (latch, multi-thread). Device: pending.
 
-APP rule (cross-repo): once `ota_end` has been sent, the APP no longer offers cancel. Firmware still handles an ABORT after END as above, because older APPs and APP-side failure paths can send it.
+APP rule (cross-repo, user decision 2026-12-09, replaces "cancel only while transferring"): the APPs offer **no** firmware-upgrade cancel at all. Android and iOS send only `APP_ABORT`, after an APP-side failure or when the upgrade task is torn down before `ota_end`. Firmware still accepts `USER_CANCEL` from older APPs and still handles an ABORT or BLE disconnect after END as above (restore the running image); that protection stays.
 
 Compatibility:
 
-- `APP_ABORT` is a new error code. iOS already sends `reason=APP_ABORT` for APP-side failures; older firmware reported it as `USER_CANCEL`. Android sends `USER_CANCEL` for both user cancel and failures; that stays `USER_CANCEL`, which only affects the label, not the effect.
+- `APP_ABORT` is a new error code. iOS already sends `reason=APP_ABORT` for APP-side failures; older firmware reported it as `USER_CANCEL`. Older Android builds sent `USER_CANCEL` for both user cancel and failures; that stays `USER_CANCEL`, which only affects the label, not the effect. Since 2026-12-09 both APPs send only `APP_ABORT`.
 - A missing or unknown `reason` changed from `USER_CANCEL` to `APP_ABORT`. No current APP sends either.
 - `BLE_DISCONNECTED` after `READY_TO_REBOOT` (APP gone before `ota_reboot`) now also keeps the current version, instead of silently switching on the next power cycle.
 - APPs must add `APP_ABORT` to their error mapping; an unknown code falls back to the APP's generic failure text.
@@ -303,7 +303,7 @@ All user-facing Android text must be Chinese first, with the code in parentheses
 | `VERIFY_FAILED` | `esp_ota_end` or sha256 validation failed. | 固件校验没通过（VERIFY_FAILED） |
 | `BOOT_SWITCH_FAILED` | `esp_ota_set_boot_partition` failed. With message `abort_restore_failed` / `begin_boot_restore_failed`: the boot partition could not be switched back to the running image after an abort or failure in `READY_TO_REBOOT`; the next power cycle may boot the new image. | 设备切换新固件失败（BOOT_SWITCH_FAILED） |
 | `BLE_DISCONNECTED` | BLE disconnected during OTA. | 蓝牙连接中断（BLE_DISCONNECTED） |
-| `USER_CANCEL` | User canceled OTA. | 已取消升级（USER_CANCEL） |
+| `USER_CANCEL` | User canceled OTA. Older APPs only; current APPs offer no cancel (2026-12-09) and have no text for it. | — |
 | `APP_ABORT` | The APP aborted OTA after an APP-side failure (not a user cancel). | 升级已中止（APP_ABORT） |
 | `UNSUPPORTED_COMMAND` | Unknown required control `type`. | 设备不支持这种升级方式（UNSUPPORTED_COMMAND） |
 | `UNSUPPORTED_TRANSFER_MODE` | Requested transfer mode is not supported. | 设备不支持这种升级方式（UNSUPPORTED_TRANSFER_MODE） |
