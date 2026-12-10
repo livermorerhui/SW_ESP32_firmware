@@ -293,29 +293,29 @@ All user-facing Android text must be Chinese first, with the code in parentheses
 | Code | Meaning | User-facing text |
 | --- | --- | --- |
 | `BUSY_RUNNING` | Training or wave output is active. | 设备正在运行，无法升级（BUSY_RUNNING） |
-| `UNSUPPORTED_BOARD` | Firmware package target board does not match. | 固件型号不匹配（UNSUPPORTED_BOARD） |
-| `IMAGE_TOO_LARGE` | Image does not fit inactive app partition. | 固件包过大（IMAGE_TOO_LARGE） |
-| `INVALID_METADATA` | Begin metadata is missing or malformed. | 固件信息不完整（INVALID_METADATA） |
-| `INVALID_STATE` | Request is invalid for current OTA state. | 升级状态不正确（INVALID_STATE） |
-| `SEQ_MISMATCH` | Chunk sequence is not expected. | 固件分片顺序错误（SEQ_MISMATCH） |
-| `OFFSET_MISMATCH` | Chunk offset is not expected. | 固件分片偏移错误（OFFSET_MISMATCH） |
-| `WRITE_FAILED` | `esp_ota_write` failed. | 写入固件失败（WRITE_FAILED） |
-| `VERIFY_FAILED` | `esp_ota_end` or sha256 validation failed. | 固件校验未通过（VERIFY_FAILED） |
-| `BOOT_SWITCH_FAILED` | `esp_ota_set_boot_partition` failed. With message `abort_restore_failed` / `begin_boot_restore_failed`: the boot partition could not be switched back to the running image after an abort or failure in `READY_TO_REBOOT`; the next power cycle may boot the new image. | 设置启动分区失败（BOOT_SWITCH_FAILED） |
+| `UNSUPPORTED_BOARD` | Firmware package target board does not match. | 固件和设备型号不匹配（UNSUPPORTED_BOARD） |
+| `IMAGE_TOO_LARGE` | Image does not fit inactive app partition. | 固件包太大，设备装不下（IMAGE_TOO_LARGE） |
+| `INVALID_METADATA` | Begin metadata is missing or malformed. | 固件包信息不完整（INVALID_METADATA） |
+| `INVALID_STATE` | Request is invalid for current OTA state. | 设备暂时不能升级（INVALID_STATE） |
+| `SEQ_MISMATCH` | Chunk sequence is not expected. | 固件传输出错（SEQ_MISMATCH） |
+| `OFFSET_MISMATCH` | Chunk offset is not expected. | 固件传输出错（OFFSET_MISMATCH） |
+| `WRITE_FAILED` | `esp_ota_write` failed. | 设备写入固件失败（WRITE_FAILED） |
+| `VERIFY_FAILED` | `esp_ota_end` or sha256 validation failed. | 固件校验没通过（VERIFY_FAILED） |
+| `BOOT_SWITCH_FAILED` | `esp_ota_set_boot_partition` failed. With message `abort_restore_failed` / `begin_boot_restore_failed`: the boot partition could not be switched back to the running image after an abort or failure in `READY_TO_REBOOT`; the next power cycle may boot the new image. | 设备切换新固件失败（BOOT_SWITCH_FAILED） |
 | `BLE_DISCONNECTED` | BLE disconnected during OTA. | 蓝牙连接中断（BLE_DISCONNECTED） |
-| `USER_CANCEL` | User canceled OTA. | 用户已取消升级（USER_CANCEL） |
+| `USER_CANCEL` | User canceled OTA. | 已取消升级（USER_CANCEL） |
 | `APP_ABORT` | The APP aborted OTA after an APP-side failure (not a user cancel). | 升级已中止（APP_ABORT） |
-| `UNSUPPORTED_TRANSFER_MODE` | Requested transfer mode is not supported. | 升级模式不支持（UNSUPPORTED_TRANSFER_MODE） |
-| `GATT_BUSY` | Android local GATT write queue is busy. | 蓝牙写入繁忙（GATT_BUSY） |
-| `RX_QUEUE_FULL` | ESP32 OTA receive queue was full and an OTA data write was dropped. Raised by the `BleOta` task (see "Task ownership" above); after `READY_TO_REBOOT` the boot selection is restored first. | 设备接收队列已满（RX_QUEUE_FULL） |
-| `SEQ_DUPLICATE_UNSUPPORTED` | Duplicate chunk cannot be idempotently confirmed. | 固件分片重复且无法确认（SEQ_DUPLICATE_UNSUPPORTED） |
-| `WINDOW_TIMEOUT` | Android did not receive a required window ACK in time. | 窗口确认超时（WINDOW_TIMEOUT） |
-| `WINDOW_OVERFLOW` | Window settings or received chunks exceed allowed limits. | 窗口数据超限（WINDOW_OVERFLOW） |
-| `VERSION_CONFIRM_FAILED` | Android could not confirm post-reboot identity. | 版本确认失败（VERSION_CONFIRM_FAILED） |
-| `MANIFEST_SIGNATURE_INVALID` | Release manifest signature is invalid. | 固件签名无效（MANIFEST_SIGNATURE_INVALID） |
-| `MANIFEST_EXPIRED` | Release manifest is expired. | 固件签名已过期（MANIFEST_EXPIRED） |
-| `ROLLBACK_CONFIRM_FAILED` | New firmware failed rollback confirmation. | 回退确认失败（ROLLBACK_CONFIRM_FAILED） |
-| `INTERNAL_ERROR` | Unexpected firmware error. | 设备内部错误（INTERNAL_ERROR） |
+| `UNSUPPORTED_TRANSFER_MODE` | Requested transfer mode is not supported. | 设备不支持这种升级方式（UNSUPPORTED_TRANSFER_MODE） |
+| `GATT_BUSY` | Android local GATT write queue is busy. | 手机蓝牙繁忙（GATT_BUSY） |
+| `RX_QUEUE_FULL` | ESP32 OTA receive queue was full and an OTA data write was dropped. Raised by the `BleOta` task (see "Task ownership" above); after `READY_TO_REBOOT` the boot selection is restored first. | 设备来不及接收数据（RX_QUEUE_FULL） |
+| `SEQ_DUPLICATE_UNSUPPORTED` | Duplicate chunk cannot be idempotently confirmed. | 固件传输出错（SEQ_DUPLICATE_UNSUPPORTED） |
+| `WINDOW_TIMEOUT` | Android did not receive a required window ACK in time. | 设备响应超时（WINDOW_TIMEOUT） |
+| `WINDOW_OVERFLOW` | Window settings or received chunks exceed allowed limits. | 固件传输出错（WINDOW_OVERFLOW） |
+| `VERSION_CONFIRM_FAILED` | Android could not confirm post-reboot identity. | 无法确认升级后的版本（VERSION_CONFIRM_FAILED） |
+| `MANIFEST_SIGNATURE_INVALID` | Release manifest signature is invalid. | 固件包签名无效，不能安装（MANIFEST_SIGNATURE_INVALID） |
+| `MANIFEST_EXPIRED` | Release manifest is expired. | 固件包已过期，不能安装（MANIFEST_EXPIRED） |
+| `ROLLBACK_CONFIRM_FAILED` | New firmware failed rollback confirmation. | 无法确认新固件正常运行（ROLLBACK_CONFIRM_FAILED） |
+| `INTERNAL_ERROR` | Unexpected firmware error. | 设备内部出错（INTERNAL_ERROR） |
 
 ## Android Ownership Rules
 
