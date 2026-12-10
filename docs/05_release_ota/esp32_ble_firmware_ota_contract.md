@@ -241,7 +241,7 @@ APP rule (cross-repo, user decision 2026-12-09, replaces "cancel only while tran
 
 Compatibility:
 
-- `APP_ABORT` is a new error code. iOS already sends `reason=APP_ABORT` for APP-side failures; older firmware reported it as `USER_CANCEL`. Android sends `USER_CANCEL` for both user cancel and failures; that stays `USER_CANCEL`, which only affects the label, not the effect.
+- `APP_ABORT` is a new error code. iOS already sends `reason=APP_ABORT` for APP-side failures; older firmware reported it as `USER_CANCEL`. Older Android builds sent `USER_CANCEL` for both user cancel and failures; that stays `USER_CANCEL`, which only affects the label, not the effect. Since 2026-12-09 both APPs send only `APP_ABORT`.
 - A missing or unknown `reason` changed from `USER_CANCEL` to `APP_ABORT`. No current APP sends either.
 - `BLE_DISCONNECTED` after `READY_TO_REBOOT` (APP gone before `ota_reboot`) now also keeps the current version, instead of silently switching on the next power cycle.
 - APPs must add `APP_ABORT` to their error mapping; an unknown code falls back to the APP's generic failure text.
