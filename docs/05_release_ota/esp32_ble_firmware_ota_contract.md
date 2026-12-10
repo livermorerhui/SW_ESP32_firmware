@@ -305,6 +305,7 @@ All user-facing Android text must be Chinese first, with the code in parentheses
 | `BLE_DISCONNECTED` | BLE disconnected during OTA. | 蓝牙连接中断（BLE_DISCONNECTED） |
 | `USER_CANCEL` | User canceled OTA. | 已取消升级（USER_CANCEL） |
 | `APP_ABORT` | The APP aborted OTA after an APP-side failure (not a user cancel). | 升级已中止（APP_ABORT） |
+| `UNSUPPORTED_COMMAND` | Unknown required control `type`. | 设备不支持这种升级方式（UNSUPPORTED_COMMAND） |
 | `UNSUPPORTED_TRANSFER_MODE` | Requested transfer mode is not supported. | 设备不支持这种升级方式（UNSUPPORTED_TRANSFER_MODE） |
 | `GATT_BUSY` | Android local GATT write queue is busy. | 手机蓝牙繁忙（GATT_BUSY） |
 | `RX_QUEUE_FULL` | ESP32 OTA receive queue was full and an OTA data write was dropped. Raised by the `BleOta` task (see "Task ownership" above); after `READY_TO_REBOOT` the boot selection is restored first. | 设备来不及接收数据（RX_QUEUE_FULL） |
@@ -314,8 +315,10 @@ All user-facing Android text must be Chinese first, with the code in parentheses
 | `VERSION_CONFIRM_FAILED` | Android could not confirm post-reboot identity. | 无法确认升级后的版本（VERSION_CONFIRM_FAILED） |
 | `MANIFEST_SIGNATURE_INVALID` | Release manifest signature is invalid. | 固件包签名无效，不能安装（MANIFEST_SIGNATURE_INVALID） |
 | `MANIFEST_EXPIRED` | Release manifest is expired. | 固件包已过期，不能安装（MANIFEST_EXPIRED） |
+| `ANTI_ROLLBACK_BLOCKED` | APP-side: manifest security version is below the allowed floor (not sent by firmware). | 固件版本太旧，不能安装（ANTI_ROLLBACK_BLOCKED） |
 | `ROLLBACK_CONFIRM_FAILED` | New firmware failed rollback confirmation. | 无法确认新固件正常运行（ROLLBACK_CONFIRM_FAILED） |
 | `INTERNAL_ERROR` | Unexpected firmware error. | 设备内部出错（INTERNAL_ERROR） |
+| `UNKNOWN` | APP-side: a code the APP does not recognize. | 升级失败（UNKNOWN） |
 
 ## Android Ownership Rules
 
