@@ -138,9 +138,10 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 ### ⑧ 校准与配置存储区（目前都在 `modules/laser/` 与 `core/`）
 | 模块 | 说明 |
 |---|---|
-| `DeviceConfigStore`、`core/DeviceConfig`、`core/DeviceConfigPorts` | 型号、激光安装、传感器配置持久化 |
-| `ProfileEmptyDistanceStore` | 分传感器画像的空载距离 |
-| `CalibrationModelStore`、`CalibrationRuntime` | 校准模型（线性/二次）与有效零点 |
+| `ProductConfigStore` | 运行期唯一的持久化入口（1.1.5 起）：NVS 命名空间 `device_cfg`，保存型号/传感器画像、空载距离、体重模型；旧命名空间 `scale_cal` 只在 Base 导入、型号诊断和兼容写入时访问 |
+| `DeviceConfigStore`、`core/DeviceConfig`、`core/DeviceConfigPorts` | 型号、激光安装、传感器配置的记录类型、状态名与校验；`load/save` 目前只有主机测试调用 |
+| `ProfileEmptyDistanceStore` | 空载距离记录的编码与校验，供 `ProductConfigStore` 使用；`load/set/clear` 目前只有主机测试调用 |
+| `CalibrationModelStore`、`CalibrationRuntime` | 校准模型（线性/二次）的类型与有效性检查（有限、单调），以及有效零点；模型的读写在 `ProductConfigStore` |
 | `LaserConfigurationRuntime` | 上述配置在运行时的组合视图 |
 
 ### ⑨ OTA 与设备身份区
@@ -232,7 +233,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | 每样本流水线 | 读取（`LaserMeasurementReader`）→ 健康状态与退避探测（`MeasurementHealthStateMachine`、`MeasurementAvailabilityProbePolicy`）→ 发布测量样本（`MeasurementPlane`，`EVT:STREAM`）→ 体重换算（`CalibrationRuntime`）→ 稳定判定（`LaserStableWindow`、`LaserStabilityRuntime`）→ 在台判定（`PresenceContractEvaluator`）→ 距离状态链（`DistanceStateChain`）→ 律动中判定（`RhythmStateJudge`）→ 摔倒候选 → 影子评估（`MotionSafetyShadowEvaluator`）→ 运行总结（`RunSummaryCollector`）→ 经 `LaserStatePort` 通知 ④ |
 | 判定组件 | 大多是“输入结构体 → 结果结构体”的纯逻辑类，不持有 BLE 或波形，便于主机单测；动作统一交给 ④ |
 | 配置事务 | 型号/传感器/空载/校准写入在 `BleCtrl` 里执行，由 `profileTransitionMutex` 与采样循环互斥（循环每轮持锁，不跨 `vTaskDelay`）；切换传感器时用 `readerEpoch` 让旧样本作废 |
-| 存储 | `LaserModule` 打开 NVS 命名空间 `scale_cal`，把句柄交给 `DeviceConfigStore`（型号/激光）、`ProfileEmptyDistanceStore`（空载）、`CalibrationModelStore`（校准模型）；写入后回读校验 |
+| 存储 | `LaserModule` 通过 `ProductConfigStore` 读写 NVS 命名空间 `device_cfg`（型号/画像、空载距离、体重模型）；旧命名空间 `scale_cal` 只用于 Base 导入、型号诊断和兼容写入 |
 | 对外接口 | 实现 `MeasurementFacts`（供 ④ 查询在台、基线、配置是否有效等）和 `IDeviceConfigOwner`（供 ③ 写配置） |
 
 ### 5.7 ⑨ OTA 与设备身份

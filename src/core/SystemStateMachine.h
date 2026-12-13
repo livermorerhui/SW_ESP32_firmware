@@ -42,10 +42,7 @@ public:
   void applyFallSuspectedAction(const FallStopActionDecision& decision) override;
   FallStopActionDecision handleFallSuspected(VerificationStopSource source) override;
   void setMotionSamplingMode(bool enabled);
-  bool motionSamplingModeEnabled() const;
-  void setDegradedStartAuthorized(bool enabled);
   bool degradedStartAvailable() const;
-  bool degradedStartAuthorized() const;
   void setRuntimeReady(bool ready) override;
   void setStartReadiness(bool ready, float stableWeightKg) override;
   bool startReady() const;
@@ -119,7 +116,6 @@ private:
   uint32_t clear_candidate_ms = 0;
   bool fall_stop_enabled = FALL_STOP_ENABLED_DEFAULT;
   bool motion_sampling_mode_enabled = false;
-  bool degraded_start_authorized = false;
   uint32_t last_suppressed_fall_notice_ms = 0;
   bool leave_stop_enabled = LEAVE_STOP_ENABLED_DEFAULT;
   uint32_t last_suppressed_leave_notice_ms = 0;

@@ -52,19 +52,21 @@ bool WaveCommandService::handle(const Command& command, String& outAck) const {
 
     case CmdType::WAVE_START: {
       HumanReadableLog::command("开始波形输出");
-      const PlatformSnapshot snapshot = stateMachine_->snapshot();
-      SW_VERBOSE_SERIAL_PRINTF(
-          "[LAYER:COMMAND_DISPATCH] cmd=WAVE:START owner=SystemStateMachine::requestStart top_state=%s runtime_ready=%d start_ready=%d baseline_ready=%d platform_model=%s laser_installed=%d laser_available=%d protection_degraded=%d degraded_start_available=%d degraded_start_enabled=%d\n",
-          topStateName(snapshot.topState),
-          snapshot.runtimeReady ? 1 : 0,
-          snapshot.startReady ? 1 : 0,
-          snapshot.baselineReady ? 1 : 0,
-          platformModelName(snapshot.platformModel),
-          snapshot.laserInstalled ? 1 : 0,
-          snapshot.laserAvailable ? 1 : 0,
-          snapshot.protectionDegraded ? 1 : 0,
-          snapshot.degradedStartAvailable ? 1 : 0,
-          snapshot.degradedStartEnabled ? 1 : 0);
+      if (SERIAL_VERBOSE_DIAGNOSTICS) {
+        const PlatformSnapshot snapshot = stateMachine_->snapshot();
+        SW_VERBOSE_SERIAL_PRINTF(
+            "[LAYER:COMMAND_DISPATCH] cmd=WAVE:START owner=SystemStateMachine::requestStart top_state=%s runtime_ready=%d start_ready=%d baseline_ready=%d platform_model=%s laser_installed=%d laser_available=%d protection_degraded=%d degraded_start_available=%d degraded_start_enabled=%d\n",
+            topStateName(snapshot.topState),
+            snapshot.runtimeReady ? 1 : 0,
+            snapshot.startReady ? 1 : 0,
+            snapshot.baselineReady ? 1 : 0,
+            platformModelName(snapshot.platformModel),
+            snapshot.laserInstalled ? 1 : 0,
+            snapshot.laserAvailable ? 1 : 0,
+            snapshot.protectionDegraded ? 1 : 0,
+            snapshot.degradedStartAvailable ? 1 : 0,
+            snapshot.degradedStartEnabled ? 1 : 0);
+      }
       FaultCode reason = FaultCode::NONE;
       if (!stateMachine_->requestStart(reason)) {
         outAck = CommandAckBuilder::startRejected(reason);

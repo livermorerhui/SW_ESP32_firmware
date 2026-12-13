@@ -1181,7 +1181,6 @@ void test_degraded_start_policy_profiles() {
   input.measurementFaultConfirmed = false;
   input.measurementStartupResolved = true;
   input.protectedStartRequired = true;
-  input.degradedStartAuthorized = false;
   input.runtimeReady = false;
   input.startReady = false;
 
@@ -1252,17 +1251,8 @@ void test_degraded_start_policy_profiles() {
 
   input.measurementFaultConfirmed = true;
   input.laserAvailable = false;
-  input.degradedStartAuthorized = false;
   input.runtimeReady = false;
   input.startReady = false;
-  decision = RuntimeProtectionPolicy::evaluateDegradedStart(input);
-  assert(decision.degradedStartAvailable);
-  assert(decision.degradedStartEnabled);
-  assert(decision.effectiveRuntimeReady);
-  assert(decision.effectiveStartReady);
-  assert(decision.protectionDegraded);
-
-  input.degradedStartAuthorized = true;
   decision = RuntimeProtectionPolicy::evaluateDegradedStart(input);
   assert(decision.degradedStartAvailable);
   assert(decision.degradedStartEnabled);
@@ -1274,7 +1264,6 @@ void test_degraded_start_policy_profiles() {
   input.laserProfileConfigured = false;
   input.measurementFaultConfirmed = false;
   input.laserAvailable = false;
-  input.degradedStartAuthorized = false;
   decision = RuntimeProtectionPolicy::evaluateDegradedStart(input);
   assert(decision.degradedStartAvailable);
   assert(decision.degradedStartEnabled);
@@ -1292,18 +1281,6 @@ void test_degraded_start_policy_profiles() {
   assert(!decision.degradedStartEnabled);
   assert(!decision.effectiveRuntimeReady);
   assert(!decision.effectiveStartReady);
-
-  // The legacy APP authorization bit has no effect on the local decision.
-  input.measurementStartupResolved = true;
-  input.laserAvailable = false;
-  input.degradedStartAuthorized = false;
-  const DegradedStartPolicyDecision withoutAuth =
-      RuntimeProtectionPolicy::evaluateDegradedStart(input);
-  input.degradedStartAuthorized = true;
-  const DegradedStartPolicyDecision withAuth =
-      RuntimeProtectionPolicy::evaluateDegradedStart(input);
-  assert(withoutAuth.effectiveStartReady == withAuth.effectiveStartReady);
-  assert(withoutAuth.degradedStartEnabled == withAuth.degradedStartEnabled);
 }
 
 void test_user_left_policy_actions() {

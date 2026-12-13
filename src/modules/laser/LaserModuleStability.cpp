@@ -16,14 +16,6 @@ float LaserModule::getMean(const float* values) const {
   return (stabilityRuntime.bufCount == 0) ? 0 : (sum / stabilityRuntime.bufCount);
 }
 
-float LaserModule::getStdDev(const float* values) const {
-  if (stabilityRuntime.bufCount < 2) return 999.0f;
-  float mean = getMean(values);
-  float sumSqDiff = 0;
-  for (int i = 0; i < stabilityRuntime.bufCount; i++) sumSqDiff += pow(values[i] - mean, 2);
-  return sqrt(sumSqDiff / stabilityRuntime.bufCount);
-}
-
 float LaserModule::computeUnlockedEffectiveZeroDistance() const {
   EffectiveZeroInput input{};
   input.calibrationZeroDistance = configurationRuntime.dualZero.calibrationZeroDistance;

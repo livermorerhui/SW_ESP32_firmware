@@ -148,19 +148,11 @@ static constexpr float STABLE_EARLY_GUARDED_RECENT_MEAN_DELTA_TH = 0.12f;
 #define STABLE_REARM_WEIGHT_DELTA_TH 0.5f
 #define STABLE_INVALID_GRACE_SAMPLES 2
 #define LOG_TH 1.0f
-static constexpr float CALIBRATION_TARGET_RANGE_MIN_KG = 40.0f;
-static constexpr float CALIBRATION_TARGET_RANGE_MAX_KG = 120.0f;
-static constexpr float CALIBRATION_QUADRATIC_RMSE_IMPROVEMENT_RATIO = 0.15f;
 
 // ===== Stream telemetry policy (Phase-1 stabilization) =====
-#define DEBUG_STREAM false
-#define STREAM_KEEPALIVE_MS 500UL
-#define STREAM_DISTANCE_DELTA_TH 1.0f
-#define STREAM_WEIGHT_DELTA_TH 0.2f
 #define MEASUREMENT_MA12_WINDOW 12
 static constexpr uint32_t MEASUREMENT_INVALID_KEEPALIVE_MS = 250UL;
 static constexpr uint32_t MEASUREMENT_PLANE_LOG_INTERVAL_MS = 2000UL;
-static constexpr uint32_t MEASUREMENT_NO_LASER_BYPASS_LOG_INTERVAL_MS = 5000UL;
 static constexpr bool DEBUG_MEASUREMENT_PLANE_VERBOSE = false;
 static constexpr bool START_GATE_DIAG_ENABLED = false;
 static constexpr uint32_t START_GATE_DIAG_LOG_INTERVAL_MS = 5000UL;

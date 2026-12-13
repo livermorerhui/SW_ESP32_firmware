@@ -164,18 +164,20 @@ bool DeviceConfigCommandService::handleSetLegacyConfig(
   outAck = CommandAckBuilder::deviceConfig(
       configOwner_->platformModel(), configOwner_->laserInstalled());
   advertisingIdentityUpdater_->applyAdvertisingIdentity(configOwner_->platformModel());
-  const PlatformSnapshot snapshot = snapshotOwner_->snapshot();
-  SW_VERBOSE_SERIAL_PRINTF(
-      "[LAYER:CONFIG_TRUTH] source=DEVICE_SET_CONFIG platform_model=%s laser_installed=%d laser_available=%d protection_degraded=%d degraded_start_available=%d degraded_start_enabled=%d runtime_ready=%d start_ready=%d baseline_ready=%d top_state=%s\n",
-      platformModelName(snapshot.platformModel),
-      snapshot.laserInstalled ? 1 : 0,
-      snapshot.laserAvailable ? 1 : 0,
-      snapshot.protectionDegraded ? 1 : 0,
-      snapshot.degradedStartAvailable ? 1 : 0,
-      snapshot.degradedStartEnabled ? 1 : 0,
-      snapshot.runtimeReady ? 1 : 0,
-      snapshot.startReady ? 1 : 0,
-      snapshot.baselineReady ? 1 : 0,
-      topStateName(snapshot.topState));
+  if (SERIAL_VERBOSE_DIAGNOSTICS) {
+    const PlatformSnapshot snapshot = snapshotOwner_->snapshot();
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[LAYER:CONFIG_TRUTH] source=DEVICE_SET_CONFIG platform_model=%s laser_installed=%d laser_available=%d protection_degraded=%d degraded_start_available=%d degraded_start_enabled=%d runtime_ready=%d start_ready=%d baseline_ready=%d top_state=%s\n",
+        platformModelName(snapshot.platformModel),
+        snapshot.laserInstalled ? 1 : 0,
+        snapshot.laserAvailable ? 1 : 0,
+        snapshot.protectionDegraded ? 1 : 0,
+        snapshot.degradedStartAvailable ? 1 : 0,
+        snapshot.degradedStartEnabled ? 1 : 0,
+        snapshot.runtimeReady ? 1 : 0,
+        snapshot.startReady ? 1 : 0,
+        snapshot.baselineReady ? 1 : 0,
+        topStateName(snapshot.topState));
+  }
   return true;
 }

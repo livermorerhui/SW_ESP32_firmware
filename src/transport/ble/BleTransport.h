@@ -75,12 +75,6 @@ private:
     uint32_t sourceSessionId = 0;
   };
 
-  enum class NotifySubscriptionState : uint8_t {
-    UNKNOWN = 0,
-    ENABLED,
-    OBSERVED_DISABLED
-  };
-
   enum class NegotiationStatusCode : uint8_t {
     NOT_ATTEMPTED = 0,
     REQUESTED,
@@ -224,7 +218,6 @@ private:
   void flushStreamSuppressionSummaryIfNeeded(uint32_t nowMs);
   bool streamDeferBudgetExpired(uint32_t nowMs) const;
   void logTruthPayloadBudgetWarningIfNeeded(const char* s, size_t framedLen) const;
-  bool isStreamFrame(const char* s) const;
   bool shouldDeferStreamForControl(uint32_t nowMs) const;
   TxFrameClass classifyTxLine(const char* s) const;
   void noteTxEnqueueFailure(TxFrameClass frameClass, const char* origin, const char* line);
@@ -262,7 +255,6 @@ private:
   bool txNotifyIssuedObserved = false;
   uint32_t lastTxNotifyIssuedAtMs = 0;
   uint32_t sessionProgressAtMs = 0;
-  NotifySubscriptionState notifySubscriptionState = NotifySubscriptionState::UNKNOWN;
   NegotiationStatusCode mtuNegotiationState = NegotiationStatusCode::NOT_ATTEMPTED;
   uint16_t negotiatedMtu = 23;
   NegotiationStatusCode connParamUpdateState = NegotiationStatusCode::NOT_ATTEMPTED;
@@ -271,7 +263,6 @@ private:
   uint8_t recoveryAnomalyChecks = 0;
   RecoverySkipReasonCode lastRecoverySkipReason = RecoverySkipReasonCode::NONE;
   DisconnectReasonCode lastDisconnectReasonCode = DisconnectReasonCode::UNKNOWN;
-  RecoveryAnomalyCode lastRecoveryReasonCode = RecoveryAnomalyCode::NONE;
   esp_bd_addr_t remoteBda{};
   bool remoteBdaValid = false;
   uint16_t lastDisconnectRawReason = 0;

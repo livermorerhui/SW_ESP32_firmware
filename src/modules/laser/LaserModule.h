@@ -316,7 +316,6 @@ private:
   void logLatestMeasurementPlaneSummary(const char* trigger);
 
   float getMean(const float* values) const;
-  float getStdDev(const float* values) const;
 
 private:
   using StableState = LaserStabilityRuntime::StableState;

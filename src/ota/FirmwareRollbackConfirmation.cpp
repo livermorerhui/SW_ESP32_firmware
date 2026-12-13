@@ -95,10 +95,6 @@ bool startupSelfCheckPasses(const esp_partition_t* running) {
 
 }  // namespace
 
-void FirmwareRollbackConfirmation::resetEvidence() {
-  evidence() = RollbackEvidence{};
-}
-
 bool FirmwareRollbackConfirmation::hasEvidence() {
   return evidence().hasEvidence;
 }

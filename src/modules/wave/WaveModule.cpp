@@ -452,10 +452,6 @@ void WaveModule::stopSoft() {
   }
 }
 
-bool WaveModule::isRunning() const {
-  return run_state;
-}
-
 bool WaveModule::isOutputActive() const {
   return run_state;
 }

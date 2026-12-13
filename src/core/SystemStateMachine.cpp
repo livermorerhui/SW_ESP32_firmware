@@ -65,7 +65,6 @@ void SystemStateMachine::begin(EventBus* eb, WaveControl* waveControl) {
   fall_stop_enabled = FALL_STOP_ENABLED_DEFAULT;
   leave_stop_enabled = LEAVE_STOP_ENABLED_DEFAULT;
   motion_sampling_mode_enabled = false;
-  degraded_start_authorized = false;
   last_suppressed_fall_notice_ms = 0;
   last_suppressed_leave_notice_ms = 0;
   runtime_ready = false;
@@ -137,7 +136,6 @@ DegradedStartPolicyDecision SystemStateMachine::degradedStartPolicyDecision() co
       ? measurement->measurementStartupResolved()
       : true;
   input.protectedStartRequired = fall_stop_enabled || leave_stop_enabled;
-  input.degradedStartAuthorized = degraded_start_authorized;
   input.runtimeReady = runtime_ready;
   input.startReady = start_ready;
   return RuntimeProtectionPolicy::evaluateDegradedStart(input);
@@ -146,11 +144,6 @@ DegradedStartPolicyDecision SystemStateMachine::degradedStartPolicyDecision() co
 bool SystemStateMachine::degradedStartAvailable() const {
   const StateMachineLock::Guard guard(lock_);
   return degradedStartPolicyDecision().degradedStartAvailable;
-}
-
-bool SystemStateMachine::degradedStartAuthorized() const {
-  const StateMachineLock::Guard guard(lock_);
-  return degraded_start_authorized;
 }
 
 bool SystemStateMachine::degradedStartBypassActive() const {
@@ -262,11 +255,6 @@ bool SystemStateMachine::leaveStopEnabled() const {
 const char* SystemStateMachine::leaveStopModeName() const {
   const StateMachineLock::Guard guard(lock_);
   return leave_stop_enabled ? "ENABLED_PAUSE" : "WARNING_ONLY";
-}
-
-bool SystemStateMachine::motionSamplingModeEnabled() const {
-  const StateMachineLock::Guard guard(lock_);
-  return motion_sampling_mode_enabled;
 }
 
 bool SystemStateMachine::startReady() const {
@@ -759,7 +747,6 @@ void SystemStateMachine::onBleConnected() {
 
 void SystemStateMachine::onBleDisconnected() {
   const StateMachineLock::Guard guard(lock_);
-  degraded_start_authorized = false;
   switch (SAFETY_POLICY_BLE_DISCONNECT_WAVE_POLICY) {
     case BleDisconnectWavePolicy::BLOCKING_FAULT:
     enterBlockingFault(FaultCode::BLE_DISCONNECTED, "ble_disconnected");
@@ -836,23 +823,6 @@ void SystemStateMachine::setMotionSamplingMode(bool enabled) {
   SW_VERBOSE_SERIAL_PRINTF("[MOTION_SAMPLE_MODE] enabled=%s\n", enabled ? "true" : "false");
 }
 
-void SystemStateMachine::setDegradedStartAuthorized(bool enabled) {
-  const StateMachineLock::Guard guard(lock_);
-  const bool available = degradedStartAvailable();
-  const bool nextAuthorized = enabled && available;
-  if (degraded_start_authorized == nextAuthorized) return;
-
-  degraded_start_authorized = nextAuthorized;
-      SW_VERBOSE_SERIAL_PRINTF(
-      "[DEGRADED_START] authorized=%d available=%d platform_laser_installed=%d sensor_known=%d sensor_healthy=%d\n",
-      degraded_start_authorized ? 1 : 0,
-      available ? 1 : 0,
-      laserConfiguredInstalled() ? 1 : 0,
-      sensor_state_known ? 1 : 0,
-      sensor_healthy ? 1 : 0);
-  syncReadyState();
-}
-
 void SystemStateMachine::setRuntimeReady(bool ready) {
   const StateMachineLock::Guard guard(lock_);
   const bool changed = (runtime_ready != ready);
@@ -927,8 +897,6 @@ void SystemStateMachine::setSensorHealthy(bool healthy) {
   if (!laserConfiguredInstalled()) {
     sensor_state_known = false;
     sensor_healthy = false;
-    degraded_start_authorized = false;
-
     if (blocking_fault_code == FaultCode::MEASUREMENT_UNAVAILABLE) {
       clearBlockingFault("laser_not_installed");
       return;
@@ -942,9 +910,6 @@ void SystemStateMachine::setSensorHealthy(bool healthy) {
   bool changed = (!sensor_state_known || sensor_healthy != healthy);
   sensor_state_known = true;
   sensor_healthy = healthy;
-  if (healthy) {
-    degraded_start_authorized = false;
-  }
 
   if (!healthy && changed) {
     emitSnapshot();
@@ -983,7 +948,9 @@ bool SystemStateMachine::requestStart(FaultCode& reason) {
     maybeClearBlockingFault(now);
   }
 
-  const PlatformSnapshot startSnapshot = snapshot();
+  // Only feeds verbose logs below; skip the full snapshot in product builds.
+  const PlatformSnapshot startSnapshot =
+      SERIAL_VERBOSE_DIAGNOSTICS ? snapshot() : PlatformSnapshot{};
   const DegradedStartPolicyDecision startDecision = degradedStartPolicyDecision();
   const bool runtimeReadyNow = effectiveRuntimeReady();
   const bool startReadyNow = effectiveStartReady();

@@ -33,7 +33,6 @@ public:
   // Runtime control should be driven by SystemStateMachine only.
   void start();
   void stopSoft();
-  bool isRunning() const;
   bool isOutputActive() const override;
   CueRequestResult requestCue(AudioCueId id,
                               uint32_t transportSessionId,

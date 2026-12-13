@@ -10,9 +10,6 @@ struct DegradedStartPolicyInput {
   bool measurementFaultConfirmed = false;
   bool measurementStartupResolved = false;
   bool protectedStartRequired = true;
-  // Kept for wire/API source compatibility during the migration. It is not a
-  // readiness input anymore; the ESP32 decides degraded start locally.
-  bool degradedStartAuthorized = false;
   bool runtimeReady = false;
   bool startReady = false;
 };

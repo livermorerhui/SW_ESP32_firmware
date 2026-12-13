@@ -324,12 +324,10 @@ void BleTransport::begin(CommandBus* cb, const char* deviceName, const char* adv
   txNotifyIssuedObserved = false;
   lastTxNotifyIssuedAtMs = 0;
   sessionProgressAtMs = 0;
-  notifySubscriptionState = NotifySubscriptionState::UNKNOWN;
   mtuNegotiationState = NegotiationStatusCode::NOT_ATTEMPTED;
   negotiatedMtu = 23;
   connParamUpdateState = NegotiationStatusCode::NOT_ATTEMPTED;
   lastDisconnectReasonCode = DisconnectReasonCode::UNKNOWN;
-  lastRecoveryReasonCode = RecoveryAnomalyCode::NONE;
   remoteBdaValid = false;
   advertisingProfile = AdvertisingProfile::FAST_DISCOVERY;
   advertisingProfileStartedAtMs = millis();
@@ -566,7 +564,6 @@ void BleTransport::resetSessionOnConnect(BLEServer* server,
   txNotifyIssuedObserved = false;
   lastTxNotifyIssuedAtMs = 0;
   sessionProgressAtMs = nowMs;
-  notifySubscriptionState = NotifySubscriptionState::UNKNOWN;
   mtuNegotiationState = NegotiationStatusCode::NOT_ATTEMPTED;
   negotiatedMtu = BLEDevice::getMTU();
   connParamUpdateState = NegotiationStatusCode::NOT_ATTEMPTED;
@@ -608,7 +605,6 @@ void BleTransport::resetSessionOnDisconnect(uint16_t connId,
   txNotifyIssuedObserved = false;
   lastTxNotifyIssuedAtMs = 0;
   sessionProgressAtMs = nowMs;
-  notifySubscriptionState = NotifySubscriptionState::UNKNOWN;
   mtuNegotiationState = NegotiationStatusCode::NOT_ATTEMPTED;
   negotiatedMtu = BLEDevice::getMTU();
   connParamUpdateState = NegotiationStatusCode::NOT_ATTEMPTED;
@@ -874,7 +870,6 @@ bool BleTransport::forceDisconnectCurrentClient(RecoveryAnomalyCode reasonCode,
   }
 
   lastRecoveryDisconnectMs = nowMs;
-  lastRecoveryReasonCode = reasonCode;
   lastDisconnectReasonCode = DisconnectReasonCode::RECOVERY_FORCE_DISCONNECT;
   logRecoveryEvent(
       "force_disconnect",
@@ -1306,10 +1301,6 @@ bool BleTransport::shouldDeferStreamForControl(uint32_t nowMs) const {
   return lastControlTxAtMs != 0 && (nowMs - lastControlTxAtMs) < kStreamControlHoldoffMs;
 }
 
-bool BleTransport::isStreamFrame(const char* s) const {
-  return s && strncmp(s, "EVT:STREAM ", 11) == 0;
-}
-
 BleTransport::TxFrameClass BleTransport::classifyTxLine(const char* s) const {
   if (!s) return TxFrameClass::OTHER_CONTROL;
   if (strncmp(s, "EVT:STATE ", 10) == 0 ||
@@ -1498,11 +1489,10 @@ void BleTransport::sendLineNow(const char* s, uint32_t sourceSessionId) {
     framed += "\n";
   }
 
+#if DEBUG_BLE_TX_VERBOSE
   String framedEscaped = framed;
   framedEscaped.replace("\r", "\\r");
   framedEscaped.replace("\n", "\\n");
-
-#if DEBUG_BLE_TX_VERBOSE
   SW_VERBOSE_SERIAL_PRINTF("[BLE TX] deviceConnected=%d pTx=%p msg=%s\n",
                 deviceConnected ? 1 : 0,
                 (void*)pTx,
