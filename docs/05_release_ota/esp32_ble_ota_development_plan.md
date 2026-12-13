@@ -5,7 +5,7 @@
 文档类型：阶段计划 / 交付规划 / ADR
 适用范围：`SW_ESP3_Firmware` OTA 开发、跨仓联调、发布包与真机验收
 Owner：SW_ESP3_Firmware OTA / SW Android 设备接入
-更新日期：2026-05-19
+更新日期：2026-12-09（ABORT 按状态语义、APP_ABORT）
 真相源：`docs/05_release_ota/esp32_ble_firmware_ota_contract.md`、`docs/archive/00_overview/esp32_firmware_optimization_priority_table.md`、`src/ota/FirmwareOtaManager.*`
 证据源：host-side evaluator tests、PlatformIO build、Android JVM tests、OTA capture 产物
 
@@ -30,7 +30,7 @@ Owner：SW_ESP3_Firmware OTA / SW Android 设备接入
 - 双 OTA 分区 + inactive slot 写入。
 - `esp_ota_begin / esp_ota_write / esp_ota_end / esp_ota_set_boot_partition / esp_restart` 标准链路。
 - v1 先保持 `write-with-response`，不把吞吐和合同改动混在一起。
-- OTA 失败必须 abort，旧固件保持可启动。
+- OTA 失败必须 abort，旧固件保持可启动；校验完成（`READY_TO_REBOOT`）后的 ABORT 或失败要把启动分区切回当前运行分区，见合同「ABORT semantics by state」。
 - 重启后必须做版本确认，不允许只凭“传完 100%”算成功。
 - `firmware.bin + firmware.sha256 + firmware_manifest.json` 的 release 包结构。
 
@@ -107,7 +107,7 @@ release 包必须可校验、可追溯、可复核；签名和 anti-rollback 可
 
 - 补齐 OTA capture 的 start / mark / stop 规则。
 - 补齐 `ota_query` 和 post-reboot 版本身份确认。
-- 让 `WRITE_FAILED / VERIFY_FAILED / BLE_DISCONNECTED / USER_CANCEL` 都能被清晰识别。
+- 让 `WRITE_FAILED / VERIFY_FAILED / BLE_DISCONNECTED / USER_CANCEL / APP_ABORT` 都能被清晰识别。
 
 ### 6.2 再守住 v1 稳定面
 

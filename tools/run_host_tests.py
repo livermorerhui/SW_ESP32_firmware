@@ -24,6 +24,7 @@ TESTS = [
     "tools/run_command_decoder_unit_tests.py",
     "tools/run_rhythm_state_judge_unit_tests.py",
     "tools/run_evaluator_unit_tests.py",
+    "tools/run_ota_abort_policy_unit_tests.py",
     "tools/run_laser_reader_unit_tests.py",
     "tools/run_device_config_store_unit_tests.py",
     "tools/run_firmware_log_policy_unit_tests.py",
