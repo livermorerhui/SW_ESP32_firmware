@@ -342,11 +342,6 @@ void BleTransport::begin(CommandBus* cb, const char* deviceName, const char* adv
   txControlQueue = xQueueCreate(kTxControlQueueLen, sizeof(TxMsg));
   txStreamQueue = xQueueCreate(kTxStreamQueueLen, sizeof(TxMsg));
   streamSendMutex = xSemaphoreCreateMutex();
-  txQueueSet = xQueueCreateSet(kTxControlQueueLen + kTxStreamQueueLen);
-  if (txQueueSet && txControlQueue && txStreamQueue) {
-    xQueueAddToSet(txControlQueue, txQueueSet);
-    xQueueAddToSet(txStreamQueue, txQueueSet);
-  }
   if (xTaskCreatePinnedToCore(controlTaskThunk, "BleCtrl",
                               kControlTaskStackBytes, this, 3,
                               &controlTaskHandle, 1) != pdPASS) {
@@ -1203,6 +1198,7 @@ bool BleTransport::enqueueTxLineRaw(const char* s, uint32_t sourceSessionId) {
     return false;
   }
   noteQueueWatermark("control", uxQueueMessagesWaiting(txControlQueue), txControlHighWatermark);
+  if (txTaskHandle) xTaskNotifyGive(txTaskHandle);
   return ok;
 }
 
@@ -1225,6 +1221,7 @@ bool BleTransport::enqueueStreamTxLineRaw(const char* s) {
   }
   xQueueOverwrite(txStreamQueue, &msg);
   noteQueueWatermark("stream", uxQueueMessagesWaiting(txStreamQueue), txStreamHighWatermark);
+  if (txTaskHandle) xTaskNotifyGive(txTaskHandle);
   return true;
 }
 
@@ -1835,14 +1832,17 @@ void BleTransport::txTaskLoop() {
   TxMsg msg{};
 
   while (true) {
-    if (!txQueueSet) {
+    if (!txControlQueue || !txStreamQueue) {
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }
 
-    QueueSetMemberHandle_t activated = xQueueSelectFromSet(txQueueSet, portMAX_DELAY);
-    if (!activated) {
-      continue;
+    // Sleep only when both queues are empty. Producers notify after every
+    // enqueue, so a frame queued between this check and the wait still wakes
+    // the task. (A QueueSet would need one select per received item.)
+    if (uxQueueMessagesWaiting(txControlQueue) == 0 &&
+        uxQueueMessagesWaiting(txStreamQueue) == 0) {
+      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 
     while (xQueueReceive(txControlQueue, &msg, 0) == pdTRUE) {

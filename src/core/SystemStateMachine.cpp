@@ -544,6 +544,8 @@ void SystemStateMachine::enterBlockingFault(FaultCode code, const char* detail) 
   }
 
   if (wasRunning) {
+    // Cut the output before publishing: a full BLE TX queue must not delay it.
+    if (wave) wave->stopSoft();
     const char* stopReasonText = resolvedStopReasonText(code, faultCodeName(code));
     const VerificationStopSource stopSource =
         resolvedStopSource(VerificationStopSource::FORMAL_SAFETY_OTHER);
@@ -1143,6 +1145,8 @@ void SystemStateMachine::requestStop() {
 
   TopState target = canEnterArmedState() ? TopState::ARMED : TopState::IDLE;
   if (wasRunning) {
+    // Cut the output before publishing: a full BLE TX queue must not delay it.
+    if (wave) wave->stopSoft();
     const bool configFaultStop = pending_stop_reason_text &&
         strcmp(pending_stop_reason_text, "CONFIG_ERROR") == 0;
     const FaultCode stopCode = configFaultStop

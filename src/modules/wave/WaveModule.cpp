@@ -620,6 +620,9 @@ void WaveModule::finishCue(AudioTaskState& state, bool complete, bool failed) {
   state.cueSampleIndex = 0;
   state.cuePhaseAcc = 0;
   state.cueTotalSamples = 0;
+  // Ramps did not advance while the cue played; restart their clock so the
+  // next WAVE soft-start does not jump by the cue's duration.
+  state.lastRampUpdateMs = millis();
   portENTER_CRITICAL(&mux);
   cue_playing = false;
   cue_playing_id = AudioCueId::CONNECT;

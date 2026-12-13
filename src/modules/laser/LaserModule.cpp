@@ -497,8 +497,10 @@ void LaserModule::handleInvalidDistanceRead(
       now);
   updateMeasurementHealth(now, true, false, validityReason);
   observeProbeAfterRead(now, true, readResult, readAttemptTopState);
-  resetMeasurementPlane(readResult.sentinel ? "distance_sentinel" : "distance_out_of_range", false);
-  handleInvalidMeasurement(readResult.sentinel ? "distance_sentinel" : "distance_out_of_range");
+  const char* invalidKind = readResult.sentinel ? "distance_sentinel"
+      : (readResult.validDistance ? "sample_not_fresh" : "distance_out_of_range");
+  resetMeasurementPlane(invalidKind, false);
+  handleInvalidMeasurement(invalidKind);
   publishMeasurementSample(now, false, 0.0f, 0.0f, validityReason);
 }
 

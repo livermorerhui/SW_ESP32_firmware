@@ -181,7 +181,7 @@ Demo APP 是工厂/工程调试工具，做三类事：**设置参数**、**采�
 | 协议栈 | Arduino ESP32 BLE（`BLEDevice/BLEServer`）。业务服务为 NUS 风格的 RX(Write)/TX(Notify)；OTA 为独立服务 `7D2A0001-…`（Control/Data/Status 三个特征） |
 | 回调 | `onConnect/onDisconnect/onWrite` 只记录连接身份（`sessionId`、`connId`）和原始数据，投递到队列后立即返回，不做业务 |
 | `BleCtrl` 任务 | core 1，优先级 3，栈 12KB。从 `controlQueue`（长度 8）按顺序取：连接、断连、命令。先校验消息仍属于当前会话（session/connection fence），再调用 `CommandDecoder` → `CommandBus` → 命令服务；连接/断连交给 `BleLifecycleCoordinator`。空闲时处理广播参数放宽、卡死连接恢复 |
-| `BleTx` 任务 | core 1，优先级 3。两条发送队列组成 QueueSet：控制队列（长度 64，ACK/NACK/关键事件）优先；实时流队列长度 1，`xQueueOverwrite` 只保留最新一帧。发送前再次核对会话，旧会话的回包丢弃并计数 |
+| `BleTx` 任务 | core 1，优先级 3。两条发送队列，入队后用任务通知唤醒（两队列都空才休眠）：控制队列（长度 64，ACK/NACK/关键事件）优先；实时流队列长度 1，`xQueueOverwrite` 只保留最新一帧。发送前再次核对会话，旧会话的回包丢弃并计数 |
 | `BleOta` 任务 | core 1，优先级 3，独立 `otaQueue`（长度 `kOtaQueueLen`=8），与普通命令隔离。OTA 状态、ESP-IDF OTA 调用和 OTA 状态通知只在本任务执行；OTA 数据写入入队失败时，回调只在 `FirmwareOtaRxOverflowLatch`（原子计数）里记一笔并尝试投递无负载的 `RX_OVERFLOW` 唤醒事件，由本任务在处理下一条消息前判为 `RX_QUEUE_FULL` |
 | 可观测性 | 控制丢弃、关键丢弃、流替换、发送跳过等计数，在 `[BLE_TX_PRESSURE]`、`[BLE_LIFECYCLE]` 日志中输出 |
 

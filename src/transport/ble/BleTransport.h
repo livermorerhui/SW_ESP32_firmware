@@ -281,7 +281,6 @@ private:
   QueueHandle_t txStreamQueue = nullptr;
   SemaphoreHandle_t streamSendMutex = nullptr;
   std::atomic<uint32_t> streamGeneration{1};
-  QueueSetHandle_t txQueueSet = nullptr;
   TaskHandle_t controlTaskHandle = nullptr;
   TaskHandle_t otaTaskHandle = nullptr;
   TaskHandle_t txTaskHandle = nullptr;

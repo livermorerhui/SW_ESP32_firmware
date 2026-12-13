@@ -91,7 +91,6 @@ struct TxMsg {
 };
 struct FakeQueue { std::deque<TxMsg> messages; };
 using QueueHandle_t = FakeQueue*;
-using QueueSetMemberHandle_t = void*;
 using SemaphoreHandle_t = std::mutex*;
 struct EndOfQueue : std::exception {};
 static FakeQueue* activeControl = nullptr;
@@ -116,11 +115,9 @@ static int xQueueReceive(QueueHandle_t queue, void* message, int) {
   queue->messages.pop_front();
   return pdTRUE;
 }
-static void* xQueueSelectFromSet(void*, int) {
-  if (uxQueueMessagesWaiting(activeControl)) return activeControl;
-  if (uxQueueMessagesWaiting(activeStream)) return activeStream;
-  throw EndOfQueue{};
-}
+// The TX task waits only when both queues are empty: that ends the drain.
+static unsigned ulTaskNotifyTake(int, int) { throw EndOfQueue{}; }
+static void xTaskNotifyGive(void*) {}
 static void vTaskDelay(TickType_t) {}
 static void xSemaphoreTake(SemaphoreHandle_t mutex, int) { mutex->lock(); }
 static void xSemaphoreGive(SemaphoreHandle_t mutex) { mutex->unlock(); }
@@ -142,7 +139,7 @@ public:
   SemaphoreHandle_t streamSendMutex = &mutex;
   std::atomic<uint32_t> streamGeneration{1};
   FakeOtaManager otaManager;
-  void* txQueueSet = this;
+  void* txTaskHandle = this;
   uint32_t sessionId = 7;
   uint32_t txStreamReplaceCount = 0;
   UBaseType_t txStreamHighWatermark = 0;
