@@ -42,7 +42,6 @@ public:
   uint8_t successSamples() const { return successSampleCount; }
   uint8_t failureSamples() const { return failureSampleCount; }
   uint32_t startedAtMs() const { return startedAt; }
-  uint32_t lastReadyAtMs() const { return lastReadyAt; }
 
 private:
   static uint8_t incrementSaturated(uint8_t value);

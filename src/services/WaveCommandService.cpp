@@ -1,6 +1,6 @@
 #include "WaveCommandService.h"
 
-#include "HubAckBuilder.h"
+#include "services/CommandAckBuilder.h"
 #include "core/HumanReadableLog.h"
 #include "core/SystemStateMachine.h"
 #include "core/VerboseSerial.h"
@@ -25,7 +25,7 @@ bool WaveCommandService::handles(CmdType type) const {
 
 bool WaveCommandService::handle(const Command& command, String& outAck) const {
   if (!stateMachine_ || !waveModule_) {
-    outAck = HubAckBuilder::simpleNack("WAVE_SERVICE_UNAVAILABLE");
+    outAck = CommandAckBuilder::simpleNack("WAVE_SERVICE_UNAVAILABLE");
     return false;
   }
 
@@ -46,31 +46,33 @@ bool WaveCommandService::handle(const Command& command, String& outAck) const {
           debug.targetIntensity,
           debug.runRequested ? 1 : 0,
           debug.runState ? 1 : 0);
-      outAck = HubAckBuilder::ok();
+      outAck = CommandAckBuilder::ok();
       return true;
     }
 
     case CmdType::WAVE_START: {
       HumanReadableLog::command("开始波形输出");
-      const PlatformSnapshot snapshot = stateMachine_->snapshot();
-      SW_VERBOSE_SERIAL_PRINTF(
-          "[LAYER:COMMAND_DISPATCH] cmd=WAVE:START owner=SystemStateMachine::requestStart top_state=%s runtime_ready=%d start_ready=%d baseline_ready=%d platform_model=%s laser_installed=%d laser_available=%d protection_degraded=%d degraded_start_available=%d degraded_start_enabled=%d\n",
-          topStateName(snapshot.topState),
-          snapshot.runtimeReady ? 1 : 0,
-          snapshot.startReady ? 1 : 0,
-          snapshot.baselineReady ? 1 : 0,
-          platformModelName(snapshot.platformModel),
-          snapshot.laserInstalled ? 1 : 0,
-          snapshot.laserAvailable ? 1 : 0,
-          snapshot.protectionDegraded ? 1 : 0,
-          snapshot.degradedStartAvailable ? 1 : 0,
-          snapshot.degradedStartEnabled ? 1 : 0);
+      if (SERIAL_VERBOSE_DIAGNOSTICS) {
+        const PlatformSnapshot snapshot = stateMachine_->snapshot();
+        SW_VERBOSE_SERIAL_PRINTF(
+            "[LAYER:COMMAND_DISPATCH] cmd=WAVE:START owner=SystemStateMachine::requestStart top_state=%s runtime_ready=%d start_ready=%d baseline_ready=%d platform_model=%s laser_installed=%d laser_available=%d protection_degraded=%d degraded_start_available=%d degraded_start_enabled=%d\n",
+            topStateName(snapshot.topState),
+            snapshot.runtimeReady ? 1 : 0,
+            snapshot.startReady ? 1 : 0,
+            snapshot.baselineReady ? 1 : 0,
+            platformModelName(snapshot.platformModel),
+            snapshot.laserInstalled ? 1 : 0,
+            snapshot.laserAvailable ? 1 : 0,
+            snapshot.protectionDegraded ? 1 : 0,
+            snapshot.degradedStartAvailable ? 1 : 0,
+            snapshot.degradedStartEnabled ? 1 : 0);
+      }
       FaultCode reason = FaultCode::NONE;
       if (!stateMachine_->requestStart(reason)) {
-        outAck = HubAckBuilder::startRejected(reason);
+        outAck = CommandAckBuilder::startRejected(reason);
         return false;
       }
-      outAck = HubAckBuilder::ok();
+      outAck = CommandAckBuilder::ok();
       return true;
     }
 
@@ -80,7 +82,7 @@ bool WaveCommandService::handle(const Command& command, String& outAck) const {
       SW_VERBOSE_SERIAL_PRINTLN(
           "[LAYER:COMMAND_DISPATCH] cmd=WAVE:STOP owner=SystemStateMachine::requestStop");
       stateMachine_->requestStop();
-      outAck = HubAckBuilder::ok();
+      outAck = CommandAckBuilder::ok();
       return true;
 
     case CmdType::AUDIO_CUE:
@@ -90,7 +92,7 @@ bool WaveCommandService::handle(const Command& command, String& outAck) const {
       return handleLegacyFie(command, outAck);
 
     default:
-      outAck = HubAckBuilder::unsupported();
+      outAck = CommandAckBuilder::unsupported();
       return false;
   }
 }
@@ -98,7 +100,7 @@ bool WaveCommandService::handle(const Command& command, String& outAck) const {
 bool WaveCommandService::handleAudioCue(const Command& command,
                                         String& outAck) const {
   if (command.audioCue.id != AudioCueId::CONNECT) {
-    outAck = HubAckBuilder::audioCueNack(command.audioCue.id, "LOCAL_ONLY");
+    outAck = CommandAckBuilder::audioCueNack(command.audioCue.id, "LOCAL_ONLY");
     return false;
   }
   const WaveModule::CueRequestResult result = waveModule_->requestCue(
@@ -108,20 +110,20 @@ bool WaveCommandService::handleAudioCue(const Command& command,
       command.connectionIdKnown);
   switch (result) {
     case WaveModule::CueRequestResult::ACCEPTED:
-      outAck = HubAckBuilder::audioCue(command.audioCue.id, "ACCEPTED");
+      outAck = CommandAckBuilder::audioCue(command.audioCue.id, "ACCEPTED");
       return true;
     case WaveModule::CueRequestResult::DUPLICATE:
-      outAck = HubAckBuilder::audioCue(command.audioCue.id, "DUPLICATE");
+      outAck = CommandAckBuilder::audioCue(command.audioCue.id, "DUPLICATE");
       return true;
     case WaveModule::CueRequestResult::BUSY_WAVE:
-      outAck = HubAckBuilder::audioCueNack(command.audioCue.id, "BUSY_WAVE");
+      outAck = CommandAckBuilder::audioCueNack(command.audioCue.id, "BUSY_WAVE");
       return false;
     case WaveModule::CueRequestResult::BUSY_CUE:
-      outAck = HubAckBuilder::audioCueNack(command.audioCue.id, "BUSY_CUE");
+      outAck = CommandAckBuilder::audioCueNack(command.audioCue.id, "BUSY_CUE");
       return false;
     case WaveModule::CueRequestResult::INVALID:
     default:
-      outAck = HubAckBuilder::audioCueNack(command.audioCue.id, "INVALID");
+      outAck = CommandAckBuilder::audioCueNack(command.audioCue.id, "INVALID");
       return false;
   }
 }
@@ -135,7 +137,7 @@ bool WaveCommandService::handleLegacyFie(const Command& command,
     if (command.wave.enable) {
       FaultCode reason = FaultCode::NONE;
       if (!stateMachine_->requestStart(reason)) {
-        outAck = HubAckBuilder::startRejected(reason);
+        outAck = CommandAckBuilder::startRejected(reason);
         return false;
       }
     } else {
@@ -144,6 +146,6 @@ bool WaveCommandService::handleLegacyFie(const Command& command,
     }
   }
 
-  outAck = HubAckBuilder::ok();
+  outAck = CommandAckBuilder::ok();
   return true;
 }

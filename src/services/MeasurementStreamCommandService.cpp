@@ -1,6 +1,6 @@
 #include "MeasurementStreamCommandService.h"
 
-#include "HubAckBuilder.h"
+#include "services/CommandAckBuilder.h"
 #include "modules/laser/LaserModule.h"
 
 MeasurementStreamCommandService::MeasurementStreamCommandService(
@@ -15,7 +15,7 @@ bool MeasurementStreamCommandService::handle(
     const Command& command,
     String& outAck) const {
   if (!laserModule_) {
-    outAck = HubAckBuilder::simpleNack("STREAM_SERVICE_UNAVAILABLE");
+    outAck = CommandAckBuilder::simpleNack("STREAM_SERVICE_UNAVAILABLE");
     return false;
   }
   String reason;
@@ -23,10 +23,10 @@ bool MeasurementStreamCommandService::handle(
           command.streamSubscription.enabled,
           command.streamSubscription.rateHz,
           reason)) {
-    outAck = HubAckBuilder::simpleNack(reason);
+    outAck = CommandAckBuilder::simpleNack(reason);
     return false;
   }
-  outAck = HubAckBuilder::streamSubscription(
+  outAck = CommandAckBuilder::streamSubscription(
       laserModule_->streamSubscriptionEnabled(),
       laserModule_->streamSubscriptionRateHz());
   return true;

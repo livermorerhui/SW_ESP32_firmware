@@ -30,7 +30,11 @@ enum class CmdType : uint8_t {
   LEAVE_PROTECTION_SET,
   MOTION_SAMPLING_MODE_SET,
   STREAM_SET,
-  LEGACY_FIE     // 兼容 F/I/E 组合命令
+  LEGACY_FIE,    // 兼容 F/I/E 组合命令
+  DEVICE_INFO_QUERY,
+  DEVICE_MODEL_QUERY,
+  DEVICE_SET_MODEL,
+  DEVICE_RESET_MODEL
 };
 
 // One-shot audio cues are separate from the low-frequency WAVE control path.
@@ -114,6 +118,7 @@ struct Command {
   LeaveProtectionCommand leaveProtection{};
   MotionSamplingModeCommand motionSamplingMode{};
   DeviceConfigCommand deviceConfig{};
+  PlatformModel modelTarget = PlatformModel::BASE;
   DeviceProfileConfigCommand deviceProfileConfig{};
   DegradedStartCommand degradedStart{};
   StreamSubscriptionCommand streamSubscription{};

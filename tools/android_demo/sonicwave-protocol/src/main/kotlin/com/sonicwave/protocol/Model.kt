@@ -3,6 +3,11 @@ package com.sonicwave.protocol
 sealed class Command {
     data object CapabilityQuery : Command()
     data object SnapshotQuery : Command()
+    data object DeviceInfoQuery : Command()
+    data object DeviceSecurityQuery : Command()
+    data object DeviceModelQuery : Command()
+    data class DeviceSetModel(val model: PlatformModel) : Command()
+    data object DeviceResetModel : Command()
     data object DeviceIdentityQuery : Command()
     data object DeviceGetConfig : Command()
     /** Schema-1 configuration; the legacy laser_installed command remains separate. */
@@ -105,7 +110,34 @@ enum class MeasurementCarrier {
     LEGACY_CSV_FALLBACK,
 }
 
+enum class SensorRecordState { VALID, ABSENT, INVALID, READ_FAILED }
+
+enum class StoredModel {
+    BASE, PLUS, ABSENT, INVALID, READ_FAILED;
+
+    val platformModel: PlatformModel?
+        get() = when (this) {
+            BASE -> PlatformModel.BASE
+            PLUS -> PlatformModel.PLUS
+            else -> null
+        }
+}
+
 sealed class Event {
+    data class DeviceInfo(
+        val firmware: String?, val appSecurityVersion: Long?, val parameterNamespace: String?,
+        val modelRepairSupported: Boolean,
+    ) : Event()
+    data class DeviceSecurity(val appSecurityVersion: Long) : Event()
+    data class ModelRecords(
+        val active: StoredModel, val legacy: StoredModel, val slot0: StoredModel, val slot1: StoredModel,
+        val synchronized: Boolean, val laserState: SensorRecordState? = null,
+    ) : Event() {
+        fun confirms(model: PlatformModel): Boolean = synchronized && active.platformModel == model &&
+            legacy == active && slot0 == active && slot1 == active
+    }
+    data class CalibrationModelReadError(val reason: String) : Event()
+    data class ModelWriteAck(val operation: String, val model: PlatformModel) : Event()
     data class DeviceIdentity(
         val id: String,
         val version: Int,

@@ -323,6 +323,7 @@ private fun DeviceToolsContent(
         uiState = uiState,
         onPlatformModelSelected = actions.onPlatformModelSelected,
         onWriteDeviceConfig = actions.onWriteDeviceConfig,
+        onResetDeviceModel = actions.onResetDeviceModel,
         onRetryDeviceModelRead = actions.onRetryDeviceModelRead,
     )
     if (uiState.shouldShowPlusConfigurationCards()) {
@@ -352,6 +353,7 @@ private fun buildDeviceToolsActions(viewModel: DemoViewModel): DeviceToolsAction
     return DeviceToolsActions(
         onPlatformModelSelected = viewModel::updateSelectedPlatformModel,
         onWriteDeviceConfig = viewModel::sendDeviceConfig,
+        onResetDeviceModel = viewModel::resetDeviceModel,
         onRetryDeviceModelRead = viewModel::retryDeviceModelRead,
         onSetEmptyDistance = viewModel::sendEmptyDistanceSet,
         onClearEmptyDistance = viewModel::sendEmptyDistanceClear,

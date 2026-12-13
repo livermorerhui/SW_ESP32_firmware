@@ -4,6 +4,11 @@ object ProtocolCodec {
     fun encode(command: Command): String = when (command) {
         Command.CapabilityQuery -> "CAP?"
         Command.SnapshotQuery -> "SNAPSHOT?"
+        Command.DeviceInfoQuery -> "DEVICE:INFO?"
+        Command.DeviceSecurityQuery -> "DEVICE:SECURITY?"
+        Command.DeviceModelQuery -> "DEVICE:MODEL?"
+        is Command.DeviceSetModel -> "DEVICE:SET_MODEL platform_model=${command.model.name}"
+        Command.DeviceResetModel -> "DEVICE:RESET_MODEL"
         Command.DeviceIdentityQuery -> "DEVICE:IDENTITY?"
         Command.DeviceGetConfig -> "DEVICE:GET_CONFIG"
         is Command.DeviceSetProfileConfig -> {
@@ -49,6 +54,7 @@ object ProtocolCodec {
         if (raw.isEmpty()) return null
 
         parseCapabilities(raw)?.let { return it }
+        parseMaintenance(raw)?.let { return it }
         parseDeviceIdentity(raw)?.let { return it }
         parseProfileConfig(raw)?.let { return it }
         parseDeviceConfig(raw)?.let { return it }
@@ -59,6 +65,9 @@ object ProtocolCodec {
         parseProfileEmptyDistance(raw)?.let { return it }
         parseEmptyDistance(raw)?.let { return it }
         parseWeightModelClear(raw)?.let { return it }
+        strictPayloadAfterPrefix(raw, "NACK:CAL_GET_MODEL")?.let {
+            return Event.CalibrationModelReadError(parseStrictFields(it, setOf("REASON"))?.get("REASON") ?: "READ_FAILED")
+        }
         parseCalibrationModel(raw)?.let { return it }
         parseCalibrationSetModelResult(raw)?.let { return it }
         parseCalibrationZeroResult(raw)?.let { return it }
@@ -106,6 +115,47 @@ object ProtocolCodec {
             else -> emptyMap()
         }
         return Event.Capabilities(values = values, raw = raw)
+    }
+
+    private fun parseMaintenance(raw: String): Event? {
+        strictPayloadAfterPrefix(raw, "ACK:DEVICE_INFO")?.let { payload ->
+            val fields = parseStrictFields(payload, setOf("FW", "APP_SV", "CONFIG_NS", "MODEL_REPAIR"))
+                ?: return Event.Error("MALFORMED_DEVICE_INFO")
+            val firmware = fields["FW"]?.takeUnless { it == "READ_FAILED" }
+            val namespace = fields["CONFIG_NS"]?.takeIf { it != "READ_FAILED" && NAMESPACE_REGEX.matches(it) }
+            return Event.DeviceInfo(firmware, parseUint32(fields["APP_SV"]), namespace,
+                modelRepairSupported = fields["MODEL_REPAIR"] == "1")
+        }
+        strictPayloadAfterPrefix(raw, "ACK:DEVICE_SECURITY")?.let { payload ->
+            val fields = parseStrictFields(payload, setOf("V", "APP_SV", "EFUSE_SV", "FLOOR_SV", "APP_GATE"))
+            val sv = parseUint32(fields?.get("APP_SV"))
+            if (fields?.get("V") != "1" || sv == null) return Event.Error("MALFORMED_DEVICE_SECURITY")
+            return Event.DeviceSecurity(sv)
+        }
+        val payload = strictPayloadAfterPrefix(raw, "ACK:DEVICE_MODEL") ?: return null
+        val fields = parseStrictFields(payload, setOf("OP", "ACTIVE", "LEGACY", "SLOT0", "SLOT1", "SYNC", "LASER_STATE", "PLATFORM_MODEL"))
+            ?: return Event.Error("MALFORMED_DEVICE_MODEL")
+        val op = fields["OP"]
+        if (op == "SET" || op == "RESET") {
+            val model = parsePlatformModel(fields["PLATFORM_MODEL"])
+            if (fields.size != 2 || model !in setOf(PlatformModel.BASE, PlatformModel.PLUS) ||
+                (op == "RESET" && model != PlatformModel.BASE)
+            ) return Event.Error("MALFORMED_DEVICE_MODEL")
+            return Event.ModelWriteAck(op, requireNotNull(model))
+        }
+        fun record(key: String) = StoredModel.entries.find { it.name == fields[key] }
+        val active = record("ACTIVE") ?: return Event.Error("MALFORMED_DEVICE_MODEL")
+        val legacy = record("LEGACY") ?: return Event.Error("MALFORMED_DEVICE_MODEL")
+        val slot0 = record("SLOT0") ?: return Event.Error("MALFORMED_DEVICE_MODEL")
+        val slot1 = record("SLOT1") ?: return Event.Error("MALFORMED_DEVICE_MODEL")
+        val sync = parseBooleanFlag(fields["SYNC"]) ?: return Event.Error("MALFORMED_DEVICE_MODEL")
+        val laserState = fields["LASER_STATE"]?.let { value ->
+            SensorRecordState.entries.find { it.name == value } ?: return Event.Error("MALFORMED_DEVICE_MODEL")
+        }
+        if (op != "GET" || fields.containsKey("PLATFORM_MODEL") ||
+            (sync && (active.platformModel == null || legacy != active || slot0 != active || slot1 != active))
+        ) return Event.Error("MALFORMED_DEVICE_MODEL")
+        return Event.ModelRecords(active, legacy, slot0, slot1, sync, laserState)
     }
 
     private fun parseDeviceIdentity(raw: String): Event? {
@@ -775,6 +825,7 @@ object ProtocolCodec {
     private val STRICT_FIELD_SEPARATOR = Regex("[,;\\s]+")
     private val FIELD_KEY_REGEX = Regex("[A-Z_][A-Z0-9_]*")
     private val UNSIGNED_DECIMAL_REGEX = Regex("0|[1-9][0-9]*")
+    private val NAMESPACE_REGEX = Regex("[A-Za-z0-9_]{1,15}")
     private val DEVICE_ID_REGEX = Regex("sw1_[0-9a-f]{32}")
     private val PROFILE_CONFIG_MARKERS = setOf("OP", "SCHEMA", "SENSOR_PROFILE", "GENERATION")
     private val PROFILE_EMPTY_MARKERS = setOf("SENSOR_PROFILE", "GENERATION", "EMPTY_REVISION")
