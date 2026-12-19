@@ -79,68 +79,152 @@ void testPowerLossBeforeAuthWriteRetainsOldPair() {
   assert(loadedUsage.usedRuntimeSec == 100);
 }
 
-void testPowerLossAfterUsageWriteRetainsOldPairAndReportsMismatch() {
-  Preferences::reset();
-  AuthorizationStore store;
-  assert(store.begin());
-  const auto first = snapshot(1);
-  const auto firstUsage = usage(1, 100, 1);
-  assert(store.saveSnapshotAndUsage(first, firstUsage));
+// Cut the power before the first, second and third key write of a new pair.
+// In every case the previous pair must stay in force, and the device must
+// still accept the retried authorization, a later authorization and usage
+// checkpoints after reboot.
+void testInterruptedWriteKeepsOldPairAndAllowsLaterWrites() {
+  for (int cut = 1; cut <= 3; ++cut) {
+    Preferences::reset();
+    AuthorizationStore store;
+    assert(store.begin());
+    const auto first = snapshot(1);
+    const auto firstUsage = usage(1, 100, 1);
+    assert(store.saveSnapshotAndUsage(first, firstUsage));
 
-  // The next pair writes auth first, then usage. Fail the usage put.
-  Preferences::failPutAtCall = Preferences::putCalls + 2;
-  assert(!store.saveSnapshotAndUsage(snapshot(2), usage(0, 0, 2)));
-  AuthorizationStore reboot;
-  assert(reboot.begin());
-  AuthorizationSnapshot loadedSnapshot{};
-  AuthorizationUsage loadedUsage{};
-  assert(reboot.load(loadedSnapshot, loadedUsage));
-  assert(reboot.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH);
-  assert(loadedSnapshot.grantVersion == 1);
-  assert(loadedUsage.usedRuntimeSec == 100);
+    Preferences::failPutAtCall = Preferences::putCalls + cut;
+    assert(!store.saveSnapshotAndUsage(snapshot(2), usage(0, 0, 2)));
+    Preferences::failPutAtCall = -1;
+
+    AuthorizationStore reboot;
+    assert(reboot.begin());
+    assertReady(reboot, first, firstUsage);
+
+    const auto checkpoint = usage(2, 160, 1);
+    assert(reboot.saveUsage(checkpoint));
+    assertReady(reboot, first, checkpoint);
+
+    const auto second = snapshot(2);
+    const auto secondUsage = usage(0, 0, 2);
+    assert(reboot.saveSnapshotAndUsage(second, secondUsage));
+    AuthorizationStore rebootAgain;
+    assert(rebootAgain.begin());
+    assertReady(rebootAgain, second, secondUsage);
+
+    const auto third = snapshot(3);
+    const auto thirdUsage = usage(0, 0, 3);
+    assert(rebootAgain.saveSnapshotAndUsage(third, thirdUsage));
+    assertReady(rebootAgain, third, thirdUsage);
+  }
 }
 
-void testCommitWriteFailureDoesNotPublishNewPair() {
+// Repeated interruptions must not wear the store into a dead end either.
+void testRepeatedInterruptionsNeverBlockWrites() {
   Preferences::reset();
   AuthorizationStore store;
   assert(store.begin());
-  const auto first = snapshot(1);
-  const auto firstUsage = usage(1, 100, 1);
-  assert(store.saveSnapshotAndUsage(first, firstUsage));
-
-  // Auth and usage are written, but the commit marker is interrupted.
-  Preferences::failPutAtCall = Preferences::putCalls + 3;
-  assert(!store.saveSnapshotAndUsage(snapshot(2), usage(0, 0, 2)));
-  AuthorizationStore reboot;
-  assert(reboot.begin());
-  AuthorizationSnapshot loadedSnapshot{};
-  AuthorizationUsage loadedUsage{};
-  assert(reboot.load(loadedSnapshot, loadedUsage));
-  assert(reboot.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH);
-  assert(loadedSnapshot.grantVersion == 1);
-  assert(loadedUsage.usedRuntimeSec == 100);
+  auto current = snapshot(1);
+  auto currentUsage = usage(0, 0, 1);
+  assert(store.saveSnapshotAndUsage(current, currentUsage));
+  for (uint64_t version = 2; version < 12; ++version) {
+    for (int cut = 1; cut <= 3; ++cut) {
+      Preferences::failPutAtCall = Preferences::putCalls + cut;
+      assert(!store.saveSnapshotAndUsage(snapshot(version), usage(0, 0, version)));
+      Preferences::failPutAtCall = -1;
+      assertReady(store, current, currentUsage);
+    }
+    current = snapshot(version);
+    currentUsage = usage(0, 0, version);
+    assert(store.saveSnapshotAndUsage(current, currentUsage));
+    assertReady(store, current, currentUsage);
+  }
 }
 
-void testGenerationConflictWithoutMatchingPairIsRejected() {
+// The very first write has no previous pair. Interrupting it leaves the
+// store blank, and the device can still be activated afterwards.
+void testInterruptedFirstWriteLeavesStoreBlank() {
+  for (int cut = 1; cut <= 3; ++cut) {
+    Preferences::reset();
+    AuthorizationStore store;
+    assert(store.begin());
+    Preferences::failPutAtCall = Preferences::putCalls + cut;
+    assert(!store.saveSnapshotAndUsage(snapshot(1), usage(0, 0, 1)));
+    Preferences::failPutAtCall = -1;
+
+    AuthorizationStore reboot;
+    assert(reboot.begin());
+    AuthorizationSnapshot loadedSnapshot{};
+    AuthorizationUsage loadedUsage{};
+    assert(!reboot.load(loadedSnapshot, loadedUsage));
+    assert(reboot.loadStatus() == AuthorizationStoreLoadStatus::BLANK);
+    assert(!loadedSnapshot.present);
+
+    const auto first = snapshot(1);
+    const auto firstUsage = usage(0, 0, 1);
+    assert(reboot.saveSnapshotAndUsage(first, firstUsage));
+    assertReady(reboot, first, firstUsage);
+  }
+}
+
+void corruptKey(const char* key) {
+  auto it = Preferences::values.find(key);
+  assert(it != Preferences::values.end());
+  // Byte 8 is inside the generation field, which the checksum covers.
+  it->second.bytes.at(8) ^= 0xFF;
+}
+
+// The newest committed pair is damaged: fall back to the previous committed
+// pair, say so, and keep accepting writes.
+void testDamagedNewestPairFallsBackToPreviousPair() {
   Preferences::reset();
   AuthorizationStore store;
   assert(store.begin());
   const auto first = snapshot(1);
   const auto firstUsage = usage(1, 100, 1);
-  assert(store.saveSnapshotAndUsage(first, firstUsage));
+  assert(store.saveSnapshotAndUsage(first, firstUsage));   // slots a
+  assert(store.saveSnapshotAndUsage(snapshot(2), usage(0, 0, 2)));  // slots b
+  corruptKey("auth_b");
 
-  // Simulate a conflicting newer auth record with the old committed usage.
-  Preferences::failPutAtCall = Preferences::putCalls + 2;
-  assert(!store.saveSnapshotAndUsage(snapshot(2), usage(0, 0, 2)));
-  Preferences::failPutAtCall = -1;
   AuthorizationStore reboot;
   assert(reboot.begin());
   AuthorizationSnapshot loadedSnapshot{};
   AuthorizationUsage loadedUsage{};
   assert(reboot.load(loadedSnapshot, loadedUsage));
-  assert(reboot.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH);
+  assert(reboot.loadStatus() == AuthorizationStoreLoadStatus::RECOVERED_PREVIOUS_PAIR);
   assert(loadedSnapshot.grantVersion == 1);
-  assert(loadedUsage.grantVersion == 1);
+  assert(loadedUsage.usedRuntimeSec == 100);
+
+  const auto second = snapshot(2);
+  const auto secondUsage = usage(0, 0, 2);
+  assert(reboot.saveSnapshotAndUsage(second, secondUsage));
+  assertReady(reboot, second, secondUsage);
+}
+
+// No committed pair can be read at all: loading fails closed, usage cannot be
+// written, and only a newly verified authorization brings the store back.
+void testNoReadablePairFailsClosedUntilNewAuthorization() {
+  Preferences::reset();
+  AuthorizationStore store;
+  assert(store.begin());
+  assert(store.saveSnapshotAndUsage(snapshot(1), usage(1, 100, 1)));
+  corruptKey("auth_a");
+
+  AuthorizationStore reboot;
+  assert(reboot.begin());
+  AuthorizationSnapshot loadedSnapshot{};
+  AuthorizationUsage loadedUsage{};
+  assert(!reboot.load(loadedSnapshot, loadedUsage));
+  assert(reboot.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH);
+  assert(!loadedSnapshot.present);
+  assert(!reboot.saveUsage(usage(2, 200, 1)));
+  assert(!reboot.saveSnapshot(snapshot(1)));
+
+  const auto second = snapshot(2);
+  const auto secondUsage = usage(0, 0, 2);
+  assert(reboot.saveSnapshotAndUsage(second, secondUsage));
+  AuthorizationStore rebootAgain;
+  assert(rebootAgain.begin());
+  assertReady(rebootAgain, second, secondUsage);
 }
 
 }  // namespace
@@ -148,9 +232,11 @@ void testGenerationConflictWithoutMatchingPairIsRejected() {
 int main() {
   testCommittedPairAndUsageCheckpoint();
   testPowerLossBeforeAuthWriteRetainsOldPair();
-  testPowerLossAfterUsageWriteRetainsOldPairAndReportsMismatch();
-  testCommitWriteFailureDoesNotPublishNewPair();
-  testGenerationConflictWithoutMatchingPairIsRejected();
+  testInterruptedWriteKeepsOldPairAndAllowsLaterWrites();
+  testRepeatedInterruptionsNeverBlockWrites();
+  testInterruptedFirstWriteLeavesStoreBlank();
+  testDamagedNewestPairFallsBackToPreviousPair();
+  testNoReadablePairFailsClosedUntilNewAuthorization();
   std::puts("authorization store tests passed");
   return 0;
 }

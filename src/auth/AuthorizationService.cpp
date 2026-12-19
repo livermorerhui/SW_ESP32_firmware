@@ -37,11 +37,13 @@ bool AuthorizationService::begin() {
   storageAvailable_ = store_.begin();
   if (storageAvailable_) {
     const bool loaded = store_.load(snapshot_, usage_);
-    if (store_.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH) {
-      decision_.reason = AuthorizationReason::STORAGE_GENERATION_MISMATCH;
-      decision_.startupAllowed = false;
-      decision_.resumeAllowed = false;
-    } else if (!loaded) {
+    // Records exist but no committed pair is readable. The device cannot tell
+    // whether it was locked, so it stays blocked until a newly verified
+    // authorization has been saved. An interrupted write is not this case:
+    // the store keeps the previous pair and reports READY.
+    storageRecoveryRequired_ =
+        store_.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH;
+    if (!loaded) {
       snapshot_ = AuthorizationSnapshot{};
       usage_ = AuthorizationUsage{};
     }
@@ -51,13 +53,6 @@ bool AuthorizationService::begin() {
   observedWaveOutputActive_ = false;
   observedWaveOutputAtMs_ = 0;
   evaluate();
-  if (storageAvailable_ &&
-      store_.loadStatus() == AuthorizationStoreLoadStatus::GENERATION_MISMATCH) {
-    decision_.startupAllowed = false;
-    decision_.resumeAllowed = false;
-    decision_.offlineMeteringAllowed = false;
-    decision_.reason = AuthorizationReason::STORAGE_GENERATION_MISMATCH;
-  }
   resetUsageMeter(millis());
   return storageAvailable_;
 }
@@ -151,8 +146,31 @@ bool AuthorizationService::boardMatches(const AuthorizationSnapshot& candidate) 
       strncmp(candidate.boardId, boardId_.c_str(), kBoardIdMax) == 0;
 }
 
+bool AuthorizationService::authorizationExpired() const {
+  // The device has no clock of its own. The only trusted time is the server
+  // time of the last verified ONLINE_CHECK, which survives reboot. It can lag
+  // behind the real time but never runs ahead, so a device is treated as
+  // expired only when the server itself has shown a time at or past the end
+  // of the authorization. Offline use past that point is bounded by the
+  // offline quota instead.
+  return snapshot_.validUntilUtc != 0 && timeAssist_.present &&
+      timeAssist_.serverTimeUtc >= snapshot_.validUntilUtc;
+}
+
+bool AuthorizationService::offlineQuotaExhausted() const {
+  return usage_.usedSessionCount >= snapshot_.offlineSessionLimit ||
+      usage_.usedRuntimeSec >= snapshot_.offlineRuntimeLimitSec;
+}
+
 void AuthorizationService::evaluate() {
   decision_ = AuthorizationDecision{};
+  if (storageRecoveryRequired_) {
+    decision_.startupAllowed = false;
+    decision_.resumeAllowed = false;
+    decision_.offlineMeteringAllowed = false;
+    decision_.reason = AuthorizationReason::STORAGE_GENERATION_MISMATCH;
+    return;
+  }
 #if defined(SW_AUTH_REQUIRED_BUILD)
   // The authorization test image must never boot with an empty store. The
   // production unified image leaves this branch out and retains its legacy
@@ -206,11 +224,10 @@ void AuthorizationService::evaluate() {
     decision_.reason = AuthorizationReason::INVALID_SNAPSHOT;
     return;
   }
-  if (usage_.usedSessionCount >= snapshot_.offlineSessionLimit ||
-      usage_.usedRuntimeSec >= snapshot_.offlineRuntimeLimitSec) {
+  if (authorizationExpired()) {
     decision_.startupAllowed = false;
     decision_.resumeAllowed = false;
-    decision_.reason = AuthorizationReason::QUOTA_EXHAUSTED;
+    decision_.reason = AuthorizationReason::AUTHORIZATION_EXPIRED;
     return;
   }
   // A managed device must complete the connection check after boot or BLE
@@ -221,6 +238,16 @@ void AuthorizationService::evaluate() {
     decision_.resumeAllowed = false;
     decision_.offlineMeteringAllowed = false;
     decision_.reason = AuthorizationReason::CONNECTION_UNVERIFIED;
+    return;
+  }
+  // The offline quota limits offline use only. A connection the server has
+  // just verified is never blocked by it, so a device whose offline quota is
+  // used up works again as soon as it is back online.
+  if (connectionState_ == AuthorizationConnectionState::OFFLINE &&
+      offlineQuotaExhausted()) {
+    decision_.startupAllowed = false;
+    decision_.resumeAllowed = false;
+    decision_.reason = AuthorizationReason::QUOTA_EXHAUSTED;
     return;
   }
   decision_.startupAllowed = true;
@@ -256,6 +283,7 @@ bool AuthorizationService::saveAppliedSnapshot(const AuthorizationSnapshot& cand
   }
   snapshot_ = candidate;
   usage_ = nextUsage;
+  storageRecoveryRequired_ = false;
   evaluate();
   resetUsageMeter(millis());
   reasonCode = "NONE";

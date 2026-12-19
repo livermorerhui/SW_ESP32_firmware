@@ -6,4 +6,6 @@
 
 using String = std::string;
 
-inline unsigned long millis() { return 0; }
+// Host tests move this clock forward by hand.
+inline unsigned long authorizationTestNowMs = 0;
+inline unsigned long millis() { return authorizationTestNowMs; }

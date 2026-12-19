@@ -76,6 +76,8 @@ public:
 
 private:
   void evaluate();
+  bool authorizationExpired() const;
+  bool offlineQuotaExhausted() const;
   bool boardMatches(const AuthorizationSnapshot& candidate) const;
   bool saveAppliedSnapshot(const AuthorizationSnapshot& candidate,
                            const AuthorizationUsage& nextUsage,
@@ -93,4 +95,5 @@ private:
   AuthorizationDecision decision_{};
   String boardId_;
   bool storageAvailable_ = false;
+  bool storageRecoveryRequired_ = false;
 };

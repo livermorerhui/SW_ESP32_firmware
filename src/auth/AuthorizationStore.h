@@ -8,7 +8,12 @@ enum class AuthorizationStoreLoadStatus : uint8_t {
   BLANK = 0,
   READY,
   STORAGE_UNAVAILABLE,
+  // Records exist but no committed pair can be read. Start stays blocked
+  // until a newly verified authorization is saved.
   GENERATION_MISMATCH,
+  // The newest committed pair was damaged and the previous committed pair is
+  // in use. Loading succeeded; the next save replaces the damaged slots.
+  RECOVERED_PREVIOUS_PAIR,
 };
 
 class AuthorizationStore final {
@@ -79,7 +84,22 @@ private:
     uint32_t crc32 = 0;
   };
 
+  struct Selection {
+    AuthorizationStoreLoadStatus status = AuthorizationStoreLoadStatus::BLANK;
+    bool hasPair = false;
+    uint8_t authSlot = 0;
+    uint8_t usageSlot = 0;
+    uint8_t commitSlot = 0;
+    uint32_t generation = 0;
+    // Highest values found in any readable record, committed or not. New
+    // writes go above them so leftovers can never be mistaken for a pair.
+    uint32_t newestGeneration = 0;
+    uint32_t newestSequence = 0;
+  };
+
   static uint32_t crc32(const uint8_t* data, size_t length);
+  Selection select(AuthRecord authRecords[2], UsageRecord usageRecords[2]) const;
+  bool keyPresent(const char* key) const;
   static bool valid(const AuthRecord& record);
   static bool valid(const UsageRecord& record);
   static bool valid(const PairCommitRecord& record);

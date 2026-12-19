@@ -29,3 +29,15 @@
 ## 5. 验证边界
 
 本次只完成分支迁移和提交关系检查，没有执行烧录、目标板测试或生产发布。后续固件开发和验收统一在 `codex/authorization-mvp-main-sync` 进行。
+
+## 2026-12-18 阻断问题修复
+
+依据 2026-12-17 代码质量审计，在 `claude/authorization-blocker-fixes` 分支修复固件侧 3 个阻断问题。正式规则写在主仓《SW 律动仪授权三端接口合同 v1》第 7.3.1、8 节和第 12 节。
+
+| 问题 | 修复 | 位置 |
+| --- | --- | --- |
+| 写入授权时断电后，设备再也写不进任何授权，离线用量也不再累计 | 以提交记录为唯一依据，忽略并覆盖未提交记录；首次写入中断仍视为空白 | `src/auth/AuthorizationStore.cpp` |
+| 离线额度用完后，联网也不能启动 | 只在离线状态检查离线额度 | `src/auth/AuthorizationService.cpp` `evaluate` |
+| 合同到期日只保存、不检查 | 用已验签的服务器时间判断到期，新增原因码授权已到期（`AUTHORIZATION_EXPIRED`） | 同上 |
+
+验证：`tools/run_authorization_store_tests.py`、`tools/run_authorization_service_tests.py`（新增）、`tools/run_authorization_usage_meter_tests.py`、`tools/run_evaluator_unit_tests.py` 通过；`esp32s3_auth_test`、`esp32s3_unified` 构建通过。目标板断电、烧录和真机未验证。

@@ -169,106 +169,97 @@ bool AuthorizationStore::writeTimeSlot(uint8_t slot, const TimeRecord& record) {
   return written == sizeof(record);
 }
 
-bool AuthorizationStore::load(AuthorizationSnapshot& snapshot, AuthorizationUsage& usage) const {
-  lastLoadStatus_ = AuthorizationStoreLoadStatus::BLANK;
-  snapshot = AuthorizationSnapshot{};
-  usage = AuthorizationUsage{};
+bool AuthorizationStore::keyPresent(const char* key) const {
+  if (!opened) return false;
+  Preferences preferences;
+  if (!preferences.begin(kNamespace, true)) return false;
+  const size_t length = preferences.getBytesLength(key);
+  preferences.end();
+  return length > 0;
+}
+
+// The commit record is the only authority for which auth/usage pair is
+// current. A write that was interrupted before its commit record leaves
+// uncommitted records behind; they are ignored here and overwritten by the
+// next save, so an interrupted write can never block later writes.
+AuthorizationStore::Selection AuthorizationStore::select(AuthRecord authRecords[2],
+                                                         UsageRecord usageRecords[2]) const {
+  Selection selection{};
   if (!opened) {
-    lastLoadStatus_ = AuthorizationStoreLoadStatus::STORAGE_UNAVAILABLE;
-    return false;
+    selection.status = AuthorizationStoreLoadStatus::STORAGE_UNAVAILABLE;
+    return selection;
+  }
+  PairCommitRecord commitRecords[2]{};
+  const bool authValid[2] = {readAuthSlot(0, authRecords[0]),
+                             readAuthSlot(1, authRecords[1])};
+  const bool usageValid[2] = {readUsageSlot(0, usageRecords[0]),
+                              readUsageSlot(1, usageRecords[1])};
+  const bool commitValid[2] = {readCommitSlot(0, commitRecords[0]),
+                               readCommitSlot(1, commitRecords[1])};
+  for (uint8_t slot = 0; slot < 2; ++slot) {
+    if (authValid[slot] && authRecords[slot].generation > selection.newestGeneration) {
+      selection.newestGeneration = authRecords[slot].generation;
+    }
+    if (usageValid[slot] && usageRecords[slot].generation > selection.newestGeneration) {
+      selection.newestGeneration = usageRecords[slot].generation;
+    }
+    if (commitValid[slot]) {
+      if (commitRecords[slot].generation > selection.newestGeneration) {
+        selection.newestGeneration = commitRecords[slot].generation;
+      }
+      if (commitRecords[slot].sequence > selection.newestSequence) {
+        selection.newestSequence = commitRecords[slot].sequence;
+      }
+    }
   }
 
-  AuthRecord authRecords[2]{};
-  UsageRecord usageRecords[2]{};
-  PairCommitRecord commitRecords[2]{};
-  const bool authA = readAuthSlot(0, authRecords[0]);
-  const bool authB = readAuthSlot(1, authRecords[1]);
-  const bool usageA = readUsageSlot(0, usageRecords[0]);
-  const bool usageB = readUsageSlot(1, usageRecords[1]);
-  const bool commitA = readCommitSlot(0, commitRecords[0]);
-  const bool commitB = readCommitSlot(1, commitRecords[1]);
-  const bool anyRecord = authA || authB || usageA || usageB || commitA || commitB;
-  if (!anyRecord) return false;
-
-  int selectedAuthSlot = -1;
-  int selectedUsageSlot = -1;
-  uint32_t selectedGeneration = 0;
-  uint32_t selectedSequence = 0;
-  bool mismatch = false;
-
-  // Once a commit record exists, an uncommitted pair must never supersede it.
-  // Try the newest committed pair first, then retain an older complete pair
-  // when the newest record or one of its slots was interrupted/corrupted.
-  int commitOrder[2] = {0, 1};
-  if (commitA && commitB && commitRecords[0].sequence < commitRecords[1].sequence) {
+  uint8_t commitOrder[2] = {0, 1};
+  if (commitValid[1] &&
+      (!commitValid[0] || commitRecords[1].sequence > commitRecords[0].sequence)) {
     commitOrder[0] = 1;
     commitOrder[1] = 0;
   }
-  if (commitA || commitB) {
-    for (int order = 0; order < 2; ++order) {
-      const int index = commitOrder[order];
-      if ((index == 0 && !commitA) || (index == 1 && !commitB)) continue;
-      const PairCommitRecord& commit = commitRecords[index];
-      if (commit.authSlot > 1 || commit.usageSlot > 1) {
-        mismatch = true;
-        continue;
-      }
-      const bool authValid = commit.authSlot == 0 ? authA : authB;
-      const bool usageValid = commit.usageSlot == 0 ? usageA : usageB;
-      const AuthRecord& auth = authRecords[commit.authSlot];
-      const UsageRecord& savedUsage = usageRecords[commit.usageSlot];
-      if (!authValid || !usageValid || auth.generation != commit.generation ||
-          savedUsage.generation != commit.generation) {
-        mismatch = true;
-        continue;
-      }
-      selectedAuthSlot = commit.authSlot;
-      selectedUsageSlot = commit.usageSlot;
-      selectedGeneration = commit.generation;
-      selectedSequence = commit.sequence;
-      break;
+  for (uint8_t order = 0; order < 2; ++order) {
+    const uint8_t index = commitOrder[order];
+    if (!commitValid[index]) continue;
+    const PairCommitRecord& commit = commitRecords[index];
+    if (!authValid[commit.authSlot] || !usageValid[commit.usageSlot] ||
+        authRecords[commit.authSlot].generation != commit.generation ||
+        usageRecords[commit.usageSlot].generation != commit.generation) {
+      continue;
     }
-    if (selectedAuthSlot < 0) {
-      lastLoadStatus_ = AuthorizationStoreLoadStatus::GENERATION_MISMATCH;
-      return false;
-    }
-    const uint32_t newestSequence =
-        commitA && commitB ? (commitRecords[0].sequence > commitRecords[1].sequence
-                                  ? commitRecords[0].sequence : commitRecords[1].sequence)
-                           : (commitA ? commitRecords[0].sequence : commitRecords[1].sequence);
-    if (newestSequence != selectedSequence) mismatch = true;
-  } else {
-    // Pre-commit-marker records from the first implementation can still be
-    // recovered only when both records agree on one generation. This path is
-    // never used after a commit marker has been materialized.
-    uint32_t bestGeneration = 0;
-    for (uint8_t authSlot = 0; authSlot < 2; ++authSlot) {
-      if (!(authSlot == 0 ? authA : authB)) continue;
-      for (uint8_t usageSlot = 0; usageSlot < 2; ++usageSlot) {
-        if (!(usageSlot == 0 ? usageA : usageB)) continue;
-        if (authRecords[authSlot].generation == usageRecords[usageSlot].generation &&
-            authRecords[authSlot].generation >= bestGeneration) {
-          selectedAuthSlot = authSlot;
-          selectedUsageSlot = usageSlot;
-          bestGeneration = authRecords[authSlot].generation;
-        }
-      }
-    }
-    if (selectedAuthSlot < 0) {
-      lastLoadStatus_ = AuthorizationStoreLoadStatus::GENERATION_MISMATCH;
-      return false;
-    }
-    selectedGeneration = bestGeneration;
+    selection.hasPair = true;
+    selection.authSlot = commit.authSlot;
+    selection.usageSlot = commit.usageSlot;
+    selection.commitSlot = index;
+    selection.generation = commit.generation;
+    // An older committed pair is used only when the newest commit record
+    // points at a damaged slot. It is still a complete, verified pair.
+    selection.status = commit.sequence == selection.newestSequence
+        ? AuthorizationStoreLoadStatus::READY
+        : AuthorizationStoreLoadStatus::RECOVERED_PREVIOUS_PAIR;
+    return selection;
   }
 
-  snapshot = authRecords[selectedAuthSlot].snapshot;
-  usage = usageRecords[selectedUsageSlot].usage;
-  if (authA && authRecords[0].generation > selectedGeneration) mismatch = true;
-  if (authB && authRecords[1].generation > selectedGeneration) mismatch = true;
-  if (usageA && usageRecords[0].generation > selectedGeneration) mismatch = true;
-  if (usageB && usageRecords[1].generation > selectedGeneration) mismatch = true;
-  lastLoadStatus_ = mismatch ? AuthorizationStoreLoadStatus::GENERATION_MISMATCH
-                              : AuthorizationStoreLoadStatus::READY;
+  // Nothing was ever committed (for example the very first write was
+  // interrupted): the store is still blank. Commit keys that exist but cannot
+  // produce a pair mean real damage and stay fail-closed.
+  const bool commitKeyStored = keyPresent(kCommitKeys[0]) || keyPresent(kCommitKeys[1]);
+  selection.status = commitKeyStored ? AuthorizationStoreLoadStatus::GENERATION_MISMATCH
+                                     : AuthorizationStoreLoadStatus::BLANK;
+  return selection;
+}
+
+bool AuthorizationStore::load(AuthorizationSnapshot& snapshot, AuthorizationUsage& usage) const {
+  snapshot = AuthorizationSnapshot{};
+  usage = AuthorizationUsage{};
+  AuthRecord authRecords[2]{};
+  UsageRecord usageRecords[2]{};
+  const Selection selection = select(authRecords, usageRecords);
+  lastLoadStatus_ = selection.status;
+  if (!selection.hasPair) return false;
+  snapshot = authRecords[selection.authSlot].snapshot;
+  usage = usageRecords[selection.usageSlot].usage;
   return true;
 }
 
@@ -305,80 +296,26 @@ bool AuthorizationStore::saveUsage(const AuthorizationUsage& usage) {
 
 bool AuthorizationStore::saveSnapshotAndUsage(const AuthorizationSnapshot& snapshot,
                                               const AuthorizationUsage& usage) {
-  if (!opened) {
-    lastLoadStatus_ = AuthorizationStoreLoadStatus::STORAGE_UNAVAILABLE;
-    return false;
-  }
-  AuthorizationSnapshot currentSnapshot{};
-  AuthorizationUsage currentUsage{};
-  const bool loaded = load(currentSnapshot, currentUsage);
-  if (!loaded && lastLoadStatus_ != AuthorizationStoreLoadStatus::BLANK) return false;
-  if (loaded && lastLoadStatus_ != AuthorizationStoreLoadStatus::READY) return false;
-  (void)currentUsage;
-
   AuthRecord currentAuth[2]{};
   UsageRecord currentUsageRecords[2]{};
-  PairCommitRecord currentCommits[2]{};
-  const bool authA = readAuthSlot(0, currentAuth[0]);
-  const bool authB = readAuthSlot(1, currentAuth[1]);
-  const bool usageA = readUsageSlot(0, currentUsageRecords[0]);
-  const bool usageB = readUsageSlot(1, currentUsageRecords[1]);
-  const bool commitA = readCommitSlot(0, currentCommits[0]);
-  const bool commitB = readCommitSlot(1, currentCommits[1]);
+  const Selection current = select(currentAuth, currentUsageRecords);
+  lastLoadStatus_ = current.status;
+  if (current.status == AuthorizationStoreLoadStatus::STORAGE_UNAVAILABLE) return false;
 
-  uint32_t currentGeneration = 0;
-  uint32_t currentSequence = 0;
-  uint8_t currentAuthSlot = 0;
-  uint8_t currentUsageSlot = 0;
-  uint8_t commitSlot = 0;
-  bool hasPair = false;
-  if (loaded) {
-    if (commitA || commitB) {
-      const PairCommitRecord* selected = nullptr;
-      if (commitA && commitB) {
-        selected = currentCommits[0].sequence >= currentCommits[1].sequence
-            ? &currentCommits[0] : &currentCommits[1];
-      } else {
-        selected = commitA ? &currentCommits[0] : &currentCommits[1];
-      }
-      const bool pairValid = (selected->authSlot == 0 ? authA : authB) &&
-          (selected->usageSlot == 0 ? usageA : usageB) &&
-          currentAuth[selected->authSlot].generation == selected->generation &&
-          currentUsageRecords[selected->usageSlot].generation == selected->generation;
-      if (!pairValid) return false;
-      currentGeneration = selected->generation;
-      currentSequence = selected->sequence;
-      currentAuthSlot = selected->authSlot;
-      currentUsageSlot = selected->usageSlot;
-      commitSlot = selected == &currentCommits[0] ? 1 : 0;
-      hasPair = true;
-    } else {
-      for (uint8_t authSlot = 0; authSlot < 2 && !hasPair; ++authSlot) {
-        if (!(authSlot == 0 ? authA : authB)) continue;
-        for (uint8_t usageSlot = 0; usageSlot < 2; ++usageSlot) {
-          if (!(usageSlot == 0 ? usageA : usageB)) continue;
-          if (currentAuth[authSlot].generation == currentUsageRecords[usageSlot].generation) {
-            currentGeneration = currentAuth[authSlot].generation;
-            currentAuthSlot = authSlot;
-            currentUsageSlot = usageSlot;
-            hasPair = true;
-            break;
-          }
-        }
-      }
-    }
-  }
-
-  if (currentGeneration == UINT32_MAX) {
-    return false;
-  }
-  const bool generationChanged = !hasPair || !sameSnapshot(currentSnapshot, snapshot);
-  const uint32_t nextGeneration = generationChanged ? currentGeneration + 1 : currentGeneration;
-  if (nextGeneration == 0) return false;
-  const uint32_t nextSequence = currentSequence + 1;
-  if (nextSequence == 0) return false;
-  const uint8_t authSlot = hasPair ? static_cast<uint8_t>(1 - currentAuthSlot) : 0;
-  const uint8_t usageSlot = hasPair ? static_cast<uint8_t>(1 - currentUsageSlot) : 0;
+  // Always write into the slots the current committed pair does not use, so
+  // the current pair stays readable until the new commit record lands.
+  // Without a current pair (blank store, or damaged records being replaced by
+  // a newly verified authorization) any slot is free.
+  const bool generationChanged = !current.hasPair ||
+      !sameSnapshot(currentAuth[current.authSlot].snapshot, snapshot);
+  if (generationChanged && current.newestGeneration == UINT32_MAX) return false;
+  if (current.newestSequence == UINT32_MAX) return false;
+  const uint32_t nextGeneration = generationChanged
+      ? current.newestGeneration + 1 : current.generation;
+  const uint32_t nextSequence = current.newestSequence + 1;
+  const uint8_t authSlot = current.hasPair ? static_cast<uint8_t>(1 - current.authSlot) : 0;
+  const uint8_t usageSlot = current.hasPair ? static_cast<uint8_t>(1 - current.usageSlot) : 0;
+  const uint8_t commitSlot = current.hasPair ? static_cast<uint8_t>(1 - current.commitSlot) : 0;
 
   AuthRecord nextAuth{};
   nextAuth.generation = nextGeneration;
