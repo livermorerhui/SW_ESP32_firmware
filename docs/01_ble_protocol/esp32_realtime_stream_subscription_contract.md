@@ -5,7 +5,7 @@
 文档类型：合同 / 测试清单
 适用范围：ESP32 固件、Android Demo APP、正式 SW APP 对实时测量流 `EVT:STREAM` 的订阅和回归验证
 Owner：ESP32 firmware / Demo APP engineering tools
-更新日期：2026-06-02
+更新日期：2026-12-21
 真相源：`docs/archive/01_ble_protocol/protocol.md`、`docs/01_ble_protocol/ble-init-contract.md`、`src/core/ProtocolCodec.h`、`src/HubAckBuilder.h`、`src/modules/laser/LaserModule.*`
 证据源：`reports/tasks/stream_set_realtime_subscription_closure/`、`tools/esp32_demo_telemetry_calibration_capture.sh`、`tools/esp32_demo_telemetry_calibration_audit.py`
 
@@ -97,6 +97,12 @@ Demo APP 不应靠设备名、APP 名称或连接来源猜测固件是否要发�
 ### 正式 SW APP
 
 正式 SW APP 当前主控制链路不需要持续接收实时距离/体重曲线。默认可不发送 `STREAM:SET`。
+
+已登记的正式 APP 用途：
+
+| 用途 | 平台 | 指令 | 何时开、何时关 | 说明 |
+| --- | --- | --- | --- | --- |
+| 会话后台唤醒 | iOS | `STREAM:SET enabled=1,rate_hz=1` / `enabled=0,rate_hz=1` | 律动运行中打开；暂停、结束、空闲时关闭（2026-12-21 用户确认） | iOS 只在收到蓝牙数据时给后台 APP 执行机会。打开 1Hz 流让锁屏后的 APP 每秒被唤醒，按真实时间重算倒计时、到点发 `WAVE:STOP`。APP 不解析 `EVT:STREAM` 的测量值，只当唤醒信号。没装激光时无流可推，APP 靠到点通知兜底。SW 仓说明：`docs/system/iOS_APP会话后台倒计时与到点提醒说明.md` |
 
 如果后续正式 SW APP 增加需要实时距离的功能，必须显式接入本合同，而不是要求固件恢复默认推流。
 
