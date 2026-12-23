@@ -19,6 +19,10 @@ public:
   virtual FallStopActionDecision decideFallSuspectedAction() const = 0;
   virtual void applyFallSuspectedAction(
       const FallStopActionDecision& decision) = 0;
+  // Decides and applies in one locked call, so a fall-protection switch
+  // command from BleCtrl cannot land between the decision and the action.
+  virtual FallStopActionDecision handleFallSuspected(
+      VerificationStopSource source) = 0;
 
   virtual FaultCode activeFault() const = 0;
   virtual SafetySignalKind lastStopSafetyEffect() const = 0;

@@ -7,7 +7,31 @@ import com.sonicwave.protocol.CalibrationFitSample
 import com.sonicwave.protocol.CalibrationModelType
 import com.sonicwave.protocol.calibrationDistanceRangeForBackend
 import com.sonicwave.protocol.calibrationEmptyDistanceToleranceForBackend
+import com.sonicwave.protocol.Event
+import com.sonicwave.transport.BleWriteStamp
 import kotlin.math.abs
+
+internal class PendingCalibrationCapture(
+    private val epoch: Long,
+    private val deviceId: String,
+    private val setup: CalibrationSetup?,
+    val referenceKg: Float,
+) {
+    @Volatile var write: BleWriteStamp? = null
+
+    fun matches(epoch: Long, stamp: BleWriteStamp?): Boolean =
+        this.epoch == epoch && stamp != null && stamp == write
+
+    fun accepts(state: UiState, event: Event.CalibrationPoint): Boolean {
+        val reportedKg = event.referenceWeightKg ?: return false
+        // CAL_POINT reports ref_kg to two decimal places.
+        val roundingTolerance = 0.005f + Math.ulp(reportedKg)
+        return state.deviceConfigVerified && state.profileHistoryReady && state.isRecording &&
+            !state.calibrationModelMutationBlocked() && state.deviceIdentity == deviceId &&
+            state.calibrationSetup() == setup && event.distanceMm?.isFinite() == true &&
+            event.validFlag == true && reportedKg.isFinite() && abs(reportedKg - referenceKg) <= roundingTolerance
+    }
+}
 
 internal class CalibrationSessionStore {
     fun markEmptyDistancePending(
@@ -94,6 +118,10 @@ internal class CalibrationSessionStore {
                 emptyModelReadbackPending = true,
                 emptyModelReadbackNeedsReconnect = false,
             ))
+        } else if (state.deviceEmptyRevision != revision ||
+            state.emptyDistance.confirmedDistanceMm != emptyDistance.confirmedDistanceMm
+        ) {
+            rebuildComparison(readback)
         } else {
             readback
         }
@@ -184,7 +212,7 @@ internal class CalibrationSessionStore {
 
     private fun captureAvailable(state: UiState): Boolean =
         state.isConnected && state.deviceConfigVerified && state.profileHistoryReady &&
-            state.isRecording &&
+            state.isRecording && !state.calibrationModelMutationBlocked() &&
             state.sensorBackend?.equals("LASER_485", ignoreCase = true) == true &&
             isCaptureReferenceValid(state.captureReferenceInput) &&
             hasCaptureDistanceSnapshot(state)
@@ -212,10 +240,11 @@ internal class CalibrationSessionStore {
         captureStatus: CaptureFeedbackUi?,
         lastAckOrError: String?,
     ): UiState {
-        val nextPoints = state.calibrationPoints + point
+        val recorded = point.copy(setup = state.calibrationSetup())
+        val nextPoints = state.calibrationPoints + recorded
         return rebuildComparison(
             state.copy(
-                latestCalibrationPoint = point,
+                latestCalibrationPoint = recorded,
                 calibrationPoints = nextPoints,
                 captureStatus = captureStatus,
                 lastAckOrError = lastAckOrError,
@@ -257,7 +286,9 @@ internal class CalibrationSessionStore {
     }
 
     fun rebuildComparison(state: UiState): UiState {
+        val setup = state.calibrationSetup()
         val samples = state.calibrationPoints.mapNotNull { point ->
+            if (point.setup != setup || (state.deviceConfigVerified && setup == null)) return@mapNotNull null
             val distanceMm = point.distanceMm
             val referenceWeightKg = point.referenceWeightKg
             val isValid = point.validFlag != false
@@ -311,6 +342,7 @@ internal class CalibrationSessionStore {
                         c1 = coefficients.c1,
                         c2 = coefficients.c2,
                         source = PreparedCalibrationModelSourceUi.AUTO_SELECTED_FIT,
+                        setup = state.calibrationSetup(),
                     )
                 }
             } else {
@@ -319,7 +351,8 @@ internal class CalibrationSessionStore {
         }
         val shouldUseAutoFit = forceSelectedFit ||
             state.preparedModel == null ||
-            state.preparedModel.source == PreparedCalibrationModelSourceUi.AUTO_SELECTED_FIT
+            state.preparedModel.source == PreparedCalibrationModelSourceUi.AUTO_SELECTED_FIT ||
+            state.preparedModel.setup != state.calibrationSetup()
         val preparedModel = if (shouldUseAutoFit) {
             selectedPreparedModel
         } else {
@@ -378,6 +411,7 @@ internal class CalibrationSessionStore {
             c1 = c1,
             c2 = c2,
             source = source,
+            setup = state.calibrationSetup(),
         )
     }
 
@@ -397,6 +431,8 @@ internal class CalibrationSessionStore {
     }
 
     fun canDeployModel(state: UiState, model: PreparedCalibrationModelUi): Boolean {
+        if (model.setup != state.calibrationSetup()) return false
+        if (!model.c0.isFinite() || !model.c1.isFinite() || !model.c2.isFinite()) return false
         if (!state.sensorBackend.equals("LASER_485", ignoreCase = true)) return false
         val emptyDistance = emptyDistanceMm(state) ?: return false
         val expectedReference = emptyDistance / 100.0f
@@ -408,7 +444,7 @@ internal class CalibrationSessionStore {
     }
 
     private fun isCaptureReferenceValid(input: String): Boolean {
-        return input.toFloatOrNull()?.let { it >= 0.0f } == true
+        return input.toFloatOrNull()?.let { it.isFinite() && it >= 0.0f } == true
     }
 
     private fun hasCaptureDistanceSnapshot(state: UiState): Boolean {

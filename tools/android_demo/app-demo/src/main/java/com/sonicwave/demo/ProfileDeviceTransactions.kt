@@ -178,7 +178,7 @@ internal class ProfileEmptyTransaction {
         val profile: SensorProfile,
         val generation: Long,
         val operation: String,
-        val previousRevision: Long,
+        val previousRevision: Long?,
         var accepted: Event.ProfileEmptyDistanceResult? = null,
     )
 
@@ -191,7 +191,7 @@ internal class ProfileEmptyTransaction {
         profile: SensorProfile,
         generation: Long,
         operation: String,
-        previousRevision: Long,
+        previousRevision: Long?,
     ) {
         require(deviceId.isNotBlank() && connectionEpoch > 0 && profile != SensorProfile.NONE)
         require(operation == "SET_CURRENT" || operation == "CLEAR")
@@ -201,10 +201,16 @@ internal class ProfileEmptyTransaction {
     fun onCommandAck(event: Event.ProfileEmptyDistanceResult, deviceId: String?, connectionEpoch: Long): Boolean {
         val request = pending ?: return false
         val revision = event.emptyRevision ?: return false
+        val generation = event.generation ?: return false
+        val previous = request.previousRevision
+        // An explicitly invalid record has no trustworthy previous revision. Only
+        // that recovery may rotate the configuration generation before rebuilding.
+        val advances = if (previous == null) {
+            generation >= request.generation && revision > 0L
+        } else generation == request.generation && revision > previous
         if (!event.success || event.operation != request.operation ||
             deviceId != request.deviceId || connectionEpoch != request.connectionEpoch ||
-            event.sensorProfile != request.profile || event.generation != request.generation ||
-            revision <= request.previousRevision ||
+            event.sensorProfile != request.profile || !advances ||
             (request.operation == "SET_CURRENT" && event.status != "SET") ||
             (request.operation == "CLEAR" && event.status != "UNSET")
         ) return false
@@ -217,7 +223,7 @@ internal class ProfileEmptyTransaction {
         val accepted = request.accepted ?: return null
         if (!event.success || event.operation != "GET" ||
             deviceId != request.deviceId || connectionEpoch != request.connectionEpoch ||
-            event.sensorProfile != request.profile || event.generation != request.generation ||
+            event.sensorProfile != request.profile || event.generation != accepted.generation ||
             event.emptyRevision != accepted.emptyRevision || event.status != accepted.status ||
             event.distanceMm != accepted.distanceMm || event.toleranceMm != accepted.toleranceMm
         ) return null

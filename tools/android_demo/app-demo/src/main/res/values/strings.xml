@@ -477,7 +477,7 @@
     <string name="legend_calibration_points">Points</string>
     <string name="chart_waiting_calibration_points">Waiting for recorded calibration points before drawing scatter/fitted curves…</string>
     <string name="label_scatter_axis_summary">Scatter plot: X=distance(mm) %1$s..%2$s, Y=reference weight(kg) %3$s..%4$s</string>
-    <string name="label_comparison_waiting_points">Linear fit needs at least 2 points; quadratic fit needs at least 3 points.</string>
+    <string name="label_comparison_waiting_points">Set the empty distance, then record one known load for a linear fit or two different loads for a quadratic fit.</string>
     <string name="label_model_comparison_hint">The scatter plot shows recorded points. The two fitted curves help judge which model follows those points more closely.</string>
     <string name="label_model_selection_behavior">Selecting a model now prepares that fitted result for deployment automatically. You still need to press Write Model to deploy it.</string>
     <string name="label_model_summary_selected">Current focus: %1$s</string>
@@ -638,4 +638,20 @@
     <string name="log_recording_started">Recording started: %1$s</string>
     <string name="log_transport_disconnect_safety">Transport disconnect observed: %1$s</string>
     <string name="log_wave_stop_fallback">Device rejected WAVE:STOP with UNSUPPORTED, fallback to E:0.</string>
+    <string name="device_reset_model">Reset device model</string>
+    <string name="device_reset_model_prompt">Set the device model and its compatibility records to Base? The Plus laser, empty distance and calibration will be retained.</string>
+    <string name="device_field_reading">Reading</string>
+    <string name="device_field_failed">Read failed</string>
+    <string name="device_field_unsupported">Unavailable</string>
+    <string name="device_record_absent">Absent</string>
+    <string name="device_record_invalid">Invalid</string>
+    <string name="device_model_records">Active %1$s · Old model %2$s · Slot 0 %3$s · Slot 1 %4$s</string>
+    <string name="device_records_unsupported">This firmware cannot report the separate model records.</string>
+    <string name="device_records_failed">Could not read the stored model records.</string>
+    <string name="device_model_unconfirmed_reason">Model write unconfirmed (%1$s)</string>
+    <string name="sensor_profile_repair">Select the installed laser and save it again.</string>
+    <string name="device_model_wait_for_transaction">Another device command is pending. Try again when it finishes.</string>
+    <string name="device_namespace_status">Parameter store: %1$s</string>
+    <string name="empty_record_rebuild_hint">The stored empty distance is invalid. Clear it or measure the empty platform again.</string>
+    <string name="empty_record_retry">Read empty distance again</string>
 </resources>

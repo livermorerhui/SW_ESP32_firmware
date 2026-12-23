@@ -66,6 +66,11 @@ public:
       const DeviceConfigSnapshot& current,
       PlatformModel nextModel) const;
 
+  // Shared with the 1.1.5 compatibility writer. The released schema is fixed.
+  static constexpr size_t kCommittedSize = 20;
+  static void encodeCommitted(const DeviceConfigSnapshot& config, uint8_t (&out)[kCommittedSize]);
+  static bool decodeCommitted(const uint8_t (&bytes)[kCommittedSize], DeviceConfigSnapshot& out);
+
   static const char* statusName(DeviceConfigStoreStatus status);
   static const char* errorName(DeviceConfigStoreError error);
 

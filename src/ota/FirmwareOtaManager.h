@@ -88,7 +88,6 @@ private:
   void resetSha256();
   void updateSha256(const uint8_t* data, size_t length);
   bool finishSha256Matches(const String& expected);
-  String baseStatusJson() const;
   String compactStateStatusJson() const;
   String evidenceStatusJson() const;
   static bool isHexSha256(const String& value);
@@ -97,7 +96,6 @@ private:
   static FirmwareOtaError parseAbortReason(const String& rawJson);
   static FirmwareOtaTransferMode parseTransferMode(const String& value, bool& supported);
   static const char* transferModeName(FirmwareOtaTransferMode mode);
-  static String partitionJson(const char* key, const esp_partition_t* partition);
   static String compactPartitionJson(const char* key, const esp_partition_t* partition);
 
   const PlatformSnapshotOwner* platformSnapshotOwner = nullptr;

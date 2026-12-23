@@ -70,13 +70,9 @@ private:
     char line[512]{};
     uint32_t enqueuedAtMs = 0;
     uint32_t streamGeneration = 0;
-    uint32_t streamSessionId = 0;
-  };
-
-  enum class NotifySubscriptionState : uint8_t {
-    UNKNOWN = 0,
-    ENABLED,
-    OBSERVED_DISABLED
+    // Commands carry the session that accepted the request through a slow
+    // storage transaction. Zero is reserved for locally generated events.
+    uint32_t sourceSessionId = 0;
   };
 
   enum class NegotiationStatusCode : uint8_t {
@@ -139,6 +135,10 @@ private:
   static bool isCriticalEvent(EventType type);
 
   void controlTaskLoop();
+  void handleControlIdleTick(uint32_t nowMs);
+  void handleConnectedEvent(const ControlMsg& msg);
+  void handleDisconnectedEvent(const ControlMsg& msg);
+  void handleCommandLine(const ControlMsg& msg);
   void otaTaskLoop();
   void txTaskLoop();
   void logAdvertisingAction(const char* action, const char* reason) const;
@@ -190,7 +190,7 @@ private:
   bool forceDisconnectCurrentClient(RecoveryAnomalyCode reasonCode,
                                     uint32_t expectedSessionId,
                                     uint32_t nowMs);
-  void sendLineNow(const char* s);
+  void sendLineNow(const char* s, uint32_t sourceSessionId);
   void sendOtaStatusNow(const char* s);
   void startAdvertisingSafe(const char* reason = "unspecified");
   void stopAdvertisingSafe(const char* reason = "unspecified");
@@ -203,10 +203,10 @@ private:
                               uint16_t connIdValue,
                               bool connIdKnown);
   bool enqueueTxLine(const String& s);
-  bool enqueueTxLineRaw(const char* s);
+  bool enqueueTxLineRaw(const char* s, uint32_t sourceSessionId = 0);
   bool enqueueStreamTxLine(const String& s);
   bool enqueueStreamTxLineRaw(const char* s);
-  bool tryHandleDirectQuery(const String& s);
+  bool tryHandleDirectQuery(const String& s, uint32_t sourceSessionId);
   bool businessCommandBlockedByOta(const String& s) const;
   void applyAdvertisingPowerProfile() const;
   void refreshIdentityTag(const char* modelName);
@@ -218,7 +218,6 @@ private:
   void flushStreamSuppressionSummaryIfNeeded(uint32_t nowMs);
   bool streamDeferBudgetExpired(uint32_t nowMs) const;
   void logTruthPayloadBudgetWarningIfNeeded(const char* s, size_t framedLen) const;
-  bool isStreamFrame(const char* s) const;
   bool shouldDeferStreamForControl(uint32_t nowMs) const;
   TxFrameClass classifyTxLine(const char* s) const;
   void noteTxEnqueueFailure(TxFrameClass frameClass, const char* origin, const char* line);
@@ -256,7 +255,6 @@ private:
   bool txNotifyIssuedObserved = false;
   uint32_t lastTxNotifyIssuedAtMs = 0;
   uint32_t sessionProgressAtMs = 0;
-  NotifySubscriptionState notifySubscriptionState = NotifySubscriptionState::UNKNOWN;
   NegotiationStatusCode mtuNegotiationState = NegotiationStatusCode::NOT_ATTEMPTED;
   uint16_t negotiatedMtu = 23;
   NegotiationStatusCode connParamUpdateState = NegotiationStatusCode::NOT_ATTEMPTED;
@@ -265,7 +263,6 @@ private:
   uint8_t recoveryAnomalyChecks = 0;
   RecoverySkipReasonCode lastRecoverySkipReason = RecoverySkipReasonCode::NONE;
   DisconnectReasonCode lastDisconnectReasonCode = DisconnectReasonCode::UNKNOWN;
-  RecoveryAnomalyCode lastRecoveryReasonCode = RecoveryAnomalyCode::NONE;
   esp_bd_addr_t remoteBda{};
   bool remoteBdaValid = false;
   uint16_t lastDisconnectRawReason = 0;
@@ -275,7 +272,6 @@ private:
   QueueHandle_t txStreamQueue = nullptr;
   SemaphoreHandle_t streamSendMutex = nullptr;
   std::atomic<uint32_t> streamGeneration{1};
-  QueueSetHandle_t txQueueSet = nullptr;
   TaskHandle_t controlTaskHandle = nullptr;
   TaskHandle_t otaTaskHandle = nullptr;
   TaskHandle_t txTaskHandle = nullptr;

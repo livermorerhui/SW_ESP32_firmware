@@ -324,12 +324,10 @@ void BleTransport::begin(CommandBus* cb, const char* deviceName, const char* adv
   txNotifyIssuedObserved = false;
   lastTxNotifyIssuedAtMs = 0;
   sessionProgressAtMs = 0;
-  notifySubscriptionState = NotifySubscriptionState::UNKNOWN;
   mtuNegotiationState = NegotiationStatusCode::NOT_ATTEMPTED;
   negotiatedMtu = 23;
   connParamUpdateState = NegotiationStatusCode::NOT_ATTEMPTED;
   lastDisconnectReasonCode = DisconnectReasonCode::UNKNOWN;
-  lastRecoveryReasonCode = RecoveryAnomalyCode::NONE;
   remoteBdaValid = false;
   advertisingProfile = AdvertisingProfile::FAST_DISCOVERY;
   advertisingProfileStartedAtMs = millis();
@@ -342,11 +340,6 @@ void BleTransport::begin(CommandBus* cb, const char* deviceName, const char* adv
   txControlQueue = xQueueCreate(kTxControlQueueLen, sizeof(TxMsg));
   txStreamQueue = xQueueCreate(kTxStreamQueueLen, sizeof(TxMsg));
   streamSendMutex = xSemaphoreCreateMutex();
-  txQueueSet = xQueueCreateSet(kTxControlQueueLen + kTxStreamQueueLen);
-  if (txQueueSet && txControlQueue && txStreamQueue) {
-    xQueueAddToSet(txControlQueue, txQueueSet);
-    xQueueAddToSet(txStreamQueue, txQueueSet);
-  }
   if (xTaskCreatePinnedToCore(controlTaskThunk, "BleCtrl",
                               kControlTaskStackBytes, this, 3,
                               &controlTaskHandle, 1) != pdPASS) {
@@ -571,7 +564,6 @@ void BleTransport::resetSessionOnConnect(BLEServer* server,
   txNotifyIssuedObserved = false;
   lastTxNotifyIssuedAtMs = 0;
   sessionProgressAtMs = nowMs;
-  notifySubscriptionState = NotifySubscriptionState::UNKNOWN;
   mtuNegotiationState = NegotiationStatusCode::NOT_ATTEMPTED;
   negotiatedMtu = BLEDevice::getMTU();
   connParamUpdateState = NegotiationStatusCode::NOT_ATTEMPTED;
@@ -613,7 +605,6 @@ void BleTransport::resetSessionOnDisconnect(uint16_t connId,
   txNotifyIssuedObserved = false;
   lastTxNotifyIssuedAtMs = 0;
   sessionProgressAtMs = nowMs;
-  notifySubscriptionState = NotifySubscriptionState::UNKNOWN;
   mtuNegotiationState = NegotiationStatusCode::NOT_ATTEMPTED;
   negotiatedMtu = BLEDevice::getMTU();
   connParamUpdateState = NegotiationStatusCode::NOT_ATTEMPTED;
@@ -879,7 +870,6 @@ bool BleTransport::forceDisconnectCurrentClient(RecoveryAnomalyCode reasonCode,
   }
 
   lastRecoveryDisconnectMs = nowMs;
-  lastRecoveryReasonCode = reasonCode;
   lastDisconnectReasonCode = DisconnectReasonCode::RECOVERY_FORCE_DISCONNECT;
   logRecoveryEvent(
       "force_disconnect",
@@ -1184,11 +1174,12 @@ bool BleTransport::enqueueTxLine(const String& s) {
   return enqueueTxLineRaw(s.c_str());
 }
 
-bool BleTransport::enqueueTxLineRaw(const char* s) {
+bool BleTransport::enqueueTxLineRaw(const char* s, uint32_t sourceSessionId) {
   if (!txControlQueue || !s) return false;
 
   TxMsg msg{};
   msg.priority = TxMsg::Priority::CONTROL;
+  msg.sourceSessionId = sourceSessionId;
   strlcpy(msg.line, s, sizeof(msg.line));
   msg.enqueuedAtMs = millis();
   const bool ok = xQueueSend(txControlQueue, &msg, pdMS_TO_TICKS(10)) == pdTRUE;
@@ -1202,6 +1193,7 @@ bool BleTransport::enqueueTxLineRaw(const char* s) {
     return false;
   }
   noteQueueWatermark("control", uxQueueMessagesWaiting(txControlQueue), txControlHighWatermark);
+  if (txTaskHandle) xTaskNotifyGive(txTaskHandle);
   return ok;
 }
 
@@ -1217,13 +1209,14 @@ bool BleTransport::enqueueStreamTxLineRaw(const char* s) {
   strlcpy(msg.line, s, sizeof(msg.line));
   msg.enqueuedAtMs = millis();
   msg.streamGeneration = streamGeneration.load(std::memory_order_acquire);
-  msg.streamSessionId = sessionId;
+  msg.sourceSessionId = sessionId;
 
   if (uxQueueMessagesWaiting(txStreamQueue) > 0) {
     txStreamReplaceCount += 1;
   }
   xQueueOverwrite(txStreamQueue, &msg);
   noteQueueWatermark("stream", uxQueueMessagesWaiting(txStreamQueue), txStreamHighWatermark);
+  if (txTaskHandle) xTaskNotifyGive(txTaskHandle);
   return true;
 }
 
@@ -1306,10 +1299,6 @@ bool BleTransport::shouldDeferStreamForControl(uint32_t nowMs) const {
     return true;
   }
   return lastControlTxAtMs != 0 && (nowMs - lastControlTxAtMs) < kStreamControlHoldoffMs;
-}
-
-bool BleTransport::isStreamFrame(const char* s) const {
-  return s && strncmp(s, "EVT:STREAM ", 11) == 0;
 }
 
 BleTransport::TxFrameClass BleTransport::classifyTxLine(const char* s) const {
@@ -1469,30 +1458,30 @@ void BleTransport::logTxPressureSnapshot(const char* reason, uint32_t nowMs, boo
       static_cast<unsigned long>(lifecycleControlDropCount));
 }
 
-bool BleTransport::tryHandleDirectQuery(const String& s) {
+bool BleTransport::tryHandleDirectQuery(const String& s, uint32_t sourceSessionId) {
   if (!ProtocolSupport::isSnapshotQuery(s)) {
     return false;
   }
 
   const PlatformSnapshotOwner* snapshotOwner = platformSnapshotOwner;
   if (!snapshotOwner) {
-    if (!enqueueTxLineRaw("NACK:BUSY")) {
+    if (!enqueueTxLineRaw("NACK:BUSY", sourceSessionId)) {
       noteTxEnqueueFailure(TxFrameClass::NACK, "snapshot_busy_nack", "NACK:BUSY");
     }
     return true;
   }
 
   const String snapshot = EventEncoder::encodeSnapshot(snapshotOwner->snapshot());
-  if (!enqueueTxLine(snapshot)) {
+  if (!enqueueTxLineRaw(snapshot.c_str(), sourceSessionId)) {
     noteTxEnqueueFailure(TxFrameClass::SNAPSHOT, "snapshot_query", "SNAPSHOT");
-    if (!enqueueTxLineRaw("NACK:BUSY")) {
+    if (!enqueueTxLineRaw("NACK:BUSY", sourceSessionId)) {
       noteTxEnqueueFailure(TxFrameClass::NACK, "snapshot_fallback_nack", "NACK:BUSY");
     }
   }
   return true;
 }
 
-void BleTransport::sendLineNow(const char* s) {
+void BleTransport::sendLineNow(const char* s, uint32_t sourceSessionId) {
   if (!s) return;
 
   String framed = s;
@@ -1500,11 +1489,10 @@ void BleTransport::sendLineNow(const char* s) {
     framed += "\n";
   }
 
+#if DEBUG_BLE_TX_VERBOSE
   String framedEscaped = framed;
   framedEscaped.replace("\r", "\\r");
   framedEscaped.replace("\n", "\\n");
-
-#if DEBUG_BLE_TX_VERBOSE
   SW_VERBOSE_SERIAL_PRINTF("[BLE TX] deviceConnected=%d pTx=%p msg=%s\n",
                 deviceConnected ? 1 : 0,
                 (void*)pTx,
@@ -1548,6 +1536,10 @@ void BleTransport::sendLineNow(const char* s) {
 
   size_t offset = 0;
   while (offset < framedLen) {
+    if (sourceSessionId && sourceSessionId != sessionId) {
+      noteTxSendSkipped(frameClass, "stale_reply_session", s);
+      return;
+    }
     if (!deviceConnected || !pTx) {
       noteTxSendSkipped(frameClass, "notify_fragment_interrupted", s);
       return;
@@ -1605,6 +1597,8 @@ bool BleTransport::businessCommandBlockedByOta(const String& s) const {
       s.startsWith("DEBUG:FALL_STOP") ||
       s.startsWith("SAFETY:") ||
       s.startsWith("DEVICE:SET_CONFIG") ||
+      s.startsWith("DEVICE:SET_MODEL") ||
+      s.equalsIgnoreCase("DEVICE:RESET_MODEL") ||
       s.startsWith("CAL:") ||
       s.startsWith("EMPTY:SET") ||
       s.equalsIgnoreCase("EMPTY:SET_CURRENT") ||
@@ -1621,141 +1615,159 @@ void BleTransport::controlTaskLoop() {
 
   while (true) {
     if (xQueueReceive(controlQueue, &msg, controlTaskIdleWaitTicks()) != pdTRUE) {
-      const uint32_t nowMs = millis();
-      if (!deviceConnected) {
-        maybeRelaxAdvertisingProfile(nowMs);
-      } else {
-        recoverStalledConnection(nowMs);
-      }
+      handleControlIdleTick(millis());
       continue;
     }
-
     if (msg.type == ControlMsg::Type::BLE_CONNECTED) {
-      const bool stale = !deviceConnected || msg.sessionId != sessionId ||
-          (msg.connIdKnown && (!currentConnIdValid || msg.connId != currentConnId));
-      if (stale) {
-        SW_VERBOSE_SERIAL_PRINTF(
-            "[BLE CTRL] event=stale_lifecycle type=connected msg_session=%lu current_session=%lu msg_conn=%u current_conn=%u connected=%d\n",
-            static_cast<unsigned long>(msg.sessionId),
-            static_cast<unsigned long>(sessionId),
-            static_cast<unsigned>(msg.connId),
-            static_cast<unsigned>(currentConnId),
-            deviceConnected ? 1 : 0);
-        continue;
-      }
-      if (lastHandledConnectSessionId == msg.sessionId) {
-        SW_VERBOSE_SERIAL_PRINTF(
-            "[BLE CTRL] event=duplicate_lifecycle type=connected session_id=%lu\n",
-            static_cast<unsigned long>(msg.sessionId));
-        continue;
-      }
-      lastHandledConnectSessionId = msg.sessionId;
-      if (disconnectSink) {
-        disconnectSink->onBleConnected();
-      }
-      requestMtuNegotiation(sessionId);
-      requestConnectionParamUpdate(sessionId);
-      noteReconnectSnapshotPending("ble_connected");
-      continue;
+      handleConnectedEvent(msg);
+    } else if (msg.type == ControlMsg::Type::BLE_DISCONNECTED) {
+      handleDisconnectedEvent(msg);
+    } else {
+      handleCommandLine(msg);
     }
+  }
+}
 
-    if (msg.type == ControlMsg::Type::BLE_DISCONNECTED) {
-      const bool stale = deviceConnected || msg.sessionId != sessionId;
-      if (stale) {
-        SW_VERBOSE_SERIAL_PRINTF(
-            "[BLE CTRL] event=stale_lifecycle type=disconnected msg_session=%lu current_session=%lu msg_conn=%u connected=%d\n",
-            static_cast<unsigned long>(msg.sessionId),
-            static_cast<unsigned long>(sessionId),
-            static_cast<unsigned>(msg.connId),
-            deviceConnected ? 1 : 0);
-        continue;
-      }
-      if (lastHandledDisconnectSessionId == msg.sessionId &&
-          (!msg.connIdKnown || !lastHandledDisconnectConnIdKnown ||
-           lastHandledDisconnectConnId == msg.connId)) {
-        SW_VERBOSE_SERIAL_PRINTF(
-            "[BLE CTRL] event=duplicate_lifecycle type=disconnected session_id=%lu conn_id=%u\n",
-            static_cast<unsigned long>(msg.sessionId),
-            static_cast<unsigned>(msg.connId));
-        continue;
-      }
-      lastHandledDisconnectSessionId = msg.sessionId;
-      lastHandledDisconnectConnId = msg.connId;
-      lastHandledDisconnectConnIdKnown = msg.connIdKnown;
-      setAdvertisingProfile(AdvertisingProfile::FAST_DISCOVERY, false);
-      startAdvertisingSafe("disconnect_event");
-      if (disconnectSink) {
-        disconnectSink->onBleDisconnect(msg.sessionId, msg.connId, msg.connIdKnown);
-      }
-      continue;
-    }
+// No control message arrived within the idle wait: relax advertising while
+// disconnected, or check for a stalled link while connected.
+void BleTransport::handleControlIdleTick(uint32_t nowMs) {
+  if (!deviceConnected) {
+    maybeRelaxAdvertisingProfile(nowMs);
+  } else {
+    recoverStalledConnection(nowMs);
+  }
+}
 
-    const bool staleCommand = !deviceConnected || msg.sessionId != sessionId ||
-        (msg.connIdKnown && (!currentConnIdValid || msg.connId != currentConnId));
-    if (staleCommand) {
-      SW_VERBOSE_SERIAL_PRINTF(
-          "[BLE CTRL] event=stale_command session_id=%lu current_session=%lu conn_id=%u current_conn=%u connected=%d\n",
-          static_cast<unsigned long>(msg.sessionId),
-          static_cast<unsigned long>(sessionId),
-          static_cast<unsigned>(msg.connId),
-          static_cast<unsigned>(currentConnId),
-          deviceConnected ? 1 : 0);
-      continue;
-    }
+// Connected lifecycle event: ignore stale or duplicate events, then notify the
+// disconnect sink and request MTU / connection-parameter updates.
+void BleTransport::handleConnectedEvent(const ControlMsg& msg) {
+  const bool stale = !deviceConnected || msg.sessionId != sessionId ||
+      (msg.connIdKnown && (!currentConnIdValid || msg.connId != currentConnId));
+  if (stale) {
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[BLE CTRL] event=stale_lifecycle type=connected msg_session=%lu current_session=%lu msg_conn=%u current_conn=%u connected=%d\n",
+        static_cast<unsigned long>(msg.sessionId),
+        static_cast<unsigned long>(sessionId),
+        static_cast<unsigned>(msg.connId),
+        static_cast<unsigned>(currentConnId),
+        deviceConnected ? 1 : 0);
+    return;
+  }
+  if (lastHandledConnectSessionId == msg.sessionId) {
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[BLE CTRL] event=duplicate_lifecycle type=connected session_id=%lu\n",
+        static_cast<unsigned long>(msg.sessionId));
+    return;
+  }
+  lastHandledConnectSessionId = msg.sessionId;
+  if (disconnectSink) {
+    disconnectSink->onBleConnected();
+  }
+  requestMtuNegotiation(sessionId);
+  requestConnectionParamUpdate(sessionId);
+  noteReconnectSnapshotPending("ble_connected");
+}
 
-    String in = msg.line;
-    const bool profileConfigWrite = in.startsWith("DEVICE:SET_CONFIG");
-    if (profileConfigWrite) {
-      SW_VERBOSE_SERIAL_PRINTF("[BLE_CTRL_STACK] phase=before_parse min_free_bytes=%u\n",
-                    static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
-    }
-    if (businessCommandBlockedByOta(in)) {
-      if (!enqueueTxLineRaw("NACK:BUSY_OTA")) {
-        noteTxEnqueueFailure(TxFrameClass::NACK, "ota_busy_nack", "NACK:BUSY_OTA");
-      }
-      continue;
-    }
-    if (tryHandleDirectQuery(in)) {
-      continue;
-    }
+// Disconnected lifecycle event: ignore stale or duplicate events, restart fast
+// advertising, then hand the disconnect to the lifecycle coordinator.
+void BleTransport::handleDisconnectedEvent(const ControlMsg& msg) {
+  const bool stale = deviceConnected || msg.sessionId != sessionId;
+  if (stale) {
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[BLE CTRL] event=stale_lifecycle type=disconnected msg_session=%lu current_session=%lu msg_conn=%u connected=%d\n",
+        static_cast<unsigned long>(msg.sessionId),
+        static_cast<unsigned long>(sessionId),
+        static_cast<unsigned>(msg.connId),
+        deviceConnected ? 1 : 0);
+    return;
+  }
+  if (lastHandledDisconnectSessionId == msg.sessionId &&
+      (!msg.connIdKnown || !lastHandledDisconnectConnIdKnown ||
+       lastHandledDisconnectConnId == msg.connId)) {
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[BLE CTRL] event=duplicate_lifecycle type=disconnected session_id=%lu conn_id=%u\n",
+        static_cast<unsigned long>(msg.sessionId),
+        static_cast<unsigned>(msg.connId));
+    return;
+  }
+  lastHandledDisconnectSessionId = msg.sessionId;
+  lastHandledDisconnectConnId = msg.connId;
+  lastHandledDisconnectConnIdKnown = msg.connIdKnown;
+  setAdvertisingProfile(AdvertisingProfile::FAST_DISCOVERY, false);
+  startAdvertisingSafe("disconnect_event");
+  if (disconnectSink) {
+    disconnectSink->onBleDisconnect(msg.sessionId, msg.connId, msg.connIdKnown);
+  }
+}
 
-    Command cmd{};
-    String err;
-    if (!CommandDecoder::decode(in, cmd, err)) {
-      const String nack = "NACK:" + err;
-      if (!enqueueTxLine(nack)) {
-        noteTxEnqueueFailure(TxFrameClass::NACK, "parse_nack", nack.c_str());
-      }
-      continue;
-    }
+// One BLE command line: drop stale sessions, block business commands during
+// OTA, answer direct queries, decode, dispatch and enqueue the ACK.
+void BleTransport::handleCommandLine(const ControlMsg& msg) {
+  const bool staleCommand = !deviceConnected || msg.sessionId != sessionId ||
+      (msg.connIdKnown && (!currentConnIdValid || msg.connId != currentConnId));
+  if (staleCommand) {
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[BLE CTRL] event=stale_command session_id=%lu current_session=%lu conn_id=%u current_conn=%u connected=%d\n",
+        static_cast<unsigned long>(msg.sessionId),
+        static_cast<unsigned long>(sessionId),
+        static_cast<unsigned>(msg.connId),
+        static_cast<unsigned>(currentConnId),
+        deviceConnected ? 1 : 0);
+    return;
+  }
 
-    cmd.transportSessionId = msg.sessionId;
-    cmd.connectionId = msg.connId;
-    cmd.connectionIdKnown = msg.connIdKnown;
-    if (profileConfigWrite) {
-      SW_VERBOSE_SERIAL_PRINTF("[BLE_CTRL_STACK] phase=before_dispatch min_free_bytes=%u\n",
-                    static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+  String in = msg.line;
+  const bool profileConfigWrite = in.startsWith("DEVICE:SET_CONFIG");
+  if (profileConfigWrite) {
+    SW_VERBOSE_SERIAL_PRINTF("[BLE_CTRL_STACK] phase=before_parse min_free_bytes=%u\n",
+                  static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+  }
+  if (businessCommandBlockedByOta(in)) {
+    if (!enqueueTxLineRaw("NACK:BUSY_OTA", msg.sessionId)) {
+      noteTxEnqueueFailure(TxFrameClass::NACK, "ota_busy_nack", "NACK:BUSY_OTA");
     }
+    return;
+  }
+  if (tryHandleDirectQuery(in, msg.sessionId)) {
+    return;
+  }
 
-    String ack;
-    if (!bus) {
-      if (!enqueueTxLineRaw("NACK:BUSY")) {
-        noteTxEnqueueFailure(TxFrameClass::NACK, "bus_busy_nack", "NACK:BUSY");
-      }
-      continue;
+  Command cmd{};
+  String err;
+  if (!CommandDecoder::decode(in, cmd, err)) {
+    const String nack = "NACK:" + err;
+    if (!enqueueTxLineRaw(nack.c_str(), msg.sessionId)) {
+      noteTxEnqueueFailure(TxFrameClass::NACK, "parse_nack", nack.c_str());
     }
+    return;
+  }
 
-    bus->dispatch(cmd, ack);
-    if (!enqueueTxLine(ack)) {
-      noteTxEnqueueFailure(classifyTxLine(ack.c_str()), "command_ack", ack.c_str());
+  cmd.transportSessionId = msg.sessionId;
+  cmd.connectionId = msg.connId;
+  cmd.connectionIdKnown = msg.connIdKnown;
+  if (profileConfigWrite) {
+    SW_VERBOSE_SERIAL_PRINTF("[BLE_CTRL_STACK] phase=before_dispatch min_free_bytes=%u\n",
+                  static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)));
+  }
+
+  String ack;
+  if (!bus) {
+    if (!enqueueTxLineRaw("NACK:BUSY", msg.sessionId)) {
+      noteTxEnqueueFailure(TxFrameClass::NACK, "bus_busy_nack", "NACK:BUSY");
     }
-    if (profileConfigWrite) {
-      SW_VERBOSE_SERIAL_PRINTF(
-          "[BLE_CTRL_STACK] phase=after_ack min_free_bytes=%u internal_free_bytes=%u internal_min_free_bytes=%u\n",
-          static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
-          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-          static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
-    }
+    return;
+  }
+
+  bus->dispatch(cmd, ack);
+  if (!enqueueTxLineRaw(ack.c_str(), msg.sessionId)) {
+    noteTxEnqueueFailure(classifyTxLine(ack.c_str()), "command_ack", ack.c_str());
+  }
+  if (profileConfigWrite) {
+    SW_VERBOSE_SERIAL_PRINTF(
+        "[BLE_CTRL_STACK] phase=after_ack min_free_bytes=%u internal_free_bytes=%u internal_min_free_bytes=%u\n",
+        static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+        static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+        static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)));
   }
 }
 
@@ -1810,24 +1822,31 @@ void BleTransport::txTaskLoop() {
   TxMsg msg{};
 
   while (true) {
-    if (!txQueueSet) {
+    if (!txControlQueue || !txStreamQueue) {
       vTaskDelay(pdMS_TO_TICKS(20));
       continue;
     }
 
-    QueueSetMemberHandle_t activated = xQueueSelectFromSet(txQueueSet, portMAX_DELAY);
-    if (!activated) {
-      continue;
+    // Sleep only when both queues are empty. Producers notify after every
+    // enqueue, so a frame queued between this check and the wait still wakes
+    // the task. (A QueueSet would need one select per received item.)
+    if (uxQueueMessagesWaiting(txControlQueue) == 0 &&
+        uxQueueMessagesWaiting(txStreamQueue) == 0) {
+      ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 
     while (xQueueReceive(txControlQueue, &msg, 0) == pdTRUE) {
+      if (msg.sourceSessionId && msg.sourceSessionId != sessionId) {
+        noteTxSendSkipped(classifyTxLine(msg.line), "stale_reply_session", msg.line);
+        continue;
+      }
       const uint32_t latencyMs = millis() - msg.enqueuedAtMs;
       if (latencyMs > kControlLatencyWarnMs) {
         SW_VERBOSE_SERIAL_PRINTF("[BLE TX] queue=control latency_ms=%lu line=%s\n",
                       static_cast<unsigned long>(latencyMs),
                       msg.line);
       }
-      sendLineNow(msg.line);
+      sendLineNow(msg.line, msg.sourceSessionId);
       if (controlBurstSinceStream < UINT8_MAX) {
         controlBurstSinceStream += 1;
       }
@@ -1840,7 +1859,7 @@ void BleTransport::txTaskLoop() {
     if (xQueueReceive(txStreamQueue, &msg, 0) == pdTRUE) {
       const uint32_t nowMs = millis();
       if (msg.streamGeneration != streamGeneration.load(std::memory_order_acquire) ||
-          msg.streamSessionId != sessionId) {
+          msg.sourceSessionId != sessionId) {
         noteTxSendSkipped(TxFrameClass::STREAM_EVENT, "stale_profile_or_session", msg.line);
         continue;
       }
@@ -1857,8 +1876,8 @@ void BleTransport::txTaskLoop() {
         xSemaphoreTake(streamSendMutex, portMAX_DELAY);
       }
       if (msg.streamGeneration == streamGeneration.load(std::memory_order_acquire) &&
-          msg.streamSessionId == sessionId) {
-        sendLineNow(msg.line);
+          msg.sourceSessionId == sessionId) {
+        sendLineNow(msg.line, msg.sourceSessionId);
       } else {
         noteTxSendSkipped(TxFrameClass::STREAM_EVENT, "stale_profile_or_session", msg.line);
       }

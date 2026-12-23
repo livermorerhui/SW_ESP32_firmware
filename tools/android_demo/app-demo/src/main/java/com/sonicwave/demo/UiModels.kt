@@ -1,5 +1,9 @@
 package com.sonicwave.demo
 
+import com.sonicwave.protocol.SensorProfile
+import com.sonicwave.protocol.SensorRecordState
+import com.sonicwave.sdk.DeviceReadStatus
+
 import com.sonicwave.protocol.CalibrationModelType
 import com.sonicwave.protocol.DeviceState
 import com.sonicwave.protocol.PlatformModel
@@ -102,6 +106,7 @@ data class MeasurementDisplayUiState(
 )
 
 enum class EmptyDistanceStatusUi {
+    READ_FAILED, INVALID_RECORD, UNSUPPORTED,
     NOT_SET,
     PENDING,
     SET,
@@ -139,6 +144,7 @@ data class EmptyDistanceState(
 }
 
 enum class WeightModelStatusUi {
+    READ_FAILED,
     NOT_SET,
     PENDING,
     SET,
@@ -295,6 +301,15 @@ data class CalibrationModelUi(
     val raw: String = "",
 )
 
+/** Device and sensor identity already own the enclosing phone history file. */
+data class CalibrationSetup(val namespace: String?, val generation: Long, val emptyRevision: Long)
+
+internal fun UiState.calibrationSetup(): CalibrationSetup? {
+    val generation = deviceConfigGeneration ?: return null
+    val revision = deviceEmptyRevision ?: return null
+    return CalibrationSetup(maintenance.namespace.value, generation, revision)
+}
+
 data class CalibrationPointUi(
     val index: Int? = null,
     val timestampMs: Long? = null,
@@ -308,6 +323,7 @@ data class CalibrationPointUi(
     val stableFlag: Boolean? = null,
     val validFlag: Boolean? = null,
     val raw: String = "",
+    val setup: CalibrationSetup? = null,
 )
 
 enum class CalibrationCaptureRouteUi {
@@ -327,6 +343,7 @@ data class PreparedCalibrationModelUi(
     val c1: Float,
     val c2: Float,
     val source: PreparedCalibrationModelSourceUi,
+    val setup: CalibrationSetup? = null,
 )
 
 data class CalibrationModelOptionUi(
@@ -479,20 +496,64 @@ internal fun UiState.needsDeviceRuntimeRead(): Boolean =
     confirmedPlatformModel != null && (profileRuntimeRefreshPending || deviceState == DeviceState.UNKNOWN ||
         (confirmedPlatformModel == PlatformModel.PLUS && deviceLaserAvailable == null))
 
-internal fun UiState.canRetryDeviceModelRead(): Boolean =
-    isConnected && !isDeviceConfigWritePending &&
-        (modelReadRetryAvailable || (!profileRuntimeRefreshPending && needsDeviceRuntimeRead()))
+internal fun UiState.canRebuildEmptyRecord(): Boolean =
+    maintenance.repairSupported && emptyDistance.status == EmptyDistanceStatusUi.INVALID_RECORD
 
-internal fun UiState.canWriteSelectedPlatformModel(): Boolean =
-    canChangeDeviceConfiguration() &&
+internal fun UiState.needsEmptyRead(): Boolean =
+    maintenance.repairSupported && emptyDistance.status == EmptyDistanceStatusUi.READ_FAILED
+
+internal fun UiState.canEditDeviceEmpty(): Boolean = isConnected && protocolMode == ProtocolMode.PRIMARY &&
+    deviceConfigVerified && deviceIdentity != null && deviceConfigGeneration != null &&
+    devicePlatformModel == PlatformModel.PLUS && deviceSensorProfile != null && deviceSensorProfile != SensorProfile.NONE &&
+    deviceState in setOf(DeviceState.IDLE, DeviceState.ARMED) && !waveOutputActive &&
+    !isWaveStartPending && !isWaveStopPending && !isDeviceConfigWritePending && !profileRuntimeRefreshPending &&
+    !maintenance.reading && !isFallStopSyncInProgress && !isLeaveProtectionSyncInProgress &&
+    emptyDistance.status != EmptyDistanceStatusUi.PENDING && weightModel.status != WeightModelStatusUi.PENDING &&
+    writeModelStatus?.kind != WriteModelFeedbackKind.PENDING && captureStatus?.kind != CaptureFeedbackKind.PENDING &&
+    ((deviceEmptyRevision != null && !emptyModelReadbackPending) || canRebuildEmptyRecord())
+
+internal fun UiState.needsMaintenanceRead(): Boolean = listOf(
+    maintenance.firmware.status, maintenance.security.status, maintenance.namespace.status, maintenance.recordStatus,
+).contains(DeviceReadStatus.FAILED)
+
+internal fun UiState.canRetryDeviceModelRead(): Boolean =
+    isConnected && !modelReadInProgress && !maintenance.reading && !isDeviceConfigWritePending &&
+        (modelReadRetryAvailable || (!profileRuntimeRefreshPending && (needsDeviceRuntimeRead() || needsMaintenanceRead() || needsEmptyRead())))
+
+internal fun UiState.canSelectPlatformModel(): Boolean = isConnected && !modelReadInProgress && !maintenance.reading &&
+    !isDeviceConfigWritePending && (maintenance.repairSupported || (confirmedPlatformModel != null && !modelReadRetryAvailable))
+
+private fun UiState.canMaintainModel(): Boolean = maintenance.repairSupported && isConnected &&
+    !modelReadInProgress && !maintenance.reading && deviceState in setOf(DeviceState.IDLE, DeviceState.ARMED) &&
+    !waveOutputActive && !isWaveStartPending && !isWaveStopPending && !isFallStopSyncInProgress &&
+    !isLeaveProtectionSyncInProgress && !isDeviceConfigWritePending &&
+    emptyDistance.status != EmptyDistanceStatusUi.PENDING && weightModel.status != WeightModelStatusUi.PENDING &&
+    (!emptyModelReadbackPending || emptyModelReadbackNeedsReconnect) &&
+    writeModelStatus?.kind != WriteModelFeedbackKind.PENDING && captureStatus?.kind != CaptureFeedbackKind.PENDING
+
+internal fun UiState.canResetPlatformModel(): Boolean =
+    canMaintainModel() && maintenance.records?.confirms(PlatformModel.BASE) != true
+
+internal fun UiState.canWriteSelectedPlatformModel(): Boolean {
+    if (maintenance.repairSupported) return canMaintainModel() && modelSelectionMade &&
+        selectedPlatformModel in setOf(PlatformModel.BASE, PlatformModel.PLUS) &&
+        maintenance.records?.confirms(selectedPlatformModel) != true
+    // An unclassified read failure cannot authorize a schema-1 write on a potential repair-capable device.
+    if (maintenance.recordStatus == DeviceReadStatus.FAILED && !legacyModelConfirmed) return false
+    return !modelReadInProgress && !maintenance.reading && canChangeDeviceConfiguration() &&
         (confirmedPlatformModel == PlatformModel.BASE || confirmedPlatformModel == PlatformModel.PLUS) &&
         (selectedPlatformModel == PlatformModel.BASE || selectedPlatformModel == PlatformModel.PLUS) &&
         selectedPlatformModel != confirmedPlatformModel
+}
 
 internal fun UiState.canWriteSelectedSensorProfile(): Boolean =
     canChangeDeviceConfiguration() && deviceConfigVerified && deviceIdentity != null &&
         confirmedPlatformModel == PlatformModel.PLUS && selectedPlatformModel == PlatformModel.PLUS &&
-        deviceSensorProfile != null && selectedSensorProfile != deviceSensorProfile
+        deviceSensorProfile != null && (selectedSensorProfile != deviceSensorProfile || sensorRecordNeedsRepair())
+
+internal fun UiState.sensorRecordNeedsRepair(): Boolean =
+    maintenance.records?.laserState in setOf(SensorRecordState.INVALID, SensorRecordState.READ_FAILED) ||
+        (maintenance.repairSupported && maintenance.recordStatus == DeviceReadStatus.FAILED)
 
 internal val UiState.knownFallStopEnabled: Boolean?
     get() = fallStopEnabled.takeIf { fallStopStateKnown }
@@ -521,7 +582,7 @@ internal fun shouldNotifyPlusLaserUnavailable(
 
 /** Device model writes and clears must wait for profile and empty-distance truth. */
 fun UiState.calibrationModelMutationBlocked(): Boolean =
-    isDeviceConfigWritePending || profileRuntimeRefreshPending ||
+    maintenance.reading || isDeviceConfigWritePending || profileRuntimeRefreshPending ||
         emptyDistance.status == EmptyDistanceStatusUi.PENDING || emptyModelReadbackPending ||
         weightModel.status == WeightModelStatusUi.PENDING ||
         writeModelStatus?.kind == WriteModelFeedbackKind.PENDING

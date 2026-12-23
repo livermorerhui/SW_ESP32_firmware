@@ -6,7 +6,7 @@
 #include "core/ProtocolSupport.h"
 #include "modules/laser/CalibrationModelStore.h"
 
-namespace HubAckBuilder {
+namespace CommandAckBuilder {
 
 inline void appendKeyValue(String& out, const char* key, const char* value) {
   out += key;
@@ -123,6 +123,62 @@ inline String deviceSecurity(
   appendKeyUnsignedLongValue(out, " efuse_sv=", static_cast<unsigned long>(efuseSecurityVersion));
   appendKeyUnsignedLongValue(out, " floor_sv=", static_cast<unsigned long>(currentSecurityVersion));
   appendKeyIntValue(out, " app_gate=", appAntiRollbackGate ? 1 : 0);
+  return out;
+}
+
+inline String deviceInfo(
+    const char* firmwareVersion, const uint32_t* appSecurityVersion, const char* configNamespace) {
+  String out;
+  out.reserve(96);
+  appendKeyValue(out, "ACK:DEVICE_INFO fw=", firmwareVersion);
+  if (appSecurityVersion) {
+    appendKeyUnsignedLongValue(out, " app_sv=", *appSecurityVersion);
+  } else {
+    out += " app_sv=READ_FAILED";
+  }
+  appendKeyValue(out, " config_ns=", configNamespace ? configNamespace : "READ_FAILED");
+  out += " model_repair=1";
+  return out;
+}
+
+inline const char* modelRecordStateName(ModelRecordState state) {
+  switch (state) {
+    case ModelRecordState::VALID: return "VALID";
+    case ModelRecordState::ABSENT: return "ABSENT";
+    case ModelRecordState::INVALID: return "INVALID";
+    case ModelRecordState::READ_FAILED: return "READ_FAILED";
+  }
+  return "INVALID";
+}
+
+inline const char* modelRecordValue(const ModelRecord& record) {
+  return record.state == ModelRecordState::VALID ? platformModelName(record.model)
+                                               : modelRecordStateName(record.state);
+}
+
+inline String deviceModelRecords(const ModelRecordsSnapshot& records) {
+  String out;
+  out.reserve(112);
+  appendKeyValue(out, "ACK:DEVICE_MODEL op=GET active=", modelRecordValue(records.active));
+  appendKeyValue(out, " legacy=", modelRecordValue(records.legacy));
+  appendKeyValue(out, " slot0=", modelRecordValue(records.slot0));
+  appendKeyValue(out, " slot1=", modelRecordValue(records.slot1));
+  appendKeyIntValue(out, " sync=", records.synchronized ? 1 : 0);
+  appendKeyValue(out, " laser_state=", modelRecordStateName(records.laserState));
+  return out;
+}
+
+inline String deviceModelWrite(const char* operation, PlatformModel target) {
+  String out = "ACK:DEVICE_MODEL op=";
+  out += operation;
+  appendKeyValue(out, " platform_model=", platformModelName(target));
+  return out;
+}
+
+inline String deviceModelNack(const char* operation, const String& reason) {
+  String out = "NACK:DEVICE_MODEL op=";
+  out += operation;
+  appendKeyValue(out, " reason=", reason.length() ? reason.c_str() : "READ_FAILED");
   return out;
 }
 
@@ -326,4 +382,4 @@ inline String streamSubscription(bool enabled, uint8_t rateHz) {
   return out;
 }
 
-}  // namespace HubAckBuilder
+}  // namespace CommandAckBuilder
