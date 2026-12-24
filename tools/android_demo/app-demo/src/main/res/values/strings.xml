@@ -7,23 +7,16 @@
     <string name="action_disconnect">Disconnect</string>
     <string name="action_request_permission">Request Permission</string>
     <string name="action_connect">Connect</string>
-    <string name="action_zero">ZERO</string>
-    <string name="action_calibrate">CALIBRATE</string>
     <string name="action_cal_zero">CAL:ZERO</string>
-    <string name="action_set">SET</string>
     <string name="action_start">START</string>
     <string name="action_stop">STOP</string>
     <string name="action_capture_cal_point">CAPTURE CAL POINT</string>
-    <string name="action_start_recording">START RECORDING</string>
-    <string name="action_stop_recording">STOP RECORDING</string>
     <string name="action_start_motion_sampling">START SAMPLING</string>
     <string name="action_stop_motion_sampling">STOP SAMPLING</string>
     <string name="action_enable_fall_stop_protection">ENABLE FALL STOP PROTECTION</string>
     <string name="action_disable_fall_stop_protection">DISABLE FALL STOP PROTECTION</string>
     <string name="action_enable_leave_protection">ENABLE LEAVE PROTECTION</string>
     <string name="action_disable_leave_protection">DISABLE LEAVE PROTECTION</string>
-    <string name="action_enable_motion_sampling_mode">ENABLE SAMPLING MODE</string>
-    <string name="action_disable_motion_sampling_mode">DISABLE SAMPLING MODE</string>
     <string name="action_clear_test_session">CLEAR SESSION</string>
     <string name="action_export_test_session">EXPORT SESSION</string>
     <string name="action_clear_motion_sampling_session">CLEAR SESSION</string>
@@ -31,8 +24,6 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_confirm_clear">Discard Session</string>
     <string name="action_got_it">Got it</string>
-    <string name="action_show_engineering_tools">Show Engineering Tools</string>
-    <string name="action_hide_engineering_tools">Hide Engineering Tools</string>
     <string name="action_get_model">GET MODEL</string>
     <string name="action_set_model">SET MODEL</string>
     <string name="action_copy">Copy</string>
@@ -56,29 +47,13 @@
     <string name="tab_device">Setup</string>
     <string name="tab_logs">Logs</string>
 
-    <string name="connection_status_title">Connection Status</string>
     <string name="connection_state_disconnected">Disconnected</string>
     <string name="connection_state_scanning">Scanning</string>
     <string name="connection_state_connecting">Connecting</string>
     <string name="connection_state_connected">Connected</string>
-    <string name="status_connected_device">Connected device: %1$s</string>
-    <string name="status_last_ack_error">Last ACK/Error: %1$s</string>
-    <string name="status_notify">Notify: %1$s</string>
-    <string name="status_notify_with_error">Notify: %1$s (%2$s)</string>
-    <string name="status_protocol_mode">Protocol mode: %1$s</string>
-    <string name="status_capability_info">Protocol capability: %1$s</string>
     <string name="section_device_profile">Set Model</string>
-    <string name="device_profile_hint">The model is written to the device config truth source. Base has no distance sensor. Plus has a distance sensor. Pro and Ultra are not open yet.</string>
-    <string name="device_profile_current_truth">Device config truth: MODEL=%1$s | LASER=%2$s</string>
-    <string name="device_profile_runtime_truth">Runtime health truth: laser_available=%1$s | protection_degraded=%2$s</string>
     <string name="device_profile_current_device">Current device: %1$s</string>
-    <string name="device_profile_current_device_value">%1$s (%2$s)</string>
     <string name="device_profile_select_model">Select model</string>
-    <string name="device_profile_select_laser">Select laser_installed</string>
-    <string name="device_profile_sensor_status">Distance sensor: %1$s</string>
-    <string name="device_profile_sensor_without_distance">No distance sensor</string>
-    <string name="device_profile_sensor_with_distance">Distance sensor installed</string>
-    <string name="device_profile_consistency_hint">Consistency rule: Base writes platform_model=BASE and laser_installed=0. Plus writes platform_model=PLUS and laser_installed=1.</string>
     <string name="device_profile_write">Confirm</string>
     <string name="device_profile_write_pending">Confirming…</string>
     <string name="device_model_write_pending">Setting the model to %1$s. Waiting for the device to confirm.</string>
@@ -116,7 +91,6 @@
     <string name="empty_distance_live_value">Live distance: %1$s</string>
     <string name="empty_distance_set">Set</string>
     <string name="empty_distance_clear">Clear</string>
-    <string name="empty_distance_protocol_pending">The device has not confirmed empty-distance control yet. The controls stay disabled until a supported device is read back.</string>
     <string name="empty_distance_status_unset">No device-confirmed empty distance.</string>
     <string name="empty_distance_status_pending">Waiting for device confirmation…</string>
     <string name="empty_distance_status_set">Device-confirmed value</string>
@@ -133,20 +107,12 @@
     <string name="laser_fault_dialog_message">The Plus laser is unset or unavailable. Protection switches are disabled. The ESP32 determines when you can start.</string>
     <string name="laser_fault_dialog_ack">OK</string>
     <string name="device_truth_refresh_failed">Device truth refresh failed: %1$s</string>
-    <string name="notify_status_enabled">Enabled</string>
-    <string name="notify_status_disabled">Disabled</string>
 
     <string name="permission_required_hint">Bluetooth permission is required to scan and connect devices.</string>
     <string name="permission_missing">Missing: %1$s</string>
 
-    <string name="section_delivery_boundary">Current Delivery Boundary</string>
-    <string name="delivery_boundary_profile_base">Current profile: BASE</string>
-    <string name="delivery_boundary_profile_plus_degraded">Current profile: PLUS degraded-start</string>
-    <string name="delivery_boundary_profile_other">Current profile: measurement-capable path</string>
-    <string name="delivery_boundary_measurement_hidden">This stage delivers BLE connect, profile refresh, and start/stop for BASE and the current PLUS degraded-start path. Measurement charts and calibration tools are hidden here because MAX485, laser ranging, and PCM5102A remain outside the current validation boundary.</string>
 
     <string name="section_system_status">System Status</string>
-    <string name="section_fall_stop_protection">Fall Stop Protection</string>
     <string name="section_protection_switches">Protection Switches</string>
     <string name="label_fall_protection">Fall protection</string>
     <string name="label_leave_protection">Rhythm leave</string>
@@ -172,7 +138,6 @@
     <string name="value_leave_protection_unknown">unknown</string>
     <string name="value_leave_protection_unsupported">unsupported by current firmware</string>
     <string name="label_state">STATE</string>
-    <string name="label_fault">FAULT</string>
     <string name="label_system_status_hint">Treat STATE, SAFETY REASON, and EFFECT as the main interpretation layer. Runtime and wave stay visible below as lower-confidence engineering reference.</string>
     <string name="label_system_status_primary_group">Primary status interpretation</string>
     <string name="label_system_status_secondary_group">Engineering reference status</string>
@@ -195,28 +160,14 @@
     <string name="safety_source_protocol">EVT:SAFETY</string>
     <string name="safety_source_transport">BLE transport</string>
 
-    <string name="section_stable_weight">Stable Weight</string>
-    <string name="stable_indicator_active">Latest firmware stable event; current window has converged enough to emit EVT:STABLE.</string>
-    <string name="stable_indicator_idle">Waiting for the next EVT:STABLE after the live signal settles.</string>
 
     <string name="section_telemetry_chart">Telemetry Chart</string>
-    <string name="label_chart_window">Sliding window: ~20 seconds, bounded in memory</string>
-    <string name="label_chart_hint">Use the chart to judge whether the measurement stream is alive, whether the 律动体重 / Rhythm Weight signal is settling, and whether noise or invalid jumps are obvious.</string>
-    <string name="label_chart_ma_source">MA12 is the formal firmware truth. MA3/MA5/MA7 remain app-side debug overlays derived from 律动体重 / Rhythm Weight.</string>
     <string name="label_chart_overlay_controls">Visible telemetry series</string>
     <string name="label_telemetry_summary_latest">Current: %1$s</string>
     <string name="label_telemetry_summary_baseline">Baseline: %1$s</string>
     <string name="label_telemetry_summary_range">Window: %1$s</string>
     <string name="legend_distance">Distance</string>
-    <string name="legend_weight">Weight</string>
-    <string name="legend_unstable_weight">Unstable Weight</string>
-    <string name="legend_stable_weight">Stable Weight</string>
     <string name="legend_rhythm_distance">律动距离 / Rhythm Distance</string>
-    <string name="legend_rhythm_weight">律动体重 / Rhythm Weight</string>
-    <string name="legend_ma12">MA12</string>
-    <string name="legend_ma3">MA3</string>
-    <string name="legend_ma5">MA5</string>
-    <string name="legend_ma7">MA7</string>
     <string name="legend_distance_ma12">Distance MA12</string>
     <string name="legend_distance_ma3">Distance MA3</string>
     <string name="legend_distance_ma5">Distance MA5</string>
@@ -224,7 +175,6 @@
     <string name="legend_weight_reference">Weight reference</string>
     <string name="chart_waiting_data">Waiting for formal measurement plane samples…</string>
     <string name="section_test_session">Current Test Session</string>
-    <string name="label_test_session_hint">START only sends the request. The app creates and buffers the current test session only after the device truly enters RUNNING, and keeps it available for clear/export after STOP or auto-stop.</string>
     <string name="label_test_session_status">Session status: %1$s</string>
     <string name="label_test_session_duration">Duration: %1$s</string>
     <string name="label_test_session_sample_count">Samples: %1$d</string>
@@ -257,24 +207,13 @@
     <string name="label_test_session_export_preview_session">Session summary: %1$d samples | %2$s Hz / intensity %3$s</string>
     <string name="label_test_session_export_preview_csv">CSV: %1$s</string>
     <string name="label_test_session_export_preview_json">JSON: %1$s</string>
-    <string name="section_motion_sampling_tool">Motion-Safety Sampling Tool</string>
-    <string name="label_motion_sampling_hint">Engineering MVP: record structured motion rows, review the captured session, and export it for later leave/fall parameter analysis.</string>
-    <string name="label_motion_sampling_ma_research_only">Moving average is research-only and does not participate in current safety decisions.</string>
-    <string name="label_motion_sampling_mode_enabled">Sampling mode: enabled</string>
-    <string name="label_motion_sampling_mode_disabled">Sampling mode: off</string>
     <string name="label_motion_sampling_state_active">Sampling state: active</string>
     <string name="label_motion_sampling_state_inactive">Sampling state: idle</string>
-    <string name="label_motion_sampling_live_summary">Current live summary</string>
     <string name="label_motion_sampling_live_compact">Live: distance %1$s mm | weight %2$s kg | stable %3$s kg</string>
-    <string name="label_motion_sampling_measurement_validity">Measurement validity: %1$s</string>
-    <string name="value_motion_sampling_measurement_valid">valid stream sample</string>
-    <string name="value_motion_sampling_measurement_invalid">warning / unavailable</string>
-    <string name="label_motion_sampling_runtime_context">Runtime/Wave/Safety: %1$s / %2$s / %3$s</string>
     <string name="label_motion_sampling_session_summary">Session review</string>
     <string name="section_legacy_unattributed_sampling">Legacy sampling history (unattributed)</string>
     <string name="hint_legacy_unattributed_sampling">Read-only records with no device or sensor identity. They are excluded from the current sampling session, chart, and export.</string>
     <string name="label_legacy_unattributed_sampling_row">+%1$.2fs | distance %2$s mm</string>
-    <string name="label_motion_sampling_no_session">No motion-safety session yet. Start sampling to create an in-memory reviewable session.</string>
     <string name="label_motion_sampling_no_session_compact">No sampling session</string>
     <string name="label_motion_sampling_session_compact">Session: %1$d rows | %2$s Hz / intensity %3$s</string>
     <string name="label_motion_sampling_session_id">Session ID: %1$s</string>
@@ -282,7 +221,6 @@
     <string name="label_motion_sampling_ended_at">Ended: %1$s</string>
     <string name="value_motion_sampling_in_progress">In progress</string>
     <string name="label_motion_sampling_row_count">Rows: %1$d</string>
-    <string name="label_motion_sampling_wave_context">Wave at start: %1$dhz / %2$d</string>
     <string name="label_motion_sampling_session_flags">Sampling mode at start: %1$s | Running at start: %2$s</string>
     <string name="label_motion_sampling_export_scenario">最近导出标签：%1$s / %2$s</string>
     <string name="label_motion_sampling_last_export_csv">最近一次 CSV 导出：%1$s</string>
@@ -316,25 +254,9 @@
     <string name="label_motion_sampling_last_values">Last recorded values</string>
     <string name="label_motion_sampling_last_values_summary">Distance=%1$s mm | Weight=%2$s kg | Stable=%3$s kg | Safety effect=%4$s</string>
     <string name="label_motion_sampling_last_values_ma_summary">MA(%1$d): Distance=%2$s mm | Weight=%3$s kg</string>
-    <string name="label_motion_sampling_row_preview_title">Recent row preview</string>
     <string name="label_motion_sampling_row_preview_empty">No captured rows yet.</string>
-    <string name="label_motion_sampling_preview_row">+%1$.2fs | d=%2$s mm | w=%3$s kg | %4$s | %5$s</string>
-    <string name="label_motion_sampling_schema_hint">Rows are stored in memory first, then exported as CSV with a JSON metadata sidecar. Marker/label/derived-feature fields remain nullable for later extension.</string>
-    <string name="wave_bar_field_frequency">Freq</string>
-    <string name="wave_bar_field_intensity">Intensity</string>
     <string name="wave_bar_compact_frequency">Hz</string>
     <string name="wave_bar_compact_intensity">Lv|l</string>
-    <string name="motion_sampling_primary_label_normal_use">正常使用</string>
-    <string name="motion_sampling_primary_label_fall_during_use">危险状态</string>
-    <string name="motion_sampling_sub_label_normal_vibration">正常律动</string>
-    <string name="motion_sampling_sub_label_leave_platform">离开平台</string>
-    <string name="motion_sampling_sub_label_partial_leave">半离台</string>
-    <string name="motion_sampling_sub_label_fall_on_platform">平台上摔倒</string>
-    <string name="motion_sampling_sub_label_fall_off_platform">平台外摔倒</string>
-    <string name="motion_sampling_sub_label_left_right_sway">左右摇摆</string>
-    <string name="motion_sampling_sub_label_squat_stand">下蹲站起</string>
-    <string name="motion_sampling_sub_label_rapid_unload">快速减载</string>
-    <string name="motion_sampling_sub_label_other_disturbance">其他扰动</string>
     <string name="title_motion_sampling_export_dialog">导出运动采样会话</string>
     <string name="title_motion_sampling_clear_dialog">Discard Unexported Session</string>
     <string name="value_motion_sampling_flag_enabled">enabled</string>
@@ -350,19 +272,9 @@
     <string name="wave_bar_hint_not_ready">Start blocked: not ready</string>
     <string name="wave_bar_hint_left_platform">Start blocked: user left platform</string>
     <string name="wave_bar_hint_abnormal_stop">Start blocked: abnormal stop</string>
-    <string name="wave_bar_hint_fault_stop">Fault stop</string>
     <string name="wave_bar_hint_recoverable_pause">Start blocked: %1$s</string>
     <string name="wave_bar_elapsed_runtime">Elapsed: %1$s</string>
 
-    <string name="section_scale">Scale</string>
-    <string name="label_distance">Distance: %1$s</string>
-    <string name="label_weight">Weight: %1$s</string>
-    <string name="value_weight_kg">%1$.2f kg</string>
-    <string name="label_stable_weight">Stable Weight: %1$s</string>
-    <string name="label_calibration_state">Calibration(Z/K): %1$s / %2$s</string>
-    <string name="field_zero">Z</string>
-    <string name="field_factor">K</string>
-    <string name="section_calibration_tools">Calibration Tools</string>
     <string name="section_weight_calibration">Weight calibration</string>
     <string name="weight_calibration_supported_sensor">Applicable sensor: J100-485</string>
     <string name="weight_model_status">Weight model status: %1$s</string>
@@ -377,17 +289,6 @@
     <string name="weight_model_unavailable_hint">Weight is unavailable without a device-confirmed model. Distance and ESP32 state remain usable.</string>
     <string name="weight_model_clear_protocol_pending">Waiting for device confirmation of weight-model-only reset. Empty distance is kept separate.</string>
     <string name="weight_model_status_timeout">The device did not confirm the weight-model reset in time.</string>
-    <string name="label_calibration_hint">Use this area to observe current distance, weight, and stable weight first, then capture samples or compare models.</string>
-    <string name="label_capture_hint">Capture a point only after the live values are stable enough to trust the sample.</string>
-    <string name="label_calibration_workflow">Suggested Workflow</string>
-    <string name="label_calibration_workflow_steps">1. Set empty distance on the Setup page  2. Start weight calibration  3. Clear the old weight model when needed  4. Record loaded points  5. Review points and fitted curves  6. Select a model  7. Write the prepared model</string>
-    <string name="label_calibration_step_zero">Step 1: Clear parameters</string>
-    <string name="label_calibration_step_recording">Step 2: Start Recording</string>
-    <string name="label_calibration_step_capture">Step 3: Capture Calibration Point</string>
-    <string name="label_calibration_step_compare">Step 4: Review Points and Curves</string>
-    <string name="label_calibration_step_stop_recording">Step 5: Stop Recording and End Sampling</string>
-    <string name="label_calibration_step_select_model">Step 6: Select Model</string>
-    <string name="label_calibration_step_apply">Step 7: Write Model</string>
     <string name="label_calibration_flow_start">Start</string>
     <string name="label_calibration_flow_record">Record</string>
     <string name="label_calibration_flow_data">Captured Data</string>
@@ -401,10 +302,7 @@
     <string name="action_finish_calibration">Finish Calibration</string>
     <string name="action_device_zero">Clear Parameters</string>
     <string name="action_clear_calibration_points">Clear Points</string>
-    <string name="action_device_zero_info">When should I use Device Zero?</string>
     <string name="action_info_icon">ⓘ</string>
-    <string name="label_calibration_state_active_short">Calibrating. You can record calibration points.</string>
-    <string name="label_calibration_state_inactive_short">Not started. Record is disabled.</string>
     <string name="calibration_info_start_title">Start Calibration</string>
     <string name="calibration_info_start_message">Start Calibration only enters the local calibration state and enables point recording. It does not write parameters to the ESP32. Clear Parameters is used when starting a new calibration set.</string>
     <string name="calibration_info_device_zero_title">Clear Parameters</string>
@@ -415,21 +313,11 @@
     <string name="calibration_info_prediction_message">Current prediction in the table is the prediction from the app/device model at capture time, not the prediction from the newly fitted model.</string>
     <string name="calibration_info_write_title">Write Device</string>
     <string name="calibration_info_write_message">Only Write Model deploys the selected linear or quadratic model to the ESP32 through CAL:SET_MODEL. Recorded points and fitted curves remain local until then.</string>
-    <string name="label_zero_explanation">Parameter reset only clears the weight model a/b/c. Set the device-specific empty distance on the Setup page before fitting.</string>
     <string name="confirm_scale_zero_title">Write zero to device?</string>
     <string name="confirm_scale_zero_message">ZERO sends SCALE:ZERO to the ESP32 immediately and refreshes the device-side baseline. Cancel does not send anything. There is no automatic undo after writing.</string>
     <string name="confirm_cal_zero_title">Clear calibration parameters?</string>
     <string name="confirm_cal_zero_message">Clear only the device weight model (a/b/c). The independent empty distance remains unchanged.</string>
-    <string name="label_recording_state_active">Recording state: active, calibration-point capture is enabled.</string>
-    <string name="label_recording_state_inactive">Telemetry recording is inactive. Calibration-point capture remains available when the live distance is valid.</string>
-    <string name="label_stop_recording_recommended_hint">Once sampling is complete, stop recording before moving into model selection and deployment.</string>
-    <string name="label_stop_recording_active_hint">Sampling is still active. When this round is done, tap Stop Recording to mark the transition into deployment.</string>
-    <string name="label_stop_recording_inactive_hint">Recording is already stopped. You can continue with model selection and write-back.</string>
-    <string name="label_capture_hint_active">Recording is active. Confirm the required conditions below, then record the current local live snapshot.</string>
-    <string name="label_capture_hint_requires_recording">Telemetry recording is optional. Keep the device stable and record a calibration point from the live distance.</string>
-    <string name="label_capture_live_distance">Live distance: %1$s</string>
     <string name="label_live_distance_short">Live distance</string>
-    <string name="label_capture_semantics_explanation">Capture Calibration Point: the app immediately records the current reference-weight input plus the current live distance snapshot into the local point set. Stable weight remains visible only as quality context.</string>
     <string name="label_capture_preconditions_title">Capture Preconditions</string>
     <string name="label_capture_preconditions_hint">Required items determine whether the local point can be recorded now. Advisory items help judge quality, but they do not block capture.</string>
     <string name="label_capture_button_state">Button state: %1$s</string>
@@ -456,8 +344,6 @@
     <string name="value_capture_result_success">Success</string>
     <string name="value_capture_result_failure">Failure</string>
     <string name="field_reference_weight">Reference Weight (kg)</string>
-    <string name="label_last_calibration_point">Last Calibration Point</string>
-    <string name="label_recording_destination">Recording file: %1$s</string>
     <string name="label_recorded_point_count">Recorded calibration points: %1$d</string>
     <string name="label_latest_point_summary">Latest: pt%1$s dist=%2$s mm ref=%3$s kg current=%4$s kg stable/valid=%5$s/%6$s</string>
     <string name="label_no_calibration_points">No calibration points recorded yet.</string>
@@ -478,8 +364,6 @@
     <string name="chart_waiting_calibration_points">Waiting for recorded calibration points before drawing scatter/fitted curves…</string>
     <string name="label_scatter_axis_summary">Scatter plot: X=distance(mm) %1$s..%2$s, Y=reference weight(kg) %3$s..%4$s</string>
     <string name="label_comparison_waiting_points">Linear fit needs at least 2 points; quadratic fit needs at least 3 points.</string>
-    <string name="label_model_comparison_hint">The scatter plot shows recorded points. The two fitted curves help judge which model follows those points more closely.</string>
-    <string name="label_model_selection_behavior">Selecting a model now prepares that fitted result for deployment automatically. You still need to press Write Model to deploy it.</string>
     <string name="label_model_summary_selected">Current focus: %1$s</string>
     <string name="label_model_fit_points">Point count: %1$d</string>
     <string name="label_model_fit_mae">Mean abs error: %1$s kg</string>
@@ -489,31 +373,10 @@
     <string name="value_monotonic_no">FAIL</string>
     <string name="label_model_fit_coefficients">Fit ref=%1$s, c0=%2$s, c1=%3$s, c2=%4$s</string>
     <string name="label_model_fit_insufficient">Current points: %1$d. Need at least %2$d points for this fit.</string>
-    <string name="label_engineering_tools_always_visible">Engineering Tools</string>
-    <string name="label_engineering_tools_hint">Keep model readback, engineering zero, reference value, and coefficient input available for bench work and manual deployment.</string>
     <string name="label_advanced_engineering_title">Advanced Engineering</string>
-    <string name="label_advanced_engineering_hint">These controls are preserved for bench/debug work. They are not required for the normal calibration flow.</string>
     <string name="action_show_advanced_engineering">Show Advanced Engineering</string>
     <string name="action_hide_advanced_engineering">Hide Advanced Engineering</string>
-    <string name="label_model_buttons_explanation">These are firmware-facing commands: reading fetches the deployed device model, writing deploys the current inputs, and local comparison does not auto-commit anything.</string>
-    <string name="label_get_model_explanation">GET MODEL: read the currently deployed model parameters from the device.</string>
-    <string name="label_set_model_explanation">SET MODEL: write the current ref/c0/c1/c2 inputs to the device for runtime weight calculation.</string>
-    <string name="label_set_model_primary_explanation">Write Model deploys the currently selected/prepared model. This is the primary final action in the normal calibration flow.</string>
-    <string name="label_cal_zero_explanation">The old CAL:ZERO path is kept for engineering compatibility. Empty distance is set separately on the Setup page.</string>
-    <string name="label_calibrate_explanation">CALIBRATE: apply the current Z/K values through SCALE:CAL. This is the legacy linear calibration path, not an automatic commit of the comparison result.</string>
-    <string name="label_legacy_calibration_title">Legacy Z/K Calibration Path</string>
-    <string name="label_model_reference_explanation">Model Reference: runtime ref distance. The comparison fit uses the same runtime distance unit internally.</string>
-    <string name="label_model_c0_explanation">Model c0: quadratic coefficient. It is normally 0 for linear models.</string>
-    <string name="label_model_c1_explanation">Model c1: linear coefficient, the main slope term.</string>
-    <string name="label_model_c2_explanation">Model c2: constant coefficient. With the separately configured empty distance as u=0, it should be 0 at the empty point.</string>
-    <string name="label_manual_override_hint">Advanced override: editing ref/c0/c1/c2 manually replaces the auto-prepared model until you select a model again.</string>
     <string name="label_verbose_stream_logs_chip">Verbose Stream Logs</string>
-    <string name="label_verbose_stream_logs_enabled_hint">Verbose measurement logging is enabled: high-frequency EVT:STREAM and RX-RAW lines will be shown for deep debugging.</string>
-    <string name="label_verbose_stream_logs_disabled_hint">Verbose measurement logging is off by default: repeated distance/weight stream lines stay hidden, while ACK/NACK, fault, and safety logs remain visible.</string>
-    <string name="label_model_option_ready">Fit is ready to prepare</string>
-    <string name="label_model_option_not_ready">Need more points before this fit can be prepared</string>
-    <string name="label_model_option_selected">Selected</string>
-    <string name="label_model_option_prepared">Prepared for write</string>
     <string name="label_model_option_ready_short">Ready</string>
     <string name="label_model_option_not_ready_short">Need points</string>
     <string name="label_model_option_selected_short">Selected</string>
@@ -532,9 +395,6 @@
     <string name="label_prepared_model_source_manual">Advanced manual override</string>
     <string name="label_prepared_model_summary">Prepared type: %1$s | Source: %2$s</string>
     <string name="label_prepared_model_compact">Prepared: %1$s  ref=%2$s  c0=%3$s  c1=%4$s  c2=%5$s</string>
-    <string name="label_apply_step_hint">Write Model is now the primary final action. Recording points and comparing curves do not commit changes by themselves.</string>
-    <string name="label_apply_boundary_hint">Boundary: point capture and model comparison stay local until Write Model is pressed. Legacy Z/K calibration has been moved to Advanced Engineering.</string>
-    <string name="label_write_model_result_title">Latest Write Result</string>
     <string name="label_write_model_raw_reason">Device response: %1$s</string>
     <string name="write_model_status_pending">Writing %1$s model to device…</string>
     <string name="write_model_status_verifying">Write acknowledged. Reading the model back to verify it…</string>
@@ -548,14 +408,7 @@
     <string name="label_write_model_result_success_title">Write Status: Success</string>
     <string name="label_write_model_result_failure_title">Write Status: Failure</string>
     <string name="action_set_model_pending">Writing Model…</string>
-    <string name="label_apply_step_recording_warning">Recording is still active. Stopping recording first is recommended before Write Model.</string>
-    <string name="label_apply_step_ready_after_stop">Sampling is complete. You can now deploy the selected model to the device.</string>
 
-    <string name="section_wave">Wave</string>
-    <string name="label_last_device_response">Last device response: %1$s</string>
-    <string name="field_frequency">Frequency (5..50 Hz)</string>
-    <string name="field_intensity">Intensity (0..120)</string>
-    <string name="wave_preset_hz">%1$dHz</string>
     <string name="section_raw_console">Raw Device Logs</string>
     <string name="raw_console_empty">No logs yet.</string>
 
@@ -567,8 +420,6 @@
     <string name="scan_rssi">RSSI: %1$d</string>
 
     <string name="common_not_available">-</string>
-    <string name="common_yes">YES</string>
-    <string name="common_no">NO</string>
 
     <string name="message_connected">Connected</string>
     <string name="message_connect_failed">Connect failed: %1$s</string>
@@ -580,16 +431,12 @@
     <string name="message_model_wait_empty_readback">Checking the model after the empty-distance change. Wait for the result; reconnect if it does not complete.</string>
     <string name="message_model_empty_readback_reconnect">The model could not be verified after changing the empty distance. Reconnect to read the device again before writing a model.</string>
     <string name="message_model_not_deployable">The model is not deployable: set a valid empty distance and pass the selected fit gates first.</string>
-    <string name="message_invalid_wave_parameters">Invalid wave parameters</string>
-    <string name="message_wave_range">Wave range: f=5..50, i=0..120</string>
     <string name="message_nack">NACK: %1$s</string>
     <string name="message_nack_with_hint">NACK: %1$s (%2$s)</string>
     <string name="message_error">ERR: %1$s</string>
     <string name="message_fault">FAULT: %1$s</string>
     <string name="message_safety_event">SAFETY: %1$s / %2$s / %3$s</string>
-    <string name="message_calibration_point_recorded">Calibration point recorded</string>
     <string name="message_calibration_point_recorded_with_count">Calibration point recorded (%1$d total)</string>
-    <string name="message_capture_requires_recording">A live distance sample is required before capturing a calibration point.</string>
     <string name="capture_unavailable_disconnected">Capture unavailable: device is disconnected.</string>
     <string name="capture_unavailable_no_live_distance">Capture unavailable: there is no current live distance snapshot yet.</string>
     <string name="capture_unavailable_generic">Capture unavailable: satisfy the capture conditions first.</string>
@@ -610,7 +457,6 @@
     <string name="message_sent">Sent: %1$s</string>
     <string name="message_sent_with_partial_confirmation">The device acknowledged %1$s. A separate readback of the switch value was unavailable.</string>
     <string name="message_sent_wave_start_bundle">Sent: WAVE:SET then WAVE:START</string>
-    <string name="message_wave_stop_fallback_success">WAVE:STOP unsupported, fallback sent: E:0</string>
     <string name="message_send_failed">Send failed (%1$s): %2$s</string>
     <string name="warning_no_stream_data">No formal measurement plane samples received (check notify/firmware TX)</string>
     <string name="recording_started">Recording to %1$s</string>
@@ -621,8 +467,6 @@
     <string name="motion_sampling_status_requires_primary_stream">Connect to a PRIMARY device and wait for live stream data before sampling.</string>
     <string name="motion_sampling_status_stopped_manual">Motion sampling stopped.</string>
     <string name="motion_sampling_status_stopped_disconnect">Motion sampling stopped after disconnect.</string>
-    <string name="motion_sampling_status_mode_enabled">Sampling mode enabled.</string>
-    <string name="motion_sampling_status_mode_disabled">Sampling mode disabled.</string>
     <string name="motion_sampling_status_cleared">Motion sampling session cleared.</string>
     <string name="motion_sampling_status_exported">Motion sampling exported: %1$s</string>
     <string name="motion_sampling_status_export_failed">Motion sampling export failed: %1$s</string>
@@ -637,7 +481,6 @@
     <string name="log_capability_probe_result">Capability probe result: %1$s</string>
     <string name="log_recording_started">Recording started: %1$s</string>
     <string name="log_transport_disconnect_safety">Transport disconnect observed: %1$s</string>
-    <string name="log_wave_stop_fallback">Device rejected WAVE:STOP with UNSUPPORTED, fallback to E:0.</string>
 
     <!-- Research mode, sampling rate and start-not-ready reasons -->
     <string name="section_research_mode">Research mode</string>
