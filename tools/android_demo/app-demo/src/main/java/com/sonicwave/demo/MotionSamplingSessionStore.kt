@@ -36,6 +36,14 @@ internal class MotionSamplingSessionStore {
             waveFrequencyHz = state.freq,
             waveIntensity = state.intensity,
             fallStopEnabled = state.fallStopEnabled,
+            leaveProtectionEnabled = state.knownLeaveProtectionEnabled,
+            researchModeActive = when (state.researchMode().status) {
+                ResearchModeStatus.ON -> true
+                ResearchModeStatus.OFF, ResearchModeStatus.PARTIAL -> false
+                ResearchModeStatus.UNAVAILABLE, ResearchModeStatus.SWITCHING -> null
+            },
+            sensorProfile = state.deviceSensorProfile?.name,
+            streamRateHz = state.streamRateHz.takeIf { state.streamSubscriptionConfirmed },
             samplingModeEnabled = state.motionSamplingModeEnabled,
             waveWasRunningAtSessionStart = state.waveOutputActive,
             modelTypeCode = model?.type?.name,

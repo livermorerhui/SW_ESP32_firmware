@@ -184,6 +184,12 @@ data class UiState(
     val leaveProtectionAckConfirmed: Boolean = false,
     val leaveProtectionCapabilityVerified: Boolean = false,
     val isLeaveProtectionSyncInProgress: Boolean = false,
+    /** True only while the research-mode transaction writes both switches in sequence. */
+    val isResearchModeSwitching: Boolean = false,
+    val researchModeFeedback: String? = null,
+    /** The EVT:STREAM rate the Demo asks for; the firmware contract allows 1..20 Hz. */
+    val streamRateHz: Int = DEMO_STREAM_RATE_DEFAULT_HZ,
+    val isStreamRateChangePending: Boolean = false,
     val isDeviceSheetVisible: Boolean = false,
     val scanResults: List<BleScanResult> = emptyList(),
     val statusLabel: String = "",
@@ -682,6 +688,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         leaveProtectionAckConfirmed = false,
                         leaveProtectionCapabilityVerified = false,
                         isLeaveProtectionSyncInProgress = false,
+                        isResearchModeSwitching = false,
+                        researchModeFeedback = null,
+                        isStreamRateChangePending = false,
                         testSession = null,
                         testSessionNotice = null,
                         captureStatus = null,
@@ -901,6 +910,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         leaveProtectionAckConfirmed = false,
                         leaveProtectionCapabilityVerified = false,
                         isLeaveProtectionSyncInProgress = false,
+                        isResearchModeSwitching = false,
+                        researchModeFeedback = null,
+                        isStreamRateChangePending = false,
                         testSessionNotice = text(R.string.test_session_notice_stopped_disconnect),
                         captureStatus = null,
                         writeModelStatus = null,
@@ -2882,51 +2894,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         appendSystemLog("[MOTION_SAMPLE] session cleared id=$sessionId")
     }
 
-    fun setMotionSamplingModeEnabled(enabled: Boolean) {
-        val state = _uiState.value
-        if (!state.isConnected || state.protocolMode != ProtocolMode.PRIMARY) return
-
-        viewModelScope.launch {
-            runCatching {
-                client.send(Command.MotionSamplingModeSet(enabled))
-            }.onSuccess {
-                _uiState.update {
-                    it.copy(
-                        motionSamplingModeEnabled = enabled,
-                        motionSamplingStatus = if (enabled) {
-                            text(R.string.motion_sampling_status_mode_enabled)
-                        } else {
-                            text(R.string.motion_sampling_status_mode_disabled)
-                        },
-                        lastAckOrError = text(
-                            R.string.message_sent,
-                            if (enabled) {
-                                text(R.string.action_enable_motion_sampling_mode)
-                            } else {
-                                text(R.string.action_disable_motion_sampling_mode)
-                            },
-                        ),
-                    )
-                }
-                appendSystemLog("[MOTION_SAMPLE_MODE] enabled=$enabled")
-            }.onFailure { error ->
-                _uiState.update {
-                    it.copy(
-                        lastAckOrError = text(
-                            R.string.message_send_failed,
-                            if (enabled) {
-                                text(R.string.action_enable_motion_sampling_mode)
-                            } else {
-                                text(R.string.action_disable_motion_sampling_mode)
-                            },
-                            error.message ?: text(R.string.common_not_available),
-                        ),
-                    )
-                }
-            }
-        }
-    }
-
     fun setFallStopProtectionEnabled(enabled: Boolean) {
         val state = _uiState.value
         if (!state.canEditProtectionControls()) return
@@ -3153,6 +3120,139 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Research mode writes both protection switches in sequence and then reads
+     * the device back once. The mode shown afterwards is always derived from
+     * that readback (see ResearchModeState.kt), never from this request, so a
+     * half-applied transaction surfaces as PARTIAL instead of being hidden.
+     */
+    fun setResearchModeEnabled(enabled: Boolean) {
+        if (!_uiState.value.researchMode().canToggle) return
+        val epoch = client.currentConnectionEpoch ?: return
+        val protectionEnabled = !enabled
+
+        _uiState.update {
+            it.copy(
+                isResearchModeSwitching = true,
+                researchModeFeedback = null,
+                protectionWriteFeedback = null,
+            )
+        }
+        appendSystemLog("[RESEARCH_MODE] request enabled=$enabled")
+
+        viewModelScope.launch {
+            var failure: Throwable? = null
+            try {
+                val leaveAck = client.setLeaveProtectionAndAwaitAck(protectionEnabled, expectedEpoch = epoch)
+                if (client.currentConnectionEpoch != epoch) return@launch
+                _uiState.update {
+                    it.copy(
+                        leaveProtectionEnabled = leaveAck.enabled,
+                        leaveProtectionStateKnown = true,
+                        leaveProtectionCapabilityVerified = false,
+                        lastAckOrError = leaveAck.raw,
+                    )
+                }
+                appendSystemLog("[RESEARCH_MODE] leave_protection ack enabled=${leaveAck.enabled}")
+
+                val fallAck = client.setFallStopProtectionAndAwaitAck(protectionEnabled, expectedEpoch = epoch)
+                if (client.currentConnectionEpoch != epoch) return@launch
+                _uiState.update {
+                    it.copy(
+                        fallStopEnabled = fallAck.enabled,
+                        fallStopStateKnown = true,
+                        fallStopCapabilityVerified = false,
+                        lastAckOrError = fallAck.raw,
+                    )
+                }
+                appendSystemLog("[RESEARCH_MODE] fall_stop ack enabled=${fallAck.enabled}")
+            } catch (error: Throwable) {
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                failure = error
+                appendSystemLog("[RESEARCH_MODE] write_failed reason=${error.message ?: error.javaClass.simpleName}")
+            }
+            if (client.currentConnectionEpoch != epoch) return@launch
+
+            // One readback decides the outcome, including after a failed write.
+            val probe = runCatching { client.capabilityProbe(expectedEpoch = epoch) }.getOrNull()
+            if (client.currentConnectionEpoch != epoch) return@launch
+            val capabilities = probe?.capabilities?.takeIf { probe.mode == ProtocolMode.PRIMARY }
+            val readFall = capabilities?.let(::isFallStopEnabled)
+            val readLeave = capabilities?.let(::isLeaveProtectionEnabled)
+            _uiState.update {
+                it.copy(
+                    isResearchModeSwitching = false,
+                    fallStopEnabled = readFall ?: it.fallStopEnabled,
+                    fallStopStateKnown = readFall != null || it.fallStopStateKnown,
+                    fallStopAckConfirmed = false,
+                    fallStopCapabilityVerified = readFall != null,
+                    leaveProtectionEnabled = readLeave ?: it.leaveProtectionEnabled,
+                    leaveProtectionStateKnown = readLeave != null || it.leaveProtectionStateKnown,
+                    leaveProtectionAckConfirmed = false,
+                    leaveProtectionCapabilityVerified = readLeave != null,
+                    capabilityInfo = capabilities?.let(::formatCapabilities) ?: it.capabilityInfo,
+                )
+            }
+
+            val result = _uiState.value.researchMode().status
+            val wanted = if (enabled) ResearchModeStatus.ON else ResearchModeStatus.OFF
+            val feedback = when {
+                result == wanted && readFall != null && readLeave != null ->
+                    text(if (enabled) R.string.research_mode_feedback_entered else R.string.research_mode_feedback_exited)
+                result == wanted -> text(R.string.research_mode_feedback_unverified)
+                result == ResearchModeStatus.PARTIAL -> text(R.string.research_mode_feedback_partial)
+                else -> text(
+                    R.string.research_mode_feedback_failed,
+                    failure?.message ?: text(R.string.common_not_available),
+                )
+            }
+            _uiState.update { it.copy(researchModeFeedback = feedback, lastAckOrError = feedback) }
+            appendSystemLog(
+                "[RESEARCH_MODE] result requested=$enabled status=${result.name} " +
+                    "fall_stop=${readFall ?: "UNREAD"} leave_protection=${readLeave ?: "UNREAD"}",
+            )
+        }
+    }
+
+    /** Re-issues STREAM:SET at another rate without dropping the subscription. */
+    fun setStreamRateHz(rateHz: Int) {
+        val state = _uiState.value
+        if (rateHz !in DEMO_STREAM_RATE_OPTIONS_HZ || rateHz == state.streamRateHz) return
+        if (!state.canChangeStreamRate()) return
+        val epoch = client.currentConnectionEpoch ?: return
+        if (profileStreamSubscriptionGate.isPendingFor(epoch)) return
+
+        _uiState.update { it.copy(isStreamRateChangePending = true) }
+        appendSystemLog("[STREAM_CONTROL] request enabled=true rate_hz=$rateHz source=rate_change")
+        viewModelScope.launch {
+            val result = runCatching {
+                client.setStreamSubscriptionAndAwaitAck(enabled = true, rateHz = rateHz)
+            }
+            result.exceptionOrNull()?.let { error ->
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
+            }
+            if (client.currentConnectionEpoch != epoch) return@launch
+            val ack = result.getOrNull()
+            val applied = ack != null && ack.enabled && ack.supported && ack.rateHz == rateHz
+            _uiState.update {
+                it.copy(
+                    isStreamRateChangePending = false,
+                    streamRateHz = if (applied) rateHz else it.streamRateHz,
+                    lastAckOrError = ack?.raw ?: it.lastAckOrError,
+                    motionSamplingStatus = if (applied) {
+                        text(R.string.stream_rate_status_applied, rateHz)
+                    } else {
+                        text(R.string.stream_rate_status_failed, rateHz)
+                    },
+                )
+            }
+            appendSystemLog(
+                "[STREAM_SUBSCRIPTION_RESULT] enabled=${ack?.enabled ?: false} rate_hz=${ack?.rateHz ?: "-"} " +
+                    "acked=${ack != null} source=rate_change applied=$applied",
+            )
         }
     }
 
@@ -3425,6 +3525,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                                     leaveProtectionAckConfirmed = false,
                                     leaveProtectionCapabilityVerified = false,
                                     isLeaveProtectionSyncInProgress = false,
+                                    isResearchModeSwitching = false,
+                                    researchModeFeedback = null,
+                                    isStreamRateChangePending = false,
                                 ),
                             ).resetWaveRuntime()
                     }
@@ -5534,22 +5637,23 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun enableDemoRealtimeStreamIfSupported(capabilities: Event.Capabilities?) {
         val epoch = client.currentConnectionEpoch ?: return
+        val requestedRateHz = _uiState.value.streamRateHz
         if (_uiState.value.streamSubscriptionConfirmed || profileStreamSubscriptionGate.isPendingFor(epoch)) return
         _uiState.update { it.copy(streamSubscriptionConfirmed = false, profileDistanceReady = false) }
         if (!isStreamControlSupported(capabilities)) {
             appendSystemLog("[STREAM_CONTROL] skip reason=capability_not_supported")
             appendSystemLog(
-                "[STREAM_SUBSCRIPTION_RESULT] enabled=false rate_hz=$DEMO_STREAM_RATE_HZ acked=false source=connect reason=capability_not_supported",
+                "[STREAM_SUBSCRIPTION_RESULT] enabled=false rate_hz=$requestedRateHz acked=false source=connect reason=capability_not_supported",
             )
             return
         }
         val requestSerial = profileStreamSubscriptionGate.start(epoch)
         viewModelScope.launch {
             runCatching {
-                appendSystemLog("[STREAM_CONTROL] request enabled=true rate_hz=$DEMO_STREAM_RATE_HZ source=connect")
+                appendSystemLog("[STREAM_CONTROL] request enabled=true rate_hz=$requestedRateHz source=connect")
                 client.setStreamSubscriptionAndAwaitAck(
                     enabled = true,
-                    rateHz = DEMO_STREAM_RATE_HZ,
+                    rateHz = requestedRateHz,
                 )
             }.onSuccess { ack ->
                 if (client.currentConnectionEpoch != epoch ||
@@ -5557,7 +5661,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 ) {
                     return@onSuccess
                 }
-                val confirmed = ack.enabled && ack.supported && ack.rateHz == DEMO_STREAM_RATE_HZ
+                val confirmed = ack.enabled && ack.supported && ack.rateHz == requestedRateHz
                 _uiState.update { it.copy(lastAckOrError = ack.raw,
                     streamSubscriptionConfirmed = confirmed, profileDistanceReady = false) }
                 if (confirmed && _uiState.value.deviceConfigVerified && _uiState.value.deviceSensorProfile != SensorProfile.NONE) {
@@ -5579,7 +5683,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(streamSubscriptionConfirmed = false, profileDistanceReady = false) }
                 appendSystemLog("[STREAM_CONTROL] enable_failed reason=${throwable.message ?: throwable.javaClass.simpleName}")
                 appendSystemLog(
-                    "[STREAM_SUBSCRIPTION_RESULT] enabled=false rate_hz=$DEMO_STREAM_RATE_HZ acked=false source=connect reason=${throwable.message ?: throwable.javaClass.simpleName}",
+                    "[STREAM_SUBSCRIPTION_RESULT] enabled=false rate_hz=$requestedRateHz acked=false source=connect reason=${throwable.message ?: throwable.javaClass.simpleName}",
                 )
             }
         }
@@ -5751,7 +5855,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 state.safetyStatus.reason,
             )
 
-            WaveStartAvailabilityUi.NOT_READY -> text(R.string.wave_bar_hint_not_ready)
+            WaveStartAvailabilityUi.NOT_READY -> state.startNotReady()
+                ?.let { text(it.reason.messageRes, *it.formatArgs) }
+                ?: text(R.string.wave_bar_hint_not_ready)
             WaveStartAvailabilityUi.READY -> text(R.string.wave_bar_hint_ready)
         }
     }
@@ -6282,7 +6388,6 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         private val NAME_KEYWORDS = listOf("sonicwave", "vibrate")
         private const val NO_STREAM_WARNING_TIMEOUT_MS = 3_000L
         private const val SETUP_DISTANCE_CONFIRM_SAMPLES = 2
-        private const val DEMO_STREAM_RATE_HZ = 10
         private const val DISPLAY_THROTTLE_MS = 125L
         private const val RAW_LOG_PUBLISH_INTERVAL_MS = 200L
         private const val TEST_SESSION_PANEL_PUBLISH_INTERVAL_MS = 200L

@@ -48,6 +48,7 @@ import com.sonicwave.demo.UiState
 import com.sonicwave.demo.DemoAcceptanceDiagnostics
 import com.sonicwave.demo.WaveStartAvailabilityUi
 import com.sonicwave.demo.canStartWave
+import com.sonicwave.demo.startNotReady
 import com.sonicwave.demo.waveStartAvailability
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -124,7 +125,9 @@ fun WaveControlBottomBar(
         WaveStartAvailabilityUi.ABNORMAL_STOP_BLOCKED -> stringResource(R.string.wave_bar_hint_abnormal_stop)
         WaveStartAvailabilityUi.SAFETY_BLOCKED ->
             stringResource(R.string.wave_bar_hint_recoverable_pause, uiState.safetyStatus.reason)
-        WaveStartAvailabilityUi.NOT_READY -> stringResource(R.string.wave_bar_hint_not_ready)
+        WaveStartAvailabilityUi.NOT_READY -> uiState.startNotReady()
+            ?.let { stringResource(it.reason.messageRes, *it.formatArgs) }
+            ?: stringResource(R.string.wave_bar_hint_not_ready)
         WaveStartAvailabilityUi.READY -> stringResource(R.string.wave_bar_hint_ready)
     }
 

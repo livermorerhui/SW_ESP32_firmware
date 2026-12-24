@@ -4,7 +4,9 @@ import com.sonicwave.protocol.CalibrationModelType
 import com.sonicwave.protocol.DeviceState
 import com.sonicwave.protocol.Event
 import com.sonicwave.protocol.MeasurementCarrier
+import com.sonicwave.protocol.PlatformModel
 import com.sonicwave.protocol.ProtocolMode
+import com.sonicwave.protocol.SensorProfile
 import com.sonicwave.transport.ConnectionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -238,6 +240,51 @@ class MotionSamplingSessionStoreTest {
             sessionId = "motion_1",
             startedAtMs = 1_000L,
         )
+    }
+
+    @Test
+    fun startRecordsProtectionSensorAndStreamRateFromDeviceTruth() {
+        val researchState = UiState(
+            isConnected = true,
+            confirmedPlatformModel = PlatformModel.PLUS,
+            deviceSensorProfile = SensorProfile.CYD3S1612_IIC,
+            fallStopEnabled = false,
+            fallStopStateKnown = true,
+            leaveProtectionEnabled = false,
+            leaveProtectionStateKnown = true,
+            streamSubscriptionConfirmed = true,
+            streamRateHz = 20,
+        )
+        val metadata = MotionSamplingStartMetadata(sessionId = "motion_2", startedAtMs = 2_000L, appVersion = null)
+
+        val session = store.start(state = researchState, metadata = metadata)
+
+        assertEquals(false, session.leaveProtectionEnabled)
+        assertEquals(true, session.researchModeActive)
+        assertEquals("CYD3S1612_IIC", session.sensorProfile)
+        assertEquals(20, session.streamRateHz)
+
+        val protectedSession = store.start(
+            state = researchState.copy(fallStopEnabled = true, leaveProtectionEnabled = true),
+            metadata = metadata,
+        )
+        assertEquals(true, protectedSession.leaveProtectionEnabled)
+        assertEquals(false, protectedSession.researchModeActive)
+    }
+
+    @Test
+    fun startDoesNotInventProtectionOrRateWhenTheDeviceHasNotReportedThem() {
+        // UiState defaults the switches to enabled before the device reports
+        // them; exported metadata must stay empty rather than claim a value.
+        val session = store.start(
+            state = UiState(isConnected = true, confirmedPlatformModel = PlatformModel.PLUS),
+            metadata = MotionSamplingStartMetadata(sessionId = "motion_3", startedAtMs = 3_000L, appVersion = null),
+        )
+
+        assertNull(session.leaveProtectionEnabled)
+        assertNull(session.researchModeActive)
+        assertNull(session.sensorProfile)
+        assertNull(session.streamRateHz)
     }
 
     private fun activeReadyState(): UiState {

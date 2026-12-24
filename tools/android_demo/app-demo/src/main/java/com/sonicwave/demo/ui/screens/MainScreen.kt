@@ -61,6 +61,8 @@ import com.sonicwave.demo.ui.components.MotionSamplingActions
 import com.sonicwave.demo.ui.components.MotionSamplingSection
 import com.sonicwave.demo.ui.components.RawConsoleActions
 import com.sonicwave.demo.ui.components.RawConsoleSection
+import com.sonicwave.demo.ui.components.ResearchModeBanner
+import com.sonicwave.demo.ui.components.ResearchModeSection
 import com.sonicwave.demo.ui.components.SensorProfileSection
 import com.sonicwave.demo.ui.components.SystemStatusSection
 import com.sonicwave.demo.ui.components.TelemetryChartSection
@@ -145,6 +147,10 @@ fun MainScreen(viewModel: DemoViewModel = viewModel()) {
                     selectedTab = selectedTab,
                     onTabSelected = { selectedTab = it },
                 )
+                ResearchModeBanner(
+                    uiState = uiState,
+                    onRestoreProtection = { viewModel.setResearchModeEnabled(false) },
+                )
             }
         },
         bottomBar = {
@@ -182,10 +188,23 @@ fun MainScreen(viewModel: DemoViewModel = viewModel()) {
                     actions = calibrationActions,
                 )
 
-                DemoMainTab.SAMPLING -> MotionSamplingSection(
-                    uiState = uiState,
-                    actions = motionSamplingActions,
-                )
+                DemoMainTab.SAMPLING -> {
+                    ResearchModeSection(
+                        uiState = uiState,
+                        onSetResearchMode = viewModel::setResearchModeEnabled,
+                    )
+                    if (uiState.shouldShowPlusConfigurationCards()) {
+                        FallStopProtectionSection(
+                            uiState = uiState,
+                            onToggleEnabled = deviceToolsActions.onToggleFallStopEnabled,
+                            onToggleLeaveEnabled = deviceToolsActions.onToggleLeaveProtectionEnabled,
+                        )
+                    }
+                    MotionSamplingSection(
+                        uiState = uiState,
+                        actions = motionSamplingActions,
+                    )
+                }
 
                 DemoMainTab.RUN -> RunDashboardContent(
                     uiState = uiState,
@@ -340,11 +359,6 @@ private fun DeviceToolsContent(
                 onClearEmptyDistance = actions.onClearEmptyDistance,
             )
         }
-        FallStopProtectionSection(
-            uiState = uiState,
-            onToggleEnabled = actions.onToggleFallStopEnabled,
-            onToggleLeaveEnabled = actions.onToggleLeaveProtectionEnabled,
-        )
     }
 }
 
@@ -393,8 +407,7 @@ private fun buildMotionSamplingActions(viewModel: DemoViewModel): MotionSampling
     return MotionSamplingActions(
         onStartSampling = viewModel::startMotionSampling,
         onStopSampling = viewModel::stopMotionSampling,
-        onEnableSamplingMode = { viewModel.setMotionSamplingModeEnabled(true) },
-        onDisableSamplingMode = { viewModel.setMotionSamplingModeEnabled(false) },
+        onStreamRateSelected = viewModel::setStreamRateHz,
         onClearSession = viewModel::clearMotionSamplingSession,
         onExportSession = viewModel::exportMotionSamplingSession,
     )

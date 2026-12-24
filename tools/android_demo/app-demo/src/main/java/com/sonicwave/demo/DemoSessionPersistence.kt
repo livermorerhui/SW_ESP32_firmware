@@ -294,6 +294,8 @@ internal class DemoSessionPersistence(context: Context) {
         putNullable("connectedDeviceName", session.connectedDeviceName); putNullable("protocolModeCode", session.protocolModeCode)
         putNullable("waveFrequencyHz", session.waveFrequencyHz); putNullable("waveIntensity", session.waveIntensity)
         putNullable("fallStopEnabled", session.fallStopEnabled); put("samplingModeEnabled", session.samplingModeEnabled)
+        putNullable("leaveProtectionEnabled", session.leaveProtectionEnabled); putNullable("researchModeActive", session.researchModeActive)
+        putNullable("sensorProfile", session.sensorProfile); putNullable("streamRateHz", session.streamRateHz)
         put("waveWasRunningAtSessionStart", session.waveWasRunningAtSessionStart)
         putNullable("modelTypeCode", session.modelTypeCode); putNullable("modelReferenceDistance", session.modelReferenceDistance)
         putNullable("modelC0", session.modelC0); putNullable("modelC1", session.modelC1); putNullable("modelC2", session.modelC2)
@@ -313,6 +315,8 @@ internal class DemoSessionPersistence(context: Context) {
                 connectedDeviceName = stringOrNull(it, "connectedDeviceName"), protocolModeCode = stringOrNull(it, "protocolModeCode"),
                 waveFrequencyHz = intOrNull(it, "waveFrequencyHz"), waveIntensity = intOrNull(it, "waveIntensity"),
                 fallStopEnabled = booleanOrNull(it, "fallStopEnabled"), samplingModeEnabled = it.optBoolean("samplingModeEnabled"),
+                leaveProtectionEnabled = booleanOrNull(it, "leaveProtectionEnabled"), researchModeActive = booleanOrNull(it, "researchModeActive"),
+                sensorProfile = stringOrNull(it, "sensorProfile"), streamRateHz = intOrNull(it, "streamRateHz"),
                 waveWasRunningAtSessionStart = it.optBoolean("waveWasRunningAtSessionStart"), modelTypeCode = stringOrNull(it, "modelTypeCode"),
                 modelReferenceDistance = floatOrNull(it, "modelReferenceDistance"), modelC0 = floatOrNull(it, "modelC0"),
                 modelC1 = floatOrNull(it, "modelC1"), modelC2 = floatOrNull(it, "modelC2"), notes = stringOrNull(it, "notes"),

@@ -39,7 +39,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import com.sonicwave.demo.MotionSamplingExportRequest
+import com.sonicwave.demo.DEMO_STREAM_RATE_OPTIONS_HZ
 import com.sonicwave.demo.MotionSamplingPrimaryLabel
+import com.sonicwave.demo.canChangeStreamRate
 import com.sonicwave.demo.MotionSamplingRowUi
 import com.sonicwave.demo.MotionSamplingSessionUi
 import com.sonicwave.demo.MotionSamplingSubLabel
@@ -65,58 +67,12 @@ fun MotionSamplingSection(
     val rows = session?.rows.orEmpty()
     val rowCount = rows.size
     val latestRow = rows.lastOrNull()
-    val primaryLabelOptions = listOf(
-        MotionSamplingPrimaryLabelOption(
-            value = MotionSamplingPrimaryLabel.NORMAL_USE,
-            label = MotionSamplingPrimaryLabel.NORMAL_USE.displayNameZh(),
-        ),
-        MotionSamplingPrimaryLabelOption(
-            value = MotionSamplingPrimaryLabel.LEAVE_PLATFORM,
-            label = MotionSamplingPrimaryLabel.LEAVE_PLATFORM.displayNameZh(),
-        ),
-        MotionSamplingPrimaryLabelOption(
-            value = MotionSamplingPrimaryLabel.DANGER_STATE,
-            label = MotionSamplingPrimaryLabel.DANGER_STATE.displayNameZh(),
-        ),
-    )
-    val subLabelOptions = listOf(
-        MotionSamplingSubLabelOption(
-            value = MotionSamplingSubLabel.NORMAL_VIBRATION,
-            label = MotionSamplingSubLabel.NORMAL_VIBRATION.displayNameZh(),
-        ),
-        MotionSamplingSubLabelOption(
-            value = MotionSamplingSubLabel.LEAVE_PLATFORM,
-            label = MotionSamplingSubLabel.LEAVE_PLATFORM.displayNameZh(),
-        ),
-        MotionSamplingSubLabelOption(
-            value = MotionSamplingSubLabel.PARTIAL_LEAVE,
-            label = MotionSamplingSubLabel.PARTIAL_LEAVE.displayNameZh(),
-        ),
-        MotionSamplingSubLabelOption(
-            value = MotionSamplingSubLabel.FALL_ON_PLATFORM,
-            label = MotionSamplingSubLabel.FALL_ON_PLATFORM.displayNameZh(),
-        ),
-        MotionSamplingSubLabelOption(
-            value = MotionSamplingSubLabel.FALL_OFF_PLATFORM,
-            label = MotionSamplingSubLabel.FALL_OFF_PLATFORM.displayNameZh(),
-        ),
-        MotionSamplingSubLabelOption(
-            value = MotionSamplingSubLabel.LEFT_RIGHT_SWAY,
-            label = MotionSamplingSubLabel.LEFT_RIGHT_SWAY.displayNameZh(),
-        ),
-        MotionSamplingSubLabelOption(
-            value = MotionSamplingSubLabel.SQUAT_STAND,
-            label = MotionSamplingSubLabel.SQUAT_STAND.displayNameZh(),
-        ),
-        MotionSamplingSubLabelOption(
-            value = MotionSamplingSubLabel.RAPID_UNLOAD,
-            label = MotionSamplingSubLabel.RAPID_UNLOAD.displayNameZh(),
-        ),
-        MotionSamplingSubLabelOption(
-            value = MotionSamplingSubLabel.OTHER_DISTURBANCE,
-            label = MotionSamplingSubLabel.OTHER_DISTURBANCE.displayNameZh(),
-        ),
-    )
+    val primaryLabelOptions = MotionSamplingPrimaryLabel.values().map {
+        MotionSamplingPrimaryLabelOption(value = it, label = it.displayNameZh())
+    }
+    val subLabelOptions = MotionSamplingSubLabel.values().map {
+        MotionSamplingSubLabelOption(value = it, label = it.displayNameZh())
+    }
     val hasStoppedUnexportedSession = session != null &&
         !uiState.isMotionSamplingActive &&
         rowCount > 0 &&
@@ -221,37 +177,35 @@ fun MotionSamplingSection(
             if (showSamplingSettings) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = if (uiState.motionSamplingModeEnabled) {
-                            stringResource(R.string.label_motion_sampling_mode_enabled)
-                        } else {
-                            stringResource(R.string.label_motion_sampling_mode_disabled)
-                        },
+                        text = stringResource(R.string.label_stream_rate_current, uiState.streamRateHz),
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (uiState.motionSamplingModeEnabled) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
                     )
+                    Text(
+                        text = stringResource(R.string.label_stream_rate_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val rateChangeEnabled = uiState.canChangeStreamRate()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = actions.onEnableSamplingMode,
-                            enabled = uiState.isConnected &&
-                                uiState.protocolMode == ProtocolMode.PRIMARY &&
-                                !uiState.motionSamplingModeEnabled,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(stringResource(R.string.action_enable_motion_sampling_mode))
+                        DEMO_STREAM_RATE_OPTIONS_HZ.forEach { rateHz ->
+                            val label = stringResource(R.string.value_stream_rate_hz, rateHz)
+                            if (rateHz == uiState.streamRateHz) {
+                                Button(onClick = {}, modifier = Modifier.weight(1f)) { Text(label) }
+                            } else {
+                                OutlinedButton(
+                                    onClick = { actions.onStreamRateSelected(rateHz) },
+                                    enabled = rateChangeEnabled,
+                                    modifier = Modifier.weight(1f),
+                                ) { Text(label) }
+                            }
                         }
-                        OutlinedButton(
-                            onClick = actions.onDisableSamplingMode,
-                            enabled = uiState.isConnected &&
-                                uiState.protocolMode == ProtocolMode.PRIMARY &&
-                                uiState.motionSamplingModeEnabled,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Text(stringResource(R.string.action_disable_motion_sampling_mode))
-                        }
+                    }
+                    if (!rateChangeEnabled) {
+                        Text(
+                            text = stringResource(R.string.label_stream_rate_locked),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

@@ -217,6 +217,13 @@ data class MotionSamplingSessionUi(
     val waveFrequencyHz: Int? = null,
     val waveIntensity: Int? = null,
     val fallStopEnabled: Boolean? = null,
+    /** Null when the device had not reported the switch at session start. */
+    val leaveProtectionEnabled: Boolean? = null,
+    /** True only when the device reported both protections disabled at session start. */
+    val researchModeActive: Boolean? = null,
+    val sensorProfile: String? = null,
+    /** The EVT:STREAM rate requested for this session, not the measured row rate. */
+    val streamRateHz: Int? = null,
     val samplingModeEnabled: Boolean = false,
     val waveWasRunningAtSessionStart: Boolean = false,
     val modelTypeCode: String? = null,
@@ -239,6 +246,8 @@ enum class MotionSamplingPrimaryLabel {
     NORMAL_USE,
     LEAVE_PLATFORM,
     DANGER_STATE,
+    /** Wave output is off: reference recordings for an empty or occupied platform. */
+    NO_VIBRATION,
 }
 
 enum class MotionSamplingSubLabel {
@@ -251,6 +260,8 @@ enum class MotionSamplingSubLabel {
     SQUAT_STAND,
     RAPID_UNLOAD,
     OTHER_DISTURBANCE,
+    EMPTY_PLATFORM,
+    STANDING_STABLE,
 }
 
 data class MotionSamplingExportRequest(
@@ -271,6 +282,7 @@ fun MotionSamplingPrimaryLabel.displayNameZh(): String = when (this) {
     MotionSamplingPrimaryLabel.NORMAL_USE -> "正常使用"
     MotionSamplingPrimaryLabel.LEAVE_PLATFORM -> "离开平台"
     MotionSamplingPrimaryLabel.DANGER_STATE -> "危险状态"
+    MotionSamplingPrimaryLabel.NO_VIBRATION -> "未律动"
 }
 
 fun MotionSamplingSubLabel.displayNameZh(): String = when (this) {
@@ -283,6 +295,8 @@ fun MotionSamplingSubLabel.displayNameZh(): String = when (this) {
     MotionSamplingSubLabel.SQUAT_STAND -> "下蹲站起"
     MotionSamplingSubLabel.RAPID_UNLOAD -> "快速减载"
     MotionSamplingSubLabel.OTHER_DISTURBANCE -> "其他扰动"
+    MotionSamplingSubLabel.EMPTY_PLATFORM -> "空载"
+    MotionSamplingSubLabel.STANDING_STABLE -> "站稳"
 }
 
 data class CalibrationModelUi(
@@ -503,7 +517,7 @@ internal val UiState.knownLeaveProtectionEnabled: Boolean?
 internal fun UiState.canEditProtectionControls(): Boolean =
     hasWritableModelReadback() && confirmedPlatformModel == PlatformModel.PLUS &&
         deviceLaserAvailable == true && !calibrationModelMutationBlocked() &&
-        !isFallStopSyncInProgress && !isLeaveProtectionSyncInProgress
+        !isFallStopSyncInProgress && !isLeaveProtectionSyncInProgress && !isResearchModeSwitching
 
 internal fun UiState.shouldShowPlusConfigurationCards(): Boolean =
     isConnected && confirmedPlatformModel == PlatformModel.PLUS

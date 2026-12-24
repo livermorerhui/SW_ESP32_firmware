@@ -35,8 +35,7 @@ data class CalibrationToolsActions(
 data class MotionSamplingActions(
     val onStartSampling: () -> Unit,
     val onStopSampling: () -> Unit,
-    val onEnableSamplingMode: () -> Unit,
-    val onDisableSamplingMode: () -> Unit,
+    val onStreamRateSelected: (Int) -> Unit,
     val onClearSession: () -> Unit,
     val onExportSession: (MotionSamplingExportRequest) -> Unit,
 )
