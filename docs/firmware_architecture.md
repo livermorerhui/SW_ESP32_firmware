@@ -406,6 +406,6 @@ Demo APP 源码在 `tools/android_demo`，分 4 个 Gradle 模块：`app-demo`�
 | ⑤ 律动输出 | [输出幅值设计](03_wave_output/audio_output_amplitude_design.md)、[连接提示音蓝图](03_wave_output/esp32连接提示音施工蓝图.md) |
 | ⑥⑦⑧ 测量、判定、校准 | [激光测量语义](04_measurement/laser_measurement_semantics.md)、[校准记录归属](04_measurement/calibration_recording_ownership.md)；施工蓝图见 `04_measurement/` |
 | ⑨ 发布与 OTA | [BLE OTA 合同](05_release_ota/esp32_ble_firmware_ota_contract.md)（正式合同）、[产品构建与工厂导出](05_release_ota/product_build_and_factory_export.md)、[维护与证据入口](05_release_ota/esp32_demo_release_maintenance.md) |
-| Demo APP | [Demo APP 协议](06_demo_app/demo_app_protocol.md)、[型号兼容](06_demo_app/demo_model_compatibility.md)、[校准指南](06_demo_app/demo_app_calibration_guide_zh.md)、[工程控制台](06_demo_app/demo_app_engineering_console.md) |
+| Demo APP | [Demo APP 协议](06_demo_app/demo_app_protocol.md)、[型号兼容](06_demo_app/demo_model_compatibility.md)、[校准指南](06_demo_app/demo_app_calibration_guide_zh.md)、[工程控制台](06_demo_app/demo_app_engineering_console.md)、[研发模式施工蓝图](06_demo_app/demo_app_research_mode_施工蓝图.md)（未真机验证） |
 | 硬件 | [硬件说明](07_hardware/hardware.md)、[引脚 profile](07_hardware/esp32s3_pin_profiles.md) |
 | ⑩ 日志与开发测试 | [日志策略](08_dev_test/firmware_log_policy.md)、[CI 与测试清单](08_dev_test/devops.md) |

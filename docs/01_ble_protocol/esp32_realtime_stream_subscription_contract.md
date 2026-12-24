@@ -65,6 +65,7 @@ ACK:STREAM enabled=<0|1> supported=1 rate_hz=<rate>
 - BLE 连接建立后，固件默认重置为关闭。
 - BLE 断开后，固件默认重置为关闭。
 - Demo APP 需要遥测曲线、实时距离、实时体重或校准调试时，必须显式发送 `STREAM:SET enabled=1,rate_hz=10`。
+- Demo APP 的“研发”页可以把订阅频率改成 `rate_hz=20`（仍在合法范围 `1..20` 内，固件合同不变）。20 Hz 下设备实际发送的行数尚未真机验证，见 [Demo 研发模式施工蓝图](../06_demo_app/demo_app_research_mode_施工蓝图.md)。
 - 正式 SW APP 如不需要实时测量曲线，可以不发送 `STREAM:SET`。
 
 ### 2.4 不受影响的链路
