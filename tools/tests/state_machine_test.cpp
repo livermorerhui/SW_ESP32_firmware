@@ -191,6 +191,36 @@ int main() {
     CHECK(f.wave.startCount == 1);
   });
 
+  run("handleFallSuspected decides and applies in one call (protection on)", [] {
+    TestFixture f;
+    f.startRunning();
+    const FallStopActionDecision d =
+        f.sm.handleFallSuspected(VerificationStopSource::BASELINE_MAIN_LOGIC);
+    CHECK(d.shouldExecuteStop);
+    CHECK(!d.stopSuppressedBySwitch);
+    CHECK(d.verificationStopSource == VerificationStopSource::BASELINE_MAIN_LOGIC);
+    CHECK(f.sm.state() == TopState::FAULT_STOP);
+    CHECK(f.sm.activeFault() == FaultCode::FALL_SUSPECTED);
+    CHECK(std::string(f.sm.lastStopSourceText()) ==
+          verificationStopSourceName(VerificationStopSource::BASELINE_MAIN_LOGIC));
+    f.checkOutputGate();
+  });
+
+  run("handleFallSuspected with protection off only warns and keeps RUNNING", [] {
+    TestFixture f;
+    f.startRunning();
+    f.sm.setFallStopEnabled(false);
+    const FallStopActionDecision d =
+        f.sm.handleFallSuspected(VerificationStopSource::BASELINE_MAIN_LOGIC);
+    CHECK(d.stopSuppressedBySwitch);
+    CHECK(!d.shouldExecuteStop);
+    CHECK(f.sm.state() == TopState::RUNNING);
+    CHECK(f.sm.activeFault() == FaultCode::NONE);
+    const Event* safety = f.last(EventType::SAFETY);
+    CHECK(safety && safety->safety == SafetySignalKind::WARNING_ONLY);
+    f.checkOutputGate();
+  });
+
   run("fall fault clears only after user left, 3s cooldown and 1s confirm", [] {
     TestFixture f;
     f.startRunning();

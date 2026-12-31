@@ -19,7 +19,7 @@ FORMAL_DOCS = [
 # "PREFIX:NAME" or "PREFIX:NAME?" string literals (prefix >= 2 chars to skip log tags like "E:")
 TOKEN = re.compile(r'"([A-Z][A-Z0-9_]+:[A-Z][A-Z0-9_]*\??)')
 QUERY = re.compile(r'"([A-Z][A-Z0-9_]+\?)')
-# HubAckBuilder::simpleNack("REASON") emits "NACK:REASON" on the wire.
+# CommandAckBuilder::simpleNack("REASON") emits "NACK:REASON" on the wire.
 SIMPLE_NACK = re.compile(r'simpleNack\("([A-Z][A-Z0-9_]*)"\)')
 # CommandDecoder parse errors are sent by BleTransport as "NACK:" + err.
 DECODER = "src/core/CommandDecoder.cpp"

@@ -1,6 +1,8 @@
 package com.sonicwave.demo
 
 import com.sonicwave.protocol.CalibrationModelType
+import com.sonicwave.protocol.Event
+import com.sonicwave.transport.BleWriteStamp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -10,6 +12,24 @@ import kotlin.test.assertTrue
 
 class CalibrationSessionStoreTest {
     private val store = CalibrationSessionStore()
+
+    @Test
+    fun captureReplyBelongsToDispatchedWriteDeviceAndEmptySetting() {
+        val stamp = BleWriteStamp(12, "CAL:CAPTURE w=10.125")
+        val state = UiState(deviceIdentity = "test-board", deviceConfigVerified = true,
+            profileHistoryReady = true, isRecording = true, deviceConfigGeneration = 2, deviceEmptyRevision = 3)
+        val request = PendingCalibrationCapture(7, "test-board", state.calibrationSetup(), 10.125f)
+        val point = Event.CalibrationPoint(1, 100L, 110f, 10.13f, null, true, true, "")
+        assertFalse(request.matches(7, stamp))
+        request.write = stamp
+        assertTrue(request.matches(7, stamp))
+        assertFalse(request.matches(8, stamp))
+        assertFalse(request.matches(7, stamp.copy(sequence = 13)))
+        assertTrue(request.accepts(state, point))
+        assertFalse(request.accepts(state.copy(deviceEmptyRevision = 4), point))
+        assertFalse(request.accepts(state.copy(deviceIdentity = "other"), point))
+        assertFalse(request.accepts(state, point.copy(referenceWeightKg = 12f)))
+    }
 
     @Test
     fun failedEmptyReadbackRequiresReconnectInsteadOfWaitingForever() {
@@ -77,6 +97,23 @@ class CalibrationSessionStoreTest {
         )
 
         assertFalse(state.canCaptureCalibrationPoint)
+    }
+
+    @Test
+    fun changingEmptyEvenToSameDistanceRetiresPointsAndPreparedModel() {
+        val before = UiState(
+            deviceConfigVerified = true, deviceConfigGeneration = 2, deviceEmptyRevision = 3,
+            emptyDistance = confirmedEmptyDistance(), sensorBackend = "LASER_485",
+        )
+        val withLoad = store.appendPoint(before, point(distanceMm = 110f, referenceWeightKg = 10f), null, null)
+        assertTrue(withLoad.canDeployCalibrationModel)
+        val after = store.applyProfileEmptyReadback(withLoad, before.emptyDistance, 4, "readback", true)
+        assertEquals(1, after.calibrationPoints.size)
+        assertNull(after.preparedModel)
+        assertFalse(after.canDeployCalibrationModel)
+        val newLoad = store.appendPoint(after, point(distanceMm = 112f, referenceWeightKg = 10f), null, null)
+        assertEquals(1, newLoad.comparisonResult?.sampleCount)
+        assertFalse(newLoad.comparisonResult!!.quadratic.isAvailable)
     }
 
     @Test

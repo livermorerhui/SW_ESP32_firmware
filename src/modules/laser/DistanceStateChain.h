@@ -35,7 +35,6 @@ class DistanceStateChain {
 public:
   void configure(const DistanceStateChainConfig& config);
   void reset(const char* reason);
-  void clearEmptyReference();
   void setEmptyReference(float distance, bool valid);
   DistanceStateChainResult update(float distance, uint32_t nowMs, bool running);
   const DistanceStateChainResult& last() const { return last_; }

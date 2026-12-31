@@ -145,10 +145,27 @@ inline bool platformModelImpliesLaserInstalled(PlatformModel model) {
   return normalizedLaserInstalledForPlatformModel(model);
 }
 
+enum class ModelRecordState : uint8_t { VALID, ABSENT, INVALID, READ_FAILED };
+
+struct ModelRecord {
+  ModelRecordState state = ModelRecordState::READ_FAILED;
+  PlatformModel model = PlatformModel::BASE; // Meaningful only for VALID.
+};
+
+struct ModelRecordsSnapshot {
+  ModelRecord active;
+  ModelRecord legacy;
+  ModelRecord slot0;
+  ModelRecord slot1;
+  ModelRecordState laserState = ModelRecordState::READ_FAILED;
+  bool synchronized = false; // Includes the legacy laser mirror and full slot validation.
+};
+
 struct DeviceConfigSnapshot {
   PlatformModel platformModel = PlatformModel::BASE;
   bool laserInstalled = false;
   SensorProfileId sensorProfile = SensorProfileId::NONE;
   uint32_t generation = 0;
   bool schema1Managed = false;
+  ModelRecordState laserState = ModelRecordState::ABSENT;
 };

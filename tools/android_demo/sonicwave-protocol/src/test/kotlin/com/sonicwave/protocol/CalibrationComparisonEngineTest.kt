@@ -128,6 +128,27 @@ class CalibrationComparisonEngineTest {
         assertNear(4.0f, coefficients.c1)
     }
 
+    @Test
+    fun confirmedEmptyCountsOnceForLinearAndQuadraticFits() {
+        val load = CalibrationFitSample(110f, 10f)
+        val loads = listOf(load, CalibrationFitSample(120f, 20f))
+        val linear = CalibrationComparisonEngine.compare(listOf(load), emptyDistanceMm = 100f)
+        assertEquals(1, linear.sampleCount)
+        assertTrue(linear.linear.isAvailable)
+        assertFalse(linear.quadratic.isAvailable)
+        val quadratic = CalibrationComparisonEngine.compare(loads, emptyDistanceMm = 100f).quadratic
+        assertTrue(quadratic.isAvailable)
+        assertEquals(3, quadratic.sampleCount)
+        assertNear(0f, assertNotNull(quadratic.metrics).emptyPointErrorKg)
+
+        val explicitZero = CalibrationFitSample(100f, 0f)
+        val repeated = CalibrationComparisonEngine.compare(loads + explicitZero, emptyDistanceMm = 100f)
+        assertEquals(3, repeated.quadratic.sampleCount)
+        assertEquals(quadratic.coefficients, repeated.quadratic.coefficients)
+        val outOfRange = CalibrationComparisonEngine.compare(loads, emptyDistanceMm = 1f)
+        assertEquals("DISTANCE_OUT_OF_RANGE", outOfRange.linear.failureReason)
+    }
+
     private fun sample(distanceRuntime: Float, weightKg: Float): CalibrationFitSample {
         return CalibrationFitSample(
             distanceMm = distanceRuntime * CALIBRATION_DISTANCE_RUNTIME_DIVISOR,

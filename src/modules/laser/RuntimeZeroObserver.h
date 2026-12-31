@@ -66,7 +66,6 @@ public:
 
   void noteDecision(uint32_t now, const RuntimeZeroDecision& decision);
 
-  static const char* reasonName(RuntimeZeroDecisionReason reason);
 
 private:
   static constexpr uint32_t kDiagnosticSummaryIntervalMs = 10000UL;

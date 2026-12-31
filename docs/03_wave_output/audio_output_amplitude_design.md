@@ -215,7 +215,7 @@ V_PP(I)  = 2 × V_PK(I)
 
 - 强度上限、I2S 位宽、采样率和引脚：[`src/config/GlobalConfig.h`](../../src/config/GlobalConfig.h)
 - 正弦查表和最大幅值：[`src/modules/wave/WaveModule.h`](../../src/modules/wave/WaveModule.h)、[`src/modules/wave/WaveModule.cpp`](../../src/modules/wave/WaveModule.cpp)
-- 协议强度范围：[`src/core/ProtocolCodec.h`](../../src/core/ProtocolCodec.h)
+- 协议强度范围：`src/core/ProtocolCodec.h`（2026-12-09 已删除，见 `src/core/ProtocolSupport.h`）
 - 固件硬件拓扑：[`docs/07_hardware/hardware.md`](../07_hardware/hardware.md)
 - I2S 验证方法：[`docs/00_overview/firmware_developer_guide.md`](../00_overview/firmware_developer_guide.md)
 - PCM5102A 官方数据手册：[Texas Instruments PCM5102A datasheet](https://www.ti.com/lit/ds/symlink/pcm5102a.pdf)

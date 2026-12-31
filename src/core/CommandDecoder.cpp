@@ -54,6 +54,39 @@ bool CommandDecoder::decode(const String& in, Command& out, String& err) {
       out.type = CmdType::DEVICE_SECURITY_QUERY;
       return true;
     }
+    if (s == "DEVICE:INFO?") {
+      out.type = CmdType::DEVICE_INFO_QUERY;
+      return true;
+    }
+    if (s == "DEVICE:MODEL?") {
+      out.type = CmdType::DEVICE_MODEL_QUERY;
+      return true;
+    }
+    if (s == "DEVICE:RESET_MODEL") {
+      out.type = CmdType::DEVICE_RESET_MODEL;
+      return true;
+    }
+    if (s.startsWith("DEVICE:SET_MODEL")) {
+      const char prefix[] = "DEVICE:SET_MODEL platform_model=";
+      if (s.startsWith(prefix)) {
+        PlatformModel target;
+        const String token = s.substring(sizeof(prefix) - 1);
+        if (parsePlatformModel(token, target) &&
+            (target == PlatformModel::BASE || target == PlatformModel::PLUS)) {
+          out.type = CmdType::DEVICE_SET_MODEL;
+          out.modelTarget = target;
+          return true;
+        }
+      }
+      err = "DEVICE_MODEL op=SET reason=INVALID_PARAM";
+      return false;
+    }
+    if (s.startsWith("DEVICE:RESET_MODEL") || s.startsWith("DEVICE:MODEL?")) {
+      err = s.startsWith("DEVICE:RESET_MODEL")
+          ? "DEVICE_MODEL op=RESET reason=INVALID_PARAM"
+          : "DEVICE_MODEL op=GET reason=INVALID_PARAM";
+      return false;
+    }
     // Keep this exact query ahead of the legacy F/I/E substring parser below:
     // DEVICE:GET_CONFIG contains "E:" and would otherwise be mistaken for a
     // legacy wave command.

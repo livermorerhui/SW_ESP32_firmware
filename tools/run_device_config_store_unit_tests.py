@@ -24,6 +24,15 @@ def main() -> None:
             check=True,
         )
         subprocess.run([str(binary)], check=True)
+        product_test = Path(temporary) / "product_config_store_test"
+        subprocess.run([
+            "c++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+            "-I", str(STUBS), "-I", str(ROOT / "src"),
+            str(TEST.with_name("product_config_store_test.cpp")), str(SOURCE),
+            str(SOURCE.with_name("ProductConfigStore.cpp")),
+            str(SOURCE.with_name("ProfileEmptyDistanceStore.cpp")), "-o", str(product_test),
+        ], check=True)
+        subprocess.run([str(product_test)], check=True)
 
 
 if __name__ == "__main__":

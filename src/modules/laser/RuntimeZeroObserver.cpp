@@ -158,36 +158,6 @@ void RuntimeZeroObserver::noteDecision(uint32_t now, const RuntimeZeroDecision& 
   logSummary(now);
 }
 
-const char* RuntimeZeroObserver::reasonName(RuntimeZeroDecisionReason reason) {
-  switch (reason) {
-    case RuntimeZeroDecisionReason::REFRESH_DISABLED:
-      return "DISABLED";
-    case RuntimeZeroDecisionReason::FROZEN_RUNNING:
-      return "FROZEN_RUNNING";
-    case RuntimeZeroDecisionReason::FROZEN_USER_PRESENT:
-      return "FROZEN_USER_PRESENT";
-    case RuntimeZeroDecisionReason::FROZEN_STABLE_CANDIDATE:
-      return "FROZEN_STABLE_CANDIDATE";
-    case RuntimeZeroDecisionReason::FROZEN_OCCUPIED_CYCLE:
-      return "FROZEN_OCCUPIED_CYCLE";
-    case RuntimeZeroDecisionReason::FROZEN_EFFECTIVE_ZERO_LOCKED:
-      return "FROZEN_EFFECTIVE_ZERO_LOCKED";
-    case RuntimeZeroDecisionReason::NOT_EMPTY_WINDOW:
-      return "NOT_EMPTY_WINDOW";
-    case RuntimeZeroDecisionReason::WINDOW_NOT_READY:
-      return "WINDOW_NOT_READY";
-    case RuntimeZeroDecisionReason::WINDOW_UNSTABLE:
-      return "WINDOW_UNSTABLE";
-    case RuntimeZeroDecisionReason::DRIFT_GUARD:
-      return "DRIFT_GUARD";
-    case RuntimeZeroDecisionReason::REFRESHED:
-      return "REFRESHED";
-    case RuntimeZeroDecisionReason::COUNT:
-      break;
-  }
-  return "UNKNOWN";
-}
-
 uint8_t RuntimeZeroObserver::reasonIndex(RuntimeZeroDecisionReason reason) {
   const uint8_t index = static_cast<uint8_t>(reason);
   return index < kReasonCount ? index : 0;

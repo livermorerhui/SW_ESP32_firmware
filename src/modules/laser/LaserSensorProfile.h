@@ -26,29 +26,6 @@ enum class LaserMeasurementQuality : uint8_t {
   DISTANCE_NONFINITE = 30,
 };
 
-inline const char* laserMeasurementQualityName(LaserMeasurementQuality quality) {
-  switch (quality) {
-    case LaserMeasurementQuality::UNKNOWN: return "UNKNOWN";
-    case LaserMeasurementQuality::VALID: return "VALID";
-    case LaserMeasurementQuality::SENSOR_UNAVAILABLE: return "SENSOR_UNAVAILABLE";
-    case LaserMeasurementQuality::SENSOR_CONFLICT: return "SENSOR_CONFLICT";
-    case LaserMeasurementQuality::I2C_NOT_STARTED: return "I2C_NOT_STARTED";
-    case LaserMeasurementQuality::I2C_STARTUP_GRACE: return "I2C_STARTUP_GRACE";
-    case LaserMeasurementQuality::I2C_WRITE_FAIL: return "I2C_WRITE_FAIL";
-    case LaserMeasurementQuality::I2C_SHORT_READ: return "I2C_SHORT_READ";
-    case LaserMeasurementQuality::I2C_DISTANCE_OUT_OF_RANGE:
-      return "I2C_DISTANCE_OUT_OF_RANGE";
-    case LaserMeasurementQuality::MODBUS_READ_FAIL: return "MODBUS_READ_FAIL";
-    case LaserMeasurementQuality::MODBUS_SENTINEL: return "MODBUS_SENTINEL";
-    case LaserMeasurementQuality::MODBUS_OUT_OF_RANGE_LOW:
-      return "MODBUS_OUT_OF_RANGE_LOW";
-    case LaserMeasurementQuality::MODBUS_OUT_OF_RANGE_HIGH:
-      return "MODBUS_OUT_OF_RANGE_HIGH";
-    case LaserMeasurementQuality::DISTANCE_NONFINITE: return "DISTANCE_NONFINITE";
-  }
-  return "UNKNOWN";
-}
-
 enum class LaserModbusReadFunction : uint8_t {
   READ_HOLDING_REGISTERS = 0x03,
   READ_INPUT_REGISTERS = 0x04,

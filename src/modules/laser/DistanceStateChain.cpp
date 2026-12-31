@@ -24,16 +24,6 @@ void DistanceStateChain::reset(const char* reason) {
   last_.reason = "reset";
 }
 
-void DistanceStateChain::clearEmptyReference() {
-  hasEmptyReference_ = false;
-  emptyReference_ = NAN;
-  userPresent_ = false;
-  baselineReady_ = false;
-  baselineDistance_ = NAN;
-  enterCount_ = 0;
-  exitCount_ = 0;
-}
-
 void DistanceStateChain::setEmptyReference(float distance, bool valid) {
   if (!valid || !isfinite(distance)) {
     hasEmptyReference_ = false;

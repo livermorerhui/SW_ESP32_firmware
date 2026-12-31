@@ -474,7 +474,7 @@
     <string name="legend_calibration_points">校准点</string>
     <string name="chart_waiting_calibration_points">等待已记录的校准点后再绘制散点和拟合曲线…</string>
     <string name="label_scatter_axis_summary">散点图：X=距离(mm) %1$s..%2$s，Y=参考重量(kg) %3$s..%4$s</string>
-    <string name="label_comparison_waiting_points">记录至少 2 个点后可看线性拟合，至少 3 个点后可看二次拟合。</string>
+    <string name="label_comparison_waiting_points">设置空载距离后，再采一个已知重量可做一次拟合，采两个不同的已知重量可做二次拟合。</string>
     <string name="label_model_comparison_hint">散点图显示已记录校准点；两条拟合曲线帮助判断哪种模型更贴近这些点。</string>
     <string name="label_model_selection_behavior">选择“线性 / 二次”后，会自动把该拟合结果准备成待写入参数；只有点击“写入模型”才会真正部署到设备。</string>
     <string name="label_model_summary_selected">当前重点：%1$s</string>
@@ -638,4 +638,20 @@
     <string name="laser_fault_dialog_title">激光故障</string>
     <string name="laser_fault_dialog_message">Plus 激光未设置或当前不可用。保护开关不可设置；开始按钮是否可用由 ESP32 判断。</string>
     <string name="laser_fault_dialog_ack">知道了</string>
+    <string name="device_reset_model">重置设备型号</string>
+    <string name="device_reset_model_prompt">将设备型号和兼容记录统一为 Base？Plus 的激光、空载和校准参数会保留。</string>
+    <string name="device_field_reading">读取中</string>
+    <string name="device_field_failed">读取失败</string>
+    <string name="device_field_unsupported">未提供</string>
+    <string name="device_record_absent">无记录</string>
+    <string name="device_record_invalid">记录异常</string>
+    <string name="device_model_records">当前参数区 %1$s · 旧型号 %2$s · 旧配置槽 0 %3$s · 槽 1 %4$s</string>
+    <string name="device_records_unsupported">当前固件不支持分别读取各型号记录。</string>
+    <string name="device_records_failed">本次读取型号记录失败。</string>
+    <string name="device_model_unconfirmed_reason">本次型号写入未确认（%1$s）</string>
+    <string name="sensor_profile_repair">请按实物选择激光型号并重新设置。</string>
+    <string name="device_model_wait_for_transaction">正在处理其他设备命令，请稍后再试。</string>
+    <string name="device_namespace_status">参数区%1$s</string>
+    <string name="empty_record_rebuild_hint">空载记录损坏。可清除，或清空台面后重新设置。</string>
+    <string name="empty_record_retry">重新读取空载距离</string>
 </resources>

@@ -454,7 +454,7 @@ formal SW APP 当前 danger stop 也不是单独依赖 `FAULT`。
 | --- | --- | --- | --- | --- |
 | `DEVICE:IDENTITY?` | APP → ESP32，精确匹配（大小写不敏感）。成功回 `ACK:DEVICE_ID id=<sw1_ + 32 位小写 hex> version=1`（见 golden frame `ack_device_identity_v1`） | 正式合同（wire 格式）；身份迁移整体流程仍以 [设备身份合同提案](../05_release_ota/esp32_firmware_device_identity_contract_proposal.md) 的 `proposed` 状态为准 | SW：`SonicWaveClient.deviceIdentityQuery()`；Demo：`DemoViewModel` | `src/core/CommandDecoder.cpp:49`、`src/services/CapabilityCommandService.cpp:66-81` |
 | `NACK:DEVICE_ID_UNAVAILABLE` | eFuse 读取失败或 ID 校验不通过时回复；无字段 | 正式合同（SW 按 `Event.Nack` 结束身份查询） | SW `deviceIdentityQuery()` 接收 `Event.Nack` | `src/services/CapabilityCommandService.cpp:68-72` |
-| `DEVICE:SECURITY?` | APP → ESP32，只读。成功回 `ACK:DEVICE_SECURITY v=1 app_sv=<N> efuse_sv=<N> floor_sv=<N> app_gate=<0\|1>`，`floor_sv=max(app_sv,efuse_sv)` | 正式合同，定义见 [BLE OTA 合同](../05_release_ota/esp32_ble_firmware_ota_contract.md) | SW：`SonicWaveClient.deviceSecurityQuery()` + `FirmwareSecurityReadback.parse()`（要求 `v=1`、字段唯一、版本 0..16、floor 校验）；Demo 未使用 | `src/core/CommandDecoder.cpp:53`、`src/HubAckBuilder.h:114-127`、`src/services/CapabilityCommandService.cpp:85-105` |
+| `DEVICE:SECURITY?` | APP → ESP32，只读。成功回 `ACK:DEVICE_SECURITY v=1 app_sv=<N> efuse_sv=<N> floor_sv=<N> app_gate=<0\|1>`，`floor_sv=max(app_sv,efuse_sv)` | 正式合同，定义见 [BLE OTA 合同](../05_release_ota/esp32_ble_firmware_ota_contract.md) | SW：`SonicWaveClient.deviceSecurityQuery()` + `FirmwareSecurityReadback.parse()`（要求 `v=1`、字段唯一、版本 0..16、floor 校验）；Demo 未使用 | `src/core/CommandDecoder.cpp:53`、`src/services/CommandAckBuilder.h:114-127`、`src/services/CapabilityCommandService.cpp:85-105` |
 | `ACK:DEVICE_SECURITY` | 同上 | 正式合同 | 同上 | 同上 |
 | `NACK:DEVICE_SECURITY_UNAVAILABLE` | 安全版本读取失败；无字段 | 正式合同（SW `FirmwareSecurityReadback.isQueryReply()` 精确匹配此串） | SW | `src/services/CapabilityCommandService.cpp:87-89` |
 
@@ -472,7 +472,7 @@ formal SW APP 当前 danger stop 也不是单独依赖 `FAULT`。
 
 | 帧 | 说明 | 分类 | 源码 |
 | --- | --- | --- | --- |
-| `NACK:UNSUPPORTED` | 命令已解析但没有 service 认领，或 service 内 `switch` 落入 `default`。按当前装配，解析器产出的每个 `CmdType` 都有 service 认领，正常路径不可达（静态阅读结论，未做故障注入） | 防御 / debug | `src/HubAckBuilder.h:49-51`、`src/services/LegacyCommandAdapter.cpp:47` 及各 service `default` 分支 |
+| `NACK:UNSUPPORTED` | 命令已解析但没有 service 认领，或 service 内 `switch` 落入 `default`。按当前装配，解析器产出的每个 `CmdType` 都有 service 认领，正常路径不可达（静态阅读结论，未做故障注入） | 防御 / debug | `src/services/CommandAckBuilder.h:49-51`、`src/services/CommandDispatcher.cpp:47` 及各 service `default` 分支 |
 | `NACK:CAPABILITY_SERVICE_UNAVAILABLE`、`NACK:WAVE_SERVICE_UNAVAILABLE`、`NACK:CALIBRATION_SERVICE_UNAVAILABLE`、`NACK:DEVICE_CONFIG_SERVICE_UNAVAILABLE`、`NACK:STREAM_SERVICE_UNAVAILABLE`、`NACK:PROTECTION_SERVICE_UNAVAILABLE` | service 构造依赖为空时回复；正常启动装配下不可达 | 防御 / debug | 各 `src/services/*CommandService.cpp` 的 `handle()` 开头 |
 | `EVT:UNKNOWN` | `EventEncoder::encode()` 对 `EventType::SNAPSHOT` 或未知枚举的兜底。BLE 路径在 `BleTransport::onEvent()` 先拦截 `SNAPSHOT` 改走 `encodeSnapshot()`，因此当前不会上行；`ProtocolCodec::encodeEvent()` 在 `src/` 内无调用方 | 防御 / debug，APP 不得依赖 | `src/core/EventEncoder.cpp:176-179`、`src/transport/ble/BleTransport.cpp:1843-1854` |
 

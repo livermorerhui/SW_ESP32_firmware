@@ -12,7 +12,7 @@ namespace {
 //   16..19 distance_mm float bits, 20..23 tolerance_mm float bits,
 //   24..27 commit marker, 28..31 CRC32 of preceding bytes.
 // The existing emp_* record and its CRC layout are intentionally untouched.
-constexpr size_t kRecordLength = 32;
+constexpr size_t kRecordLength = ProfileEmptyDistanceStore::kSchema1Bytes;
 constexpr size_t kMaximumReadableRecordLength = 64;
 constexpr uint8_t kMagic[4] = {'S', 'W', 'E', 'D'};
 constexpr uint8_t kSchema = 1;

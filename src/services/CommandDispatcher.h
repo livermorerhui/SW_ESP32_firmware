@@ -9,9 +9,9 @@ class DeviceConfigCommandService;
 class MeasurementStreamCommandService;
 class ProtectionCommandService;
 
-class LegacyCommandAdapter final : public CommandHandler {
+class CommandDispatcher final : public CommandHandler {
 public:
-  LegacyCommandAdapter(
+  CommandDispatcher(
       WaveCommandService* waveCommands,
       CapabilityCommandService* capabilityCommands,
       CalibrationCommandService* calibrationCommands,

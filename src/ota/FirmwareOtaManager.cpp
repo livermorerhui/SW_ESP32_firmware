@@ -455,43 +455,6 @@ void FirmwareOtaManager::emitStatus(const String& json) {
   }
 }
 
-String FirmwareOtaManager::baseStatusJson() const {
-  String json = "{\"type\":\"ota_status\",\"st\":\"";
-  json += stateName(otaState);
-  json += "\",\"bd\":\"";
-  json += FW_BOARD_ID;
-  json += "\",\"v\":\"";
-  json += escapeJson(targetVersion);
-  json += "\",\"b\":\"";
-  json += escapeJson(targetBuildId);
-  json += "\",\"r\":";
-  json += static_cast<unsigned long>(receivedBytes);
-  json += ",\"s\":";
-  json += static_cast<unsigned long>(targetSize);
-  json += ",\"c\":";
-  json += static_cast<unsigned long>(negotiatedChunkSize);
-  json += ",\"m\":\"";
-  json += transferModeName(transferMode);
-  json += "\",\"sm\":[\"wr\",\"wc\"]";
-  json += ",\"w\":";
-  json += static_cast<unsigned long>(negotiatedWindowSize);
-  json += ",\"i\":";
-  json += static_cast<unsigned long>(negotiatedMaxInflightChunks);
-  json += ",\"ap\":\"";
-  json += escapeJson(negotiatedAckPolicy);
-  json += "\",\"bp\":\"";
-  json += escapeJson(negotiatedBusyPolicy);
-  json += "\"";
-  json += ",\"a\":";
-  json += static_cast<unsigned long>(negotiatedAckIntervalChunks);
-  json += ",\"n\":";
-  json += static_cast<unsigned long>(expectedSeq);
-  json += ",\"e\":";
-  json += static_cast<unsigned long>(receivedBytes);
-  json += "}";
-  return json;
-}
-
 String FirmwareOtaManager::compactStateStatusJson() const {
   String json = "{\"type\":\"ota_status\",\"st\":\"";
   json += stateName(otaState);
@@ -779,22 +742,6 @@ const char* FirmwareOtaManager::transferModeName(FirmwareOtaTransferMode mode) {
       return "wc";
   }
   return "wr";
-}
-
-String FirmwareOtaManager::partitionJson(const char* key, const esp_partition_t* partition) {
-  if (!key || !partition) return "";
-  String json = ",\"";
-  json += key;
-  json += "\":{\"label\":\"";
-  json += escapeJson(partition->label);
-  json += "\",\"subtype\":";
-  json += static_cast<unsigned long>(partition->subtype);
-  json += ",\"addr\":";
-  json += static_cast<unsigned long>(partition->address);
-  json += ",\"size\":";
-  json += static_cast<unsigned long>(partition->size);
-  json += "}";
-  return json;
 }
 
 String FirmwareOtaManager::compactPartitionJson(const char* key, const esp_partition_t* partition) {

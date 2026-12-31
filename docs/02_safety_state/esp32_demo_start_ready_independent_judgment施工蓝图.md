@@ -558,7 +558,7 @@ laser_available == false
 ### 13.2 禁止新增或移动的职责
 
 - 不新增 `StartReadyManager`、`DegradedStartManager` 或其他平行状态机。
-- 不让 `BleTransport`、`LegacyCommandAdapter`、`WaveCommandService` 计算 `start_ready`。
+- 不让 `BleTransport`、`CommandDispatcher`、`WaveCommandService` 计算 `start_ready`。
 - 不让 `DeviceConfigCommandService`、`ProtectionCommandService` 直接修改 `start_ready`。
 - 不让 `LaserModule` 直接调用 `WaveModule.start()` 或 `WaveModule.stop()`。
 - 不让 Demo APP 从 `laser_available`、`degraded_start_available` 或本地缓存推断按钮可用。

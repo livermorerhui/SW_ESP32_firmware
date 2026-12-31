@@ -1,13 +1,13 @@
 #pragma once
 
 #include <Arduino.h>
-#include <Preferences.h>
+
 #include <freertos/semphr.h>
 
 #include "core/DeviceConfig.h"
 #include "modules/laser/CalibrationModelStore.h"
 #include "modules/laser/DeviceConfigStore.h"
-#include "modules/laser/ProfileEmptyDistanceStore.h"
+#include "modules/laser/ProductConfigStore.h"
 
 struct DualZeroState {
   float calibrationZeroDistance = 0.0f;
@@ -27,13 +27,9 @@ struct DualZeroState {
 // Policy and hardware I/O remain in their dedicated services/readers.
 class LaserConfigurationRuntime {
 public:
-  DeviceConfigStore deviceConfigStore{};
-  CalibrationModelStore calibrationModelStore{};
-  ProfileEmptyDistanceStore profileEmptyDistanceStore{};
-  Preferences preferences{};
+  ProductConfigStore productStore{};
   DeviceConfigSnapshot deviceConfig{};
   DeviceConfigStoreStatus configStatus = DeviceConfigStoreStatus::CONFIG_ERROR;
-  bool preferencesOpened = false;
   volatile bool configTransitionActive = false;
   SemaphoreHandle_t profileTransitionMutex = nullptr;
 

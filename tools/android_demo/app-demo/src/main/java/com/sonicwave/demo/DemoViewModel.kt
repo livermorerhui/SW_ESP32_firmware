@@ -20,6 +20,8 @@ import com.sonicwave.protocol.ProtocolMode
 import com.sonicwave.protocol.SafetyEffect
 import com.sonicwave.protocol.SensorProfile
 import com.sonicwave.protocol.WaveState
+import com.sonicwave.sdk.ModelMaintenanceState
+import com.sonicwave.sdk.DeviceReadStatus
 import com.sonicwave.sdk.SonicWaveClient
 import com.sonicwave.transport.BleWriteStamp
 import com.sonicwave.transport.BleScanResult
@@ -63,6 +65,10 @@ data class UiState(
     val notifyError: String? = null,
     val capabilityInfo: String? = null,
     val protocolMode: ProtocolMode = ProtocolMode.UNKNOWN,
+    val maintenance: ModelMaintenanceState = ModelMaintenanceState(),
+    val modelSelectionMade: Boolean = false,
+    val modelReadInProgress: Boolean = false,
+    val modelWriteError: String? = null,
     val deviceIdentity: String? = null,
     val deviceSensorProfile: SensorProfile? = null,
     val deviceConfigGeneration: Long? = null,
@@ -230,6 +236,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
     private var selectedDeviceName: String? = null
     private var connectWorkflowJob: Job? = null
     private var connectRequestSerial: Long = 0L
+    private var verifiedEmptyRead: Job? = null
+    private var maintenanceJob: Job? = null
+    private var maintenanceEpoch: Long? = null
     private val modelDiscovery = DeviceModelDiscovery()
     private var lastConnectionCapabilities: Event.Capabilities? = null
     private var profileRecoveryReadPending: Boolean = false
@@ -261,7 +270,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
     private var sessionCaptureSignals: SessionCaptureSignals = SessionCaptureSignals()
     private var disconnectRequested: Boolean = false
     private var hadConnectedSession: Boolean = false
-    private var awaitingCalibrationCaptureResult: Boolean = false
+    private var pendingCapture: PendingCalibrationCapture? = null
     private var awaitingCalibrationZeroResult: Boolean = false
     private var awaitingModelWriteResult: Boolean = false
     private var awaitingModelReadback: Boolean = false
@@ -558,6 +567,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         consecutiveProfileSamples = 0
         profileEpoch = null
         lastConnectionCapabilities = null
+        verifiedEmptyRead?.cancel()
+        maintenanceJob?.cancel()
+        maintenanceEpoch = null
         modelDiscovery.retire()
         profileRecoveryReadPending = false
         profileConfigReadExpiredEpoch = null
@@ -568,7 +580,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         lastAcceptanceSnapshotSignature = null
         disconnectRequested = false
         hadConnectedSession = false
-        awaitingCalibrationCaptureResult = false
+        pendingCapture = null
         calibrationCaptureTimeoutJob?.cancel()
         calibrationCaptureTimeoutJob = null
         awaitingCalibrationZeroResult = false
@@ -616,6 +628,10 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         connectedDeviceName = selectedDeviceName,
                         capabilityInfo = null,
                         protocolMode = ProtocolMode.UNKNOWN,
+                        maintenance = ModelMaintenanceState(),
+                        modelReadInProgress = false,
+                        modelWriteError = null,
+                        modelSelectionMade = false,
                         deviceIdentity = null,
                         deviceSensorProfile = null,
                         deviceConfigGeneration = null,
@@ -791,6 +807,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         consecutiveProfileSamples = 0
         profileEpoch = null
         lastConnectionCapabilities = null
+        verifiedEmptyRead?.cancel()
+        maintenanceJob?.cancel()
+        maintenanceEpoch = null
         modelDiscovery.retire()
         profileRecoveryReadPending = false
         profileConfigReadExpiredEpoch = null
@@ -799,7 +818,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         profileSnapshotRefreshGate.retire()
         disconnectRequested = true
         hadConnectedSession = false
-        awaitingCalibrationCaptureResult = false
+        pendingCapture = null
         calibrationCaptureTimeoutJob?.cancel()
         calibrationCaptureTimeoutJob = null
         awaitingCalibrationZeroResult = false
@@ -850,6 +869,10 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         notifyError = null,
                         capabilityInfo = null,
                         protocolMode = ProtocolMode.UNKNOWN,
+                        maintenance = ModelMaintenanceState(),
+                        modelReadInProgress = false,
+                        modelWriteError = null,
+                        modelSelectionMade = false,
                         deviceIdentity = null,
                         deviceSensorProfile = null,
                         deviceConfigGeneration = null,
@@ -943,6 +966,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateSelectedPlatformModel(model: PlatformModel) {
+        if (!_uiState.value.canSelectPlatformModel()) return
         if (model != PlatformModel.BASE) {
             preferredLaserPlatformModel = model
         }
@@ -955,6 +979,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             state.copy(
                 selectedPlatformModel = model,
+                modelSelectionMade = true,
+                modelWriteError = null,
                 selectedLaserInstalled = model != PlatformModel.BASE,
                 selectedSensorProfile = if (model == PlatformModel.BASE) SensorProfile.NONE
                     else state.deviceSensorProfile ?: SensorProfile.NONE,
@@ -1264,6 +1290,59 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun handleCalibrationPoint(event: Event.CalibrationPoint, epoch: Long, write: BleWriteStamp?) {
+        val request = pendingCapture ?: return
+        if (!request.matches(epoch, write)) return
+        pendingCapture = null
+        calibrationCaptureTimeoutJob?.cancel()
+        val state = _uiState.value
+        if (!request.accepts(state, event)) {
+            _uiState.update { it.copy(captureStatus = captureFeedback(
+                CaptureFeedbackKind.FAILURE, text(R.string.capture_status_invalid_sample),
+            )) }
+            return
+        }
+        val point = CalibrationPointUi(
+            index = event.index,
+            timestampMs = event.timestampMs,
+            distanceMm = event.distanceMm,
+            referenceWeightKg = event.referenceWeightKg,
+            predictedWeightKg = event.predictedWeightKg,
+            liveWeightKg = event.predictedWeightKg,
+            stableWeightKg = event.predictedWeightKg,
+            captureRoute = CalibrationCaptureRouteUi.DEVICE_STABLE_CAPTURE,
+            visibleSampleValid = event.validFlag,
+            stableFlag = event.stableFlag,
+            validFlag = event.validFlag,
+            raw = event.raw,
+        )
+        val nextPointCount = state.calibrationPoints.size + 1
+        _uiState.update { current ->
+            calibrationSessionStore.appendPoint(
+                state = current,
+                point = point,
+                captureStatus = captureFeedback(
+                    kind = CaptureFeedbackKind.SUCCESS,
+                    message = text(
+                        R.string.capture_status_recorded,
+                        nextPointCount,
+                        point.index ?: nextPointCount,
+                    ),
+                    rawReason = point.captureRoute.name,
+                ),
+                lastAckOrError = text(
+                    R.string.message_calibration_point_recorded_with_count,
+                    nextPointCount,
+                ),
+            )
+        }
+        persistSessions()
+        appendSystemLog("[CAL_UI] pointRecorded count=${_uiState.value.calibrationPoints.size}")
+        _uiState.value.latestCalibrationPoint?.let { point ->
+            appendSystemLog(buildCalibrationCaptureResultLog(result = "success", point = point))
+        }
+    }
+
     fun sendCalibrationCapture() {
         val state = _uiState.value
         appendSystemLog(buildCapturePreconditionLog(state))
@@ -1274,8 +1353,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             CalibrationCaptureRouteUi.APP_LIVE_SNAPSHOT
         }
         appendSystemLog(buildCalibrationCaptureAttemptLog(state, route = route.name))
-        if (awaitingCalibrationCaptureResult) {
-            val pendingReferenceWeight = state.captureReferenceInput.toFloatOrNull() ?: 0.0f
+        pendingCapture?.let { pending ->
+            val pendingReferenceWeight = pending.referenceKg
             _uiState.update {
                 it.copy(
                     lastAckOrError = text(
@@ -1306,7 +1385,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         val referenceWeight = state.captureReferenceInput.toFloatOrNull()
-        if (referenceWeight == null || referenceWeight < 0.0f) {
+        if (referenceWeight == null || !referenceWeight.isFinite() || referenceWeight < 0.0f) {
             appendSystemLog(
                 buildCalibrationCaptureFailureLog(
                     state = state,
@@ -1328,12 +1407,14 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (primaryRoute) {
-            awaitingCalibrationCaptureResult = true
+            val epoch = client.currentConnectionEpoch ?: return
+            val request = PendingCalibrationCapture(epoch, state.deviceIdentity ?: return, state.calibrationSetup(), referenceWeight)
+            pendingCapture = request
             calibrationCaptureTimeoutJob?.cancel()
             calibrationCaptureTimeoutJob = viewModelScope.launch {
                 delay(CALIBRATION_REQUEST_TIMEOUT_MS)
-                if (!awaitingCalibrationCaptureResult) return@launch
-                awaitingCalibrationCaptureResult = false
+                if (pendingCapture !== request) return@launch
+                pendingCapture = null
                 appendSystemLog("[CAL_UI] capture timeout after ${CALIBRATION_REQUEST_TIMEOUT_MS}ms")
                 _uiState.update { it.copy(
                     lastAckOrError = text(R.string.capture_status_timeout),
@@ -1357,11 +1438,12 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             appendSystemLog("[CAL_CAPTURE] send CAL:CAPTURE reference_weight=$referenceWeight route=${route.name}")
             viewModelScope.launch {
                 runCatching {
-                    client.send(Command.CalibrationCapture(referenceWeight))
+                    client.sendTracked(Command.CalibrationCapture(referenceWeight), epoch) { request.write = it }
                 }.onSuccess {
-                    _uiState.update { it.copy(lastAckOrError = text(R.string.message_sent, "CAL:CAPTURE")) }
+                    if (pendingCapture === request) _uiState.update { it.copy(lastAckOrError = text(R.string.message_sent, "CAL:CAPTURE")) }
                 }.onFailure { error ->
-                    awaitingCalibrationCaptureResult = false
+                    if (pendingCapture !== request) return@onFailure
+                    pendingCapture = null
                     calibrationCaptureTimeoutJob?.cancel()
                     calibrationCaptureTimeoutJob = null
                     _uiState.update {
@@ -1515,6 +1597,23 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             state.deviceSensorProfile == null || state.deviceSensorProfile == SensorProfile.NONE
         ) return
         appendSystemLog("[EMPTY_DISTANCE_UI] request EMPTY:GET")
+        if (state.maintenance.repairSupported) {
+            verifiedEmptyRead?.cancel()
+            verifiedEmptyRead = viewModelScope.launch {
+                val reply = try {
+                    client.emptyDistanceAndAwaitReply(Command.EmptyDistanceGet, epoch)
+                } catch (error: Exception) {
+                    if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                    Event.ProfileEmptyDistanceResult("GET", false, null, null, null, null, null, null,
+                        null, "READ_FAILED", error.message.orEmpty())
+                }
+                if (client.currentConnectionEpoch == epoch && mutationSerial == emptyMutationSerial &&
+                    _uiState.value.deviceConfigGeneration == state.deviceConfigGeneration &&
+                    _uiState.value.deviceSensorProfile == state.deviceSensorProfile
+                ) handleProfileEmptyDistanceResult(reply, epoch)
+            }
+            return
+        }
         viewModelScope.launch {
             runCatching { client.send(Command.EmptyDistanceGet, expectedEpoch = epoch) }
                 .onFailure { error ->
@@ -1548,6 +1647,16 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private suspend fun writeEmptyCommand(command: Command, epoch: Long, mutation: Long) {
+        if (!_uiState.value.maintenance.repairSupported) {
+            client.send(command, expectedEpoch = epoch)
+            return
+        }
+        val reply = client.emptyDistanceAndAwaitReply(command, epoch)
+        if (client.currentConnectionEpoch == epoch && emptyMutationSerial == mutation &&
+            profileEmptyTransaction.isPending) handleProfileEmptyDistanceResult(reply, epoch)
+    }
+
     fun sendEmptyDistanceSet() {
         val state = _uiState.value
         val epoch = client.currentConnectionEpoch
@@ -1555,6 +1664,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         val profile = state.deviceSensorProfile
         val generation = state.deviceConfigGeneration
         val revision = state.deviceEmptyRevision
+        val rebuild = state.canRebuildEmptyRecord()
         val distanceMm = state.distance?.takeIf { state.profileDistanceReady && state.distanceValid &&
             state.streamSubscriptionConfirmed && it.isFinite() && it > 0f }
         if (distanceMm == null || profile == null || profile == SensorProfile.NONE) {
@@ -1563,15 +1673,15 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (!state.isConnected || state.protocolMode != ProtocolMode.PRIMARY ||
             !state.deviceConfigVerified || state.devicePlatformModel != PlatformModel.PLUS ||
-            state.waveOutputActive || identity == null || generation == null || revision == null ||
-            epoch == null || state.calibrationModelMutationBlocked() ||
+            identity == null || generation == null || epoch == null || !state.canEditDeviceEmpty() ||
             profileEmptyTransaction.isPending || profileConfigTransaction.isPending ||
-            isEmptyModelReadbackPending(emptyModelRefreshEpoch, epoch) ||
+            (!rebuild && isEmptyModelReadbackPending(emptyModelRefreshEpoch, epoch)) ||
             awaitingModelWriteResult || awaitingModelReadback
         ) {
             _uiState.update { it.copy(lastAckOrError = text(R.string.empty_distance_requires_primary)) }
             return
         }
+        if (rebuild) profileEmptyReadFailedEpoch = null
         profileEmptyTransaction.start(identity, epoch, profile, generation, "SET_CURRENT", revision)
         val mutationSerial = ++emptyMutationSerial
         emptyModelRefreshEpoch = epoch
@@ -1608,7 +1718,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         }
         appendSystemLog("[EMPTY_DISTANCE_UI] set_current_requested display_distance_mm=$distanceMm profile=$profile generation=$generation")
         viewModelScope.launch {
-            runCatching { client.send(Command.EmptyDistanceSetCurrent, expectedEpoch = epoch) }
+            runCatching { writeEmptyCommand(Command.EmptyDistanceSetCurrent, epoch, mutationSerial) }
                 .onSuccess {
                     if (isCurrentEmptyMutation(epoch, mutationSerial, client.currentConnectionEpoch,
                             emptyMutationSerial, profileEmptyTransaction.isPending)) {
@@ -1645,18 +1755,20 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         val profile = state.deviceSensorProfile
         val generation = state.deviceConfigGeneration
         val revision = state.deviceEmptyRevision
+        val rebuild = state.canRebuildEmptyRecord()
         if (!state.isConnected || state.protocolMode != ProtocolMode.PRIMARY ||
             !state.deviceConfigVerified || state.devicePlatformModel != PlatformModel.PLUS ||
             profile == null || profile == SensorProfile.NONE || identity == null || generation == null ||
-            revision == null || epoch == null || state.calibrationModelMutationBlocked() ||
+            epoch == null || !state.canEditDeviceEmpty() ||
             profileEmptyTransaction.isPending ||
             profileConfigTransaction.isPending || awaitingModelWriteResult || awaitingModelReadback ||
-            isEmptyModelReadbackPending(emptyModelRefreshEpoch, epoch) ||
-            state.emptyDistance.confirmedDistanceMm == null || state.waveOutputActive
+            (!rebuild && isEmptyModelReadbackPending(emptyModelRefreshEpoch, epoch)) ||
+            (!rebuild && state.emptyDistance.confirmedDistanceMm == null) || state.waveOutputActive
         ) {
             _uiState.update { it.copy(lastAckOrError = text(R.string.empty_distance_requires_primary)) }
             return
         }
+        if (rebuild) profileEmptyReadFailedEpoch = null
         profileEmptyTransaction.start(identity, epoch, profile, generation, "CLEAR", revision)
         val mutationSerial = ++emptyMutationSerial
         emptyModelRefreshEpoch = epoch
@@ -1691,7 +1803,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         }
         appendSystemLog("[EMPTY_DISTANCE_UI] clearRequested")
         viewModelScope.launch {
-            runCatching { client.send(Command.EmptyDistanceClear, expectedEpoch = epoch) }
+            runCatching { writeEmptyCommand(Command.EmptyDistanceClear, epoch, mutationSerial) }
                 .onSuccess {
                     if (isCurrentEmptyMutation(epoch, mutationSerial, client.currentConnectionEpoch,
                             emptyMutationSerial, profileEmptyTransaction.isPending)) {
@@ -2004,11 +2116,79 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         val state = _uiState.value
         if (!state.canWriteSelectedPlatformModel()) return
         val model = state.selectedPlatformModel
-        if (state.legacyModelConfirmed) {
+        if (state.maintenance.repairSupported) {
+            writeMaintenanceModel(model, reset = false)
+        } else if (state.legacyModelConfirmed) {
             sendLegacyPlatformModel(model)
         } else {
             // Changing the basic model never selects a laser profile implicitly.
             sendProfileConfig(model, SensorProfile.NONE)
+        }
+    }
+
+    fun resetDeviceModel() {
+        if (_uiState.value.canResetPlatformModel()) writeMaintenanceModel(PlatformModel.BASE, reset = true)
+    }
+
+    private fun writeMaintenanceModel(model: PlatformModel, reset: Boolean) {
+        val epoch = client.currentConnectionEpoch ?: return
+        if (profileConfigTransaction.isPending || profileEmptyTransaction.isPending ||
+            awaitingModelWriteResult || awaitingModelReadback || awaitingCalibrationZeroResult ||
+            pendingCapture != null || profileStreamSubscriptionGate.isPendingFor(epoch)
+        ) {
+            _uiState.update { it.copy(deviceConfigStatus = text(R.string.device_model_wait_for_transaction)) }
+            return
+        }
+        DemoAcceptanceDiagnostics.event("DEVICE_MODEL_WRITE_REQUEST", "epoch" to epoch,
+            "operation" to if (reset) "RESET" else "SET", "target" to model.name)
+        stopMotionSamplingIfActive(text(R.string.motion_sampling_status_stopped_manual))
+        flushPendingProfileHistory()?.let { profileHistoryFlushJob = it }
+        profileHistoryLoadJob?.cancel()
+        profileHistoryOwner = null
+        motionSamplingSessionStore = null
+        profileStreamSubscriptionGate.retire()
+        profileSnapshotRefreshGate.arm(epoch)
+        profileDistanceExpiryJob?.cancel()
+        resetMeasurementDisplayState()
+        _uiState.update { state ->
+            state.awaitingConfigurationReadback().copy(
+                confirmedPlatformModel = null,
+                modelSelectionMade = false, modelWriteError = null,
+                maintenance = state.maintenance.copy(records = null, recordStatus = DeviceReadStatus.READING),
+                deviceConfigStatus = text(R.string.device_model_write_pending, model.name),
+            )
+        }
+        maintenanceJob = viewModelScope.launch {
+            val records = try {
+                client.modelMaintenance.writeAndReadBack(epoch, model, reset)
+            } catch (error: Exception) {
+                if (error is CancellationException && error !is TimeoutCancellationException) throw error
+                if (client.currentConnectionEpoch != epoch) return@launch
+                DemoAcceptanceDiagnostics.event("DEVICE_MODEL_WRITE_UNCONFIRMED", "epoch" to epoch,
+                    "target" to model.name, "reason" to error.message)
+                appendSystemLog("[DEVICE_MODEL] unconfirmed target=${model.name} reason=${error.message}")
+                // A lost ACK can follow a committed write. Retry only reads the hardware.
+                maintenanceEpoch = null
+                _uiState.update { it.copy(
+                    isDeviceConfigWritePending = false, profileRuntimeRefreshPending = false,
+                    maintenance = it.maintenance.copy(recordStatus = DeviceReadStatus.FAILED),
+                    modelWriteError = text(R.string.device_model_unconfirmed_reason, error.message ?: "READ_FAILED"),
+                    modelReadRetryAvailable = true, deviceConfigStatus = text(R.string.device_model_readback_failed),
+                ) }
+                retryDeviceModelRead()
+                return@launch
+            }
+            if (client.currentConnectionEpoch != epoch) return@launch
+            _uiState.update { it.copy(
+                isDeviceConfigWritePending = false, confirmedPlatformModel = model,
+                selectedPlatformModel = model, devicePlatformModel = model,
+                maintenance = it.maintenance.copy(records = records, recordStatus = DeviceReadStatus.VALUE),
+                deviceConfigStatus = text(R.string.device_model_confirmed, model.name),
+            ) }
+            logModelRecords(epoch, records, "WRITE_VERIFIED")
+            appendSystemLog("[DEVICE_MODEL] verified target=${model.name} epoch=$epoch")
+            // Rebuild profile, identity, readiness and measurement state from this device.
+            beginModelDiscovery(epoch)
         }
     }
 
@@ -2093,6 +2273,45 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         sendProfileConfig(PlatformModel.PLUS, state.selectedSensorProfile)
     }
 
+    private fun UiState.awaitingConfigurationReadback(): UiState = copy(
+        isDeviceConfigWritePending = true,
+        deviceState = DeviceState.UNKNOWN,
+        protectionWriteFeedback = null,
+        deviceConfigVerified = false,
+        profileRuntimeRefreshPending = true,
+        profileHistoryReady = false,
+        profileDistanceReady = false,
+        profileDistanceFault = false,
+        streamSubscriptionConfirmed = false,
+        deviceStartReady = null,
+        deviceBaselineReady = null,
+        // Runtime laser truth belongs to the new device configuration.  Do not
+        // carry Base's old false value into a Plus readback notification.
+        deviceLaserAvailable = null,
+        deviceProtectionDegraded = null,
+        distance = null,
+        weight = null,
+        ma12 = null,
+        measurementValid = false,
+        distanceValid = false,
+        weightValid = false,
+        sensorBackend = null,
+        lastMeasurementSequence = null,
+        telemetryPoints = emptyList(),
+        emptyDistance = EmptyDistanceState(),
+        deviceEmptyRevision = null,
+        weightModel = WeightModelState(),
+        weightModelClearSupported = null,
+        latestModel = null,
+        writeModelStatus = null,
+        calibrationPoints = emptyList(),
+        latestCalibrationPoint = null,
+        preparedModel = null,
+        comparisonResult = null,
+        motionSamplingSession = null,
+        showLaserFaultDialog = false,
+    )
+
     private fun sendProfileConfig(platformModel: PlatformModel, sensorProfile: SensorProfile) {
         val state = _uiState.value
         val epoch = client.currentConnectionEpoch
@@ -2161,46 +2380,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         profileSnapshotRefreshGate.arm(epoch)
         profileDistanceExpiryJob?.cancel()
         resetMeasurementDisplayState()
-        _uiState.update {
-            it.copy(
-                isDeviceConfigWritePending = true,
-                protectionWriteFeedback = null,
-                deviceConfigVerified = false,
-                profileRuntimeRefreshPending = true,
-                profileHistoryReady = false,
-                profileDistanceReady = false,
-                profileDistanceFault = false,
-                streamSubscriptionConfirmed = false,
-                deviceStartReady = null,
-                deviceBaselineReady = null,
-                // Runtime laser truth belongs to the new device configuration.  Do not
-                // carry Base's old false value into a Plus readback notification.
-                deviceLaserAvailable = null,
-                deviceProtectionDegraded = null,
-                distance = null,
-                weight = null,
-                ma12 = null,
-                measurementValid = false,
-                distanceValid = false,
-                weightValid = false,
-                sensorBackend = null,
-                lastMeasurementSequence = null,
-                telemetryPoints = emptyList(),
-                emptyDistance = EmptyDistanceState(),
-                deviceEmptyRevision = null,
-                weightModel = WeightModelState(),
-                weightModelClearSupported = null,
-                latestModel = null,
-                writeModelStatus = null,
-                calibrationPoints = emptyList(),
-                latestCalibrationPoint = null,
-                preparedModel = null,
-                comparisonResult = null,
-                motionSamplingSession = null,
-                deviceConfigStatus = "正在写入 ${platformModel.name}/${sensorProfile.name}，等待设备回读",
-                showLaserFaultDialog = false,
-            )
-        }
+        _uiState.update { it.awaitingConfigurationReadback().copy(
+            deviceConfigStatus = "正在写入 ${platformModel.name}/${sensorProfile.name}，等待设备回读",
+        ) }
         scheduleProfileConfigWriteTimeout(epoch, requestSerial)
         viewModelScope.launch {
             runCatching {
@@ -2247,17 +2429,34 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             else refreshRuntimeAfterProfileWrite()
             return
         }
-        if (!state.modelReadRetryAvailable) {
-            requestSnapshotRefresh()
+        if (!state.modelReadRetryAvailable && state.needsEmptyRead()) {
+            profileEmptyReadFailedEpoch = null
+            emptyModelRefreshEpoch = epoch
+            emptyModelQuerySent = false
+            _uiState.update { it.copy(emptyDistance = EmptyDistanceState(), emptyModelReadbackNeedsReconnect = false) }
+            sendEmptyDistanceGet()
             return
         }
+        if (!state.modelReadRetryAvailable) {
+            if (state.needsMaintenanceRead()) {
+                maintenanceEpoch = null
+                afterModelDiscovery(epoch) { if (state.needsDeviceRuntimeRead()) requestSnapshotRefresh() }
+            } else requestSnapshotRefresh()
+            return
+        }
+        maintenanceEpoch = null
+        beginModelDiscovery(epoch)
+    }
+
+    private fun beginModelDiscovery(epoch: Long) {
+        val state = _uiState.value
         modelDiscovery.begin(epoch, client.latestWriteSequence)
         profileConfigReadExpiredEpoch = null
         profileRecoveryReadPending = false
         if (state.profileRuntimeRefreshPending) profileSnapshotRefreshGate.arm(epoch)
         _uiState.update { it.copy(
-            modelReadRetryAvailable = false, legacyModelConfirmed = false,
-            deviceConfigStatus = "正在读取设备型号",
+            modelReadRetryAvailable = false, legacyModelConfirmed = false, deviceConfigVerified = false,
+            modelReadInProgress = true, modelSelectionMade = false, deviceConfigStatus = "正在读取设备型号",
         ) }
         sendModelDiscoveryQuery(Command.CapabilityQuery, epoch)
     }
@@ -2285,10 +2484,64 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         modelDiscovery.fail()
         profileRecoveryReadPending = false
         _uiState.update { it.copy(
-            legacyModelConfirmed = false, deviceConfigVerified = false, isDeviceConfigWritePending = false,
-            modelReadRetryAvailable = true, deviceConfigStatus = message,
+            confirmedPlatformModel = null, legacyModelConfirmed = false, deviceConfigVerified = false,
+            isDeviceConfigWritePending = false, modelReadRetryAvailable = true, modelReadInProgress = false,
+            deviceConfigStatus = message,
         ) }
         appendSystemLog("[DEVICE_CONFIG] read_failed reason=$message")
+        client.currentConnectionEpoch?.let { epoch ->
+            afterModelDiscovery(epoch) {
+                if (_uiState.value.maintenance.repairSupported) {
+                    if (_uiState.value.profileRuntimeRefreshPending) {
+                        profileSnapshotRefreshGate.arm(epoch)
+                        requestProfileSnapshotRefresh(epoch)
+                    } else requestSnapshotRefresh()
+                }
+            }
+        }
+    }
+
+    private fun logModelRecords(epoch: Long, records: Event.ModelRecords, operation: String) {
+        DemoAcceptanceDiagnostics.event("DEVICE_MODEL_RECORDS", "epoch" to epoch, "operation" to operation,
+            "active" to records.active, "legacy" to records.legacy, "slot0" to records.slot0,
+            "slot1" to records.slot1, "sync" to records.synchronized, "laser_state" to records.laserState)
+    }
+
+    private fun afterModelDiscovery(epoch: Long, refreshRecords: Boolean = false, resume: () -> Unit) {
+        if (client.currentConnectionEpoch != epoch) return
+        val onlyRecords = maintenanceEpoch == epoch && refreshRecords && _uiState.value.maintenance.repairSupported
+        if (maintenanceEpoch == epoch && !onlyRecords) {
+            val pending = maintenanceJob
+            if (_uiState.value.maintenance.reading && pending != null) {
+                viewModelScope.launch {
+                    pending.join()
+                    if (client.currentConnectionEpoch == epoch) resume()
+                }
+            } else resume()
+            return
+        }
+        maintenanceEpoch = epoch
+        _uiState.update { it.copy(maintenance = it.maintenance.copy(reading = true)) }
+        maintenanceJob = viewModelScope.launch {
+            val result = if (onlyRecords) {
+                client.modelMaintenance.refreshRecords(epoch, _uiState.value.maintenance)
+            } else client.modelMaintenance.read(epoch, lastConnectionCapabilities?.values?.get("FW"))
+            if (client.currentConnectionEpoch != epoch || maintenanceEpoch != epoch) return@launch
+            result.records?.let { logModelRecords(epoch, it, "READ") }
+            DemoAcceptanceDiagnostics.event("DEVICE_MAINTENANCE_INFO", "epoch" to epoch,
+                "fw" to (result.firmware.value ?: result.firmware.status),
+                "app_sv" to (result.security.value ?: result.security.status),
+                "config_ns" to (result.namespace.value ?: result.namespace.status),
+                "record_read" to result.recordStatus)
+            _uiState.update { it.copy(
+                maintenance = result.copy(
+                    reading = false, repairSupported = result.repairSupported || it.maintenance.repairSupported,
+                ),
+                modelSelectionMade = false,
+                protocolMode = if (result.repairSupported) ProtocolMode.PRIMARY else it.protocolMode,
+            ) }
+            resume()
+        }
     }
 
     private fun handleModelCapabilities(cap: Event.Capabilities, epoch: Long, write: BleWriteStamp?) {
@@ -2310,7 +2563,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(
             confirmedPlatformModel = model, devicePlatformModel = model, selectedPlatformModel = model,
             deviceLaserInstalled = laser, selectedLaserInstalled = laser, legacyModelConfirmed = true,
-            modelReadRetryAvailable = false, isDeviceConfigWritePending = false,
+            modelReadRetryAvailable = false, modelReadInProgress = false, isDeviceConfigWritePending = false,
             deviceConfigStatus = text(R.string.device_model_confirmed, model.name),
         ) }
         appendSystemLog("[DEVICE_CONFIG] legacy_model_verified model=${model.name} epoch=$epoch")
@@ -2321,9 +2574,11 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             "operation" to "READ",
             "epoch" to epoch,
         )
-        requestSnapshotRefresh()
-        enableDemoRealtimeStreamIfSupported(lastConnectionCapabilities)
-        sendCalibrationGetModel()
+        afterModelDiscovery(epoch) {
+            requestSnapshotRefresh()
+            enableDemoRealtimeStreamIfSupported(lastConnectionCapabilities)
+            sendCalibrationGetModel()
+        }
         return true
     }
 
@@ -2475,6 +2730,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             appendSystemLog("[DEVICE_CONFIG] rejected_inconsistent_get raw=${event.raw}")
             return
         }
+        val refreshSensorRecord = confirmedWrite || profileRecoveryReadPending
         val recoveredWrite = profileRecoveryReadPending || (!confirmedWrite && _uiState.value.profileRuntimeRefreshPending)
         profileRecoveryReadPending = false
         profileConfigTimeoutJob?.cancel()
@@ -2512,6 +2768,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 deviceConfigVerified = true,
                 confirmedPlatformModel = model,
                 legacyModelConfirmed = false,
+                modelReadInProgress = false,
                 modelReadRetryAvailable = false,
                 emptyModelReadbackPending = if (verifiedProfileChanged) false else state.emptyModelReadbackPending,
                 emptyModelReadbackNeedsReconnect = if (verifiedProfileChanged) false else state.emptyModelReadbackNeedsReconnect,
@@ -2545,21 +2802,23 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             "epoch" to epoch,
         )
         activateProfileHistory(identity, profile, epoch)
-        if (confirmedWrite || recoveredWrite) {
-            // SET was independently confirmed by GET on this identity/epoch.
-            // The GATT link remains valid; refresh runtime truth and restore
-            // STREAM without hiding and rebuilding the whole page.
-            scheduleProfileRuntimeRefreshTimeout(epoch)
-            refreshRuntimeAfterProfileWrite()
-        } else {
-            sendCalibrationGetModel()
-            enableDemoRealtimeStreamIfSupported(lastConnectionCapabilities)
-            // The connection-time snapshot can arrive before DEVICE:GET_CONFIG.
-            // Request a fresh runtime snapshot after the model is confirmed so Plus
-            // laser faults are notified without requiring a reconnect.
-            requestSnapshotRefresh()
+        afterModelDiscovery(epoch, refreshRecords = refreshSensorRecord) {
+            if (confirmedWrite || recoveredWrite) {
+                // SET was independently confirmed by GET on this identity/epoch.
+                // The GATT link remains valid; refresh runtime truth and restore
+                // STREAM without hiding and rebuilding the whole page.
+                scheduleProfileRuntimeRefreshTimeout(epoch)
+                refreshRuntimeAfterProfileWrite()
+            } else {
+                sendCalibrationGetModel()
+                enableDemoRealtimeStreamIfSupported(lastConnectionCapabilities)
+                // The connection-time snapshot can arrive before DEVICE:GET_CONFIG.
+                // Request a fresh runtime snapshot after the model is confirmed so Plus
+                // laser faults are notified without requiring a reconnect.
+                requestSnapshotRefresh()
+            }
+            if (model == PlatformModel.PLUS && profile != SensorProfile.NONE) sendEmptyDistanceGet()
         }
-        if (model == PlatformModel.PLUS && profile != SensorProfile.NONE) sendEmptyDistanceGet()
     }
 
     private fun handleProfileEmptyDistanceResult(event: Event.ProfileEmptyDistanceResult, epoch: Long) {
@@ -2594,7 +2853,11 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                 emptyModelInvalidatedEpoch = epoch
                 pendingEmptyDistancePreviousConfirmedMm = null
                 _uiState.update { calibrationSessionStore.markEmptyVerificationNeedsReconnect(it.copy(
-                    emptyDistance = EmptyDistanceState(status = EmptyDistanceStatusUi.INVALID),
+                    emptyDistance = EmptyDistanceState(status = when {
+                        state.maintenance.repairSupported && event.reason == "INVALID_EMPTY_RECORD" -> EmptyDistanceStatusUi.INVALID_RECORD
+                        event.reason == "UNSUPPORTED" -> EmptyDistanceStatusUi.UNSUPPORTED
+                        else -> EmptyDistanceStatusUi.READ_FAILED
+                    }),
                     deviceEmptyRevision = null,
                     emptyDistanceControlSupported = event.supported ?: false,
                     lastAckOrError = formatNackMessage(event.reason ?: "UNKNOWN"),
@@ -2602,7 +2865,14 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        if (event.sensorProfile != profile || event.generation != generation) {
+        if (event.sensorProfile != profile || (!profileEmptyTransaction.isPending && event.generation != generation)) {
+            // A rebuild may have committed a new generation before its ACK was lost.
+            // Rediscover the profile first. Never adopt a generation from an unmatched EMPTY reply.
+            if (state.maintenance.repairSupported && event.operation == "GET" && event.sensorProfile == profile &&
+                (event.generation ?: 0L) > generation && !state.modelReadInProgress
+            ) {
+                beginModelDiscovery(epoch)
+            }
             appendSystemLog("[EMPTY_DISTANCE_UI] ignored_wrong_profile_or_generation raw=${event.raw}")
             return
         }
@@ -2646,7 +2916,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
         if (modelInvalidated) emptyModelInvalidatedEpoch = epoch
         _uiState.update { current ->
             calibrationSessionStore.applyProfileEmptyReadback(
-                state = current,
+                state = current.copy(deviceConfigGeneration = event.generation),
                 emptyDistance = nextEmpty,
                 revision = event.emptyRevision!!,
                 raw = event.raw,
@@ -2654,7 +2924,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         persistSessions()
-        appendSystemLog("[EMPTY_DISTANCE_UI] verified id=$identity profile=$profile generation=$generation revision=${event.emptyRevision} status=${event.status} distance_mm=${event.distanceMm ?: "-"}")
+        DemoAcceptanceDiagnostics.event("EMPTY_RECORD_VERIFIED", "epoch" to epoch,
+            "generation" to event.generation, "revision" to event.emptyRevision, "status" to event.status)
+        appendSystemLog("[EMPTY_DISTANCE_UI] verified id=$identity profile=$profile generation=${event.generation} revision=${event.emptyRevision} status=${event.status} distance_mm=${event.distanceMm ?: "-"}")
         if (modelInvalidated && emptyModelRefreshEpoch != epoch) {
             emptyModelRefreshEpoch = epoch
             emptyModelQuerySent = false
@@ -3331,6 +3603,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     profileDistanceLastAcceptedAtMs = 0L
                     consecutiveProfileSamples = 0
                     profileEpoch = null
+                    verifiedEmptyRead?.cancel()
+                    maintenanceJob?.cancel()
+                    maintenanceEpoch = null
                     modelDiscovery.retire()
                     lastConnectionCapabilities = null
                     profileEmptyReadFailedEpoch = null
@@ -3340,7 +3615,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                     emptyModelReadbackTimeoutJob?.cancel()
                     emptyModelReadbackTimeoutJob = null
                     hadConnectedSession = false
-                    awaitingCalibrationCaptureResult = false
+                    pendingCapture = null
                     awaitingCalibrationZeroResult = false
                     awaitingModelWriteResult = false
                     awaitingModelReadback = false
@@ -3366,6 +3641,10 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         calibrationSessionStore.withCaptureAvailability(
                                 state.copy(
                                     devicePlatformModel = null,
+                                    maintenance = ModelMaintenanceState(),
+                                    modelReadInProgress = false,
+                                    modelWriteError = null,
+                                    modelSelectionMade = false,
                                     deviceIdentity = null,
                                     deviceSensorProfile = null,
                                     deviceConfigGeneration = null,
@@ -3467,10 +3746,22 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             client.eventsWithEpoch.collect { stamped ->
                 if (stamped.epoch != client.currentConnectionEpoch) return@collect
                 val event = stamped.event
+                // The tracked SDK request owns maintenance replies, including unsupported-command NACKs.
+                if ((event is Event.Nack || event is Event.Error) && stamped.lastWrite?.line?.let { line ->
+                        when (line) {
+                            "DEVICE:INFO?", "DEVICE:SECURITY?", "DEVICE:MODEL?", "DEVICE:RESET_MODEL" -> true
+                            "EMPTY:GET", "EMPTY:SET_CURRENT", "EMPTY:CLEAR" -> _uiState.value.maintenance.repairSupported
+                            else -> line.startsWith("DEVICE:SET_MODEL ")
+                        }
+                    } == true
+                ) return@collect
                 when (event) {
+                    is Event.DeviceInfo, is Event.DeviceSecurity, is Event.ModelRecords, is Event.ModelWriteAck -> Unit
                     is Event.DeviceIdentity -> handleDeviceIdentity(event, stamped.epoch, stamped.lastWrite)
                     is Event.ProfileConfigResult -> handleProfileConfigResult(event, stamped.epoch, stamped.lastWrite)
-                    is Event.ProfileEmptyDistanceResult -> handleProfileEmptyDistanceResult(event, stamped.epoch)
+                    is Event.ProfileEmptyDistanceResult -> {
+                        if (!_uiState.value.maintenance.repairSupported) handleProfileEmptyDistanceResult(event, stamped.epoch)
+                    }
                     is Event.StreamSample -> {
                         if (_uiState.value.deviceConfigVerified &&
                             _uiState.value.streamSubscriptionConfirmed &&
@@ -3896,46 +4187,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
 
-                    is Event.CalibrationPoint -> _uiState.update { state ->
-                        val point = CalibrationPointUi(
-                            index = event.index,
-                            timestampMs = event.timestampMs,
-                            distanceMm = event.distanceMm,
-                            referenceWeightKg = event.referenceWeightKg,
-                            predictedWeightKg = event.predictedWeightKg,
-                            liveWeightKg = event.predictedWeightKg,
-                            stableWeightKg = event.predictedWeightKg,
-                            captureRoute = CalibrationCaptureRouteUi.DEVICE_STABLE_CAPTURE,
-                            visibleSampleValid = event.validFlag,
-                            stableFlag = event.stableFlag,
-                            validFlag = event.validFlag,
-                            raw = event.raw,
-                        )
-                        val nextPointCount = state.calibrationPoints.size + 1
-                        calibrationSessionStore.appendPoint(
-                            state = state,
-                            point = point,
-                            captureStatus = captureFeedback(
-                                kind = CaptureFeedbackKind.INFO,
-                                message = text(
-                                    R.string.capture_status_legacy_recorded,
-                                    nextPointCount,
-                                    point.index ?: nextPointCount,
-                                ),
-                                rawReason = point.captureRoute.name,
-                            ),
-                            lastAckOrError = text(
-                                R.string.message_calibration_point_recorded_with_count,
-                                nextPointCount,
-                            ),
-                        )
-                    }.also {
-                        persistSessions()
-                        appendSystemLog("[CAL_UI] pointRecorded count=${_uiState.value.calibrationPoints.size}")
-                        _uiState.value.latestCalibrationPoint?.let { point ->
-                            appendSystemLog(buildCalibrationCaptureResultLog(result = "success", point = point))
-                        }
-                    }
+                    is Event.CalibrationPoint -> handleCalibrationPoint(event, stamped.epoch, stamped.lastWrite)
 
                     is Event.EmptyDistanceResult -> {
                         if (_uiState.value.deviceConfigVerified) {
@@ -4086,6 +4338,36 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
+                    is Event.CalibrationModelReadError -> {
+                        if (_uiState.value.isDeviceConfigWritePending || _uiState.value.profileRuntimeRefreshPending ||
+                            profileSnapshotRefreshGate.predatesConfirmedSnapshot(stamped.epoch, stamped.lastWrite)
+                        ) return@collect
+                        val pending = pendingModelReadback
+                        if (awaitingModelReadback) {
+                            modelReadbackTimeoutJob?.cancel()
+                            awaitingModelReadback = false
+                            pendingModelReadback = null
+                        }
+                        emptyModelReadbackTimeoutJob?.cancel()
+                        val afterEmpty = emptyModelRefreshEpoch == stamped.epoch
+                        if (afterEmpty) {
+                            emptyModelRefreshEpoch = null
+                            emptyModelQuerySent = false
+                            emptyModelInvalidatedEpoch = stamped.epoch
+                        }
+                        _uiState.update { state -> state.copy(
+                            latestModel = null,
+                            weightModel = WeightModelState(status = WeightModelStatusUi.READ_FAILED),
+                            emptyModelReadbackPending = false,
+                            emptyModelReadbackNeedsReconnect = afterEmpty || state.emptyModelReadbackNeedsReconnect,
+                            writeModelStatus = pending?.let {
+                                writeModelFeedback(WriteModelFeedbackKind.FAILURE,
+                                    text(R.string.write_model_status_failure_with_reason, event.reason),
+                                    it.type, event.reason)
+                            } ?: state.writeModelStatus,
+                            lastAckOrError = formatNackMessage(event.reason),
+                        ) }
+                    }
                     is Event.CalibrationModel -> {
                         if (_uiState.value.profileRuntimeRefreshPending ||
                             _uiState.value.isDeviceConfigWritePending
@@ -4386,8 +4668,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         val systemLogs = mutableListOf<String>()
                         val acknowledgedManualStop = wavePendingLifecycleStore.hasPendingStop &&
                             event.raw.equals("ACK:OK", ignoreCase = true)
-                        val captureStatus = if (awaitingCalibrationCaptureResult) {
-                            awaitingCalibrationCaptureResult = false
+                        val captureStatus = if (pendingCapture?.matches(stamped.epoch, stamped.lastWrite) == true) {
+                            pendingCapture = null
                             calibrationCaptureTimeoutJob?.cancel()
                             calibrationCaptureTimeoutJob = null
                             systemLogs += "[CAL_AUDIT] captureAckUnexpected raw=${event.raw}"
@@ -4476,8 +4758,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         cancelPendingWaveStart("NACK:$reason")
                         cancelPendingWaveStop("NACK:$reason")
                         val systemLogs = mutableListOf<String>()
-                        val captureStatus = if (awaitingCalibrationCaptureResult) {
-                            awaitingCalibrationCaptureResult = false
+                        val captureStatus = if (pendingCapture?.matches(stamped.epoch, stamped.lastWrite) == true) {
+                            pendingCapture = null
                             calibrationCaptureTimeoutJob?.cancel()
                             calibrationCaptureTimeoutJob = null
                             systemLogs += "[CAL_AUDIT] captureFailed reason=$reason"
@@ -4531,8 +4813,8 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
                         cancelPendingWaveStart("ERROR:${event.reason}")
                         cancelPendingWaveStop("ERROR:${event.reason}")
                         val systemLogs = mutableListOf<String>()
-                        val captureStatus = if (awaitingCalibrationCaptureResult) {
-                            awaitingCalibrationCaptureResult = false
+                        val captureStatus = if (pendingCapture?.matches(stamped.epoch, stamped.lastWrite) == true) {
+                            pendingCapture = null
                             calibrationCaptureTimeoutJob?.cancel()
                             calibrationCaptureTimeoutJob = null
                             systemLogs += "[CAL_AUDIT] captureError reason=${event.reason}"
@@ -5695,7 +5977,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             val status = if (state.modelReadRetryAvailable || state.deviceConfigStatus == "正在读取设备状态") {
                 state.confirmedPlatformModel?.let { "设备已确认：${it.name}" }
             } else state.deviceConfigStatus
-            state.copy(profileRuntimeRefreshPending = false, modelReadRetryAvailable = false, deviceConfigStatus = status)
+            state.copy(profileRuntimeRefreshPending = false, modelReadRetryAvailable = !state.deviceConfigVerified && !state.legacyModelConfirmed, deviceConfigStatus = status)
         }
         if (_uiState.value.deviceConfigVerified) sendCalibrationGetModel()
     }
@@ -5801,7 +6083,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun isCaptureReferenceValid(input: String): Boolean {
         val value = input.toFloatOrNull() ?: return false
-        return value >= 0.0f
+        return value.isFinite() && value >= 0.0f
     }
 
     private fun hasCaptureDistanceSnapshot(state: UiState): Boolean {

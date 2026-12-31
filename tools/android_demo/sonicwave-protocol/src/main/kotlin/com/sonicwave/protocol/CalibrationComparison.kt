@@ -115,18 +115,25 @@ object CalibrationComparisonEngine {
         )
         val anchor = anchorResolution.distanceMm
         val reason = anchorResolution.failureReason
-        val sampleCount = sanitized.size
-        val rangeFailure = sanitized.firstOrNull {
-            it.distanceMm < validationDistanceRangeMm.start ||
-                it.distanceMm > validationDistanceRangeMm.endInclusive
-        }?.let { "DISTANCE_OUT_OF_RANGE" }
+        // The device-confirmed empty platform is an actual (distance, 0 kg)
+        // observation. Include it once when the operator only captured loads.
+        val fitSamples = if (anchor != null &&
+            sanitized.none { abs(it.referenceWeightKg) <= CALIBRATION_EMPTY_WEIGHT_EPSILON_KG }
+        ) {
+            sanitized + CalibrationFitSample(anchor, 0.0f)
+        } else {
+            sanitized
+        }
+        val rangeFailure = if ((anchor != null && anchor !in validationDistanceRangeMm) ||
+            fitSamples.any { it.distanceMm !in validationDistanceRangeMm }
+        ) "DISTANCE_OUT_OF_RANGE" else null
         val finalReason = reason ?: rangeFailure
 
         return CalibrationComparisonResult(
-            sampleCount = sampleCount,
+            sampleCount = sanitized.size,
             linear = fitCandidate(
                 type = CalibrationModelType.LINEAR,
-                samples = sanitized,
+                samples = fitSamples,
                 requiredPointCount = 2,
                 emptyDistanceMm = anchor,
                 failureReason = finalReason,
@@ -135,7 +142,7 @@ object CalibrationComparisonEngine {
             ),
             quadratic = fitCandidate(
                 type = CalibrationModelType.QUADRATIC,
-                samples = sanitized,
+                samples = fitSamples,
                 requiredPointCount = 3,
                 emptyDistanceMm = anchor,
                 failureReason = finalReason,

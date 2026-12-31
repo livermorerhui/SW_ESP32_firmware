@@ -40,8 +40,8 @@
   - 偏离超过危险带并持续 `dangerHoldTimeMs=700ms` → 停止原因 `RATIO_EXCEEDS_DANGER_BAND_HOLD`；
   - 偏离在安全带与危险带之间、超过 `abnormalRecoveryTimeMs=1500ms` 仍未恢复，再持续 700ms → 停止原因 `ABNORMAL_UNRECOVERED_HOLD_TIMEOUT`。
 - 动作：`LaserModule::handleFallStopCandidate()` → `SystemStateMachine::decideFallSuspectedAction()` → `applyFallSuspectedAction()`。摔倒保护开启时进入 `FAULT_STOP`（`ABNORMAL_STOP`）；关闭时只发 `EVT:SAFETY reason=FALL_SUSPECTED effect=WARNING_ONLY`。
-- 已不使用：`GlobalConfig.h` 的 `FALL_DW_DT_SUSPECT_TH` 与 `SystemStateMachine::onFallSuspected()` 无调用方（见进度表 S5e）。旧版“单帧体重变化率”说明已归档到 `docs/archive/02_safety_state/fall_detection_logic.md`。
-- 测试：状态机侧的摔倒动作与恢复由 `python3 tools/run_state_machine_unit_tests.py` 覆盖；`RhythmStateJudge` 的判定本身目前没有主机单测。
+- 已删除（2026-12-09，R3）：无调用方的 `FALL_DW_DT_SUSPECT_TH` 与 `SystemStateMachine::onFallSuspected()`。旧版“单帧体重变化率”说明已归档到 `docs/archive/02_safety_state/fall_detection_logic.md`。
+- 测试：状态机侧的摔倒动作与恢复由 `python3 tools/run_state_machine_unit_tests.py` 覆盖；`RhythmStateJudge` 的危险停波与摔倒候选判定由 `python3 tools/run_rhythm_state_judge_unit_tests.py` 覆盖（R4）。
 
 ### BLE Disconnected
 
@@ -92,7 +92,7 @@ Current owner split:
 
 - `LaserModule` owns presence / baseline / rhythm danger evidence and may only raise candidates.
 - `SystemStateMachine` owns final safety action, stop action, `stop_reason`, `stop_source`, visible reason, and `EVT:STOP / EVT:SAFETY / EVT:FAULT` emission.
-- `ProtocolCodec` owns the existing BLE line encoding only.
+- `CommandDecoder` / `EventEncoder` own the existing BLE line decoding and encoding only.
 - `BleTransport` owns critical-event delivery classification only.
 
 For `FALL_SUSPECTED`, the formal STOP export is `stop_reason=FALL_SUSPECTED`

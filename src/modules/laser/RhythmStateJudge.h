@@ -43,14 +43,25 @@ struct RhythmStateJudgeInput {
   // Laser installs use distance as the primary state signal. BASE/legacy
   // paths keep the original weight-based behavior.
   bool useDistance = false;
-  float distanceSafeBand = 0.01f;
-  float distanceDangerBand = 0.03f;
-  float distanceAdvisoryBand = 0.02f;
-  float distanceNearDangerBand = 0.025f;
+  // Defaults are the J100 bands; LaserModule selects the sensor's bands with
+  // applyDistanceBands(). Values live only in config/RhythmStateConfig.h.
   // Distance-mode fall thresholds use runtime distance units (mm / 100),
   // rather than the legacy kg/s and kg-drop thresholds.
-  float distanceFallRateThreshold = 0.10f;
-  float distanceMinimumCumulativeDrop = 0.10f;
+  float distanceSafeBand = kRhythmDistanceBandsJ100.safeBand;
+  float distanceDangerBand = kRhythmDistanceBandsJ100.dangerBand;
+  float distanceAdvisoryBand = kRhythmDistanceBandsJ100.advisoryBand;
+  float distanceNearDangerBand = kRhythmDistanceBandsJ100.nearDangerBand;
+  float distanceFallRateThreshold = kRhythmDistanceBandsJ100.fallRateThreshold;
+  float distanceMinimumCumulativeDrop = kRhythmDistanceBandsJ100.minimumCumulativeDrop;
+
+  void applyDistanceBands(const RhythmDistanceBands& bands) {
+    distanceSafeBand = bands.safeBand;
+    distanceDangerBand = bands.dangerBand;
+    distanceAdvisoryBand = bands.advisoryBand;
+    distanceNearDangerBand = bands.nearDangerBand;
+    distanceFallRateThreshold = bands.fallRateThreshold;
+    distanceMinimumCumulativeDrop = bands.minimumCumulativeDrop;
+  }
   bool userPresent = false;
   TopState topState = TopState::IDLE;
 };

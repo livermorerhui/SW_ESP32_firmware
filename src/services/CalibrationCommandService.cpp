@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-#include "HubAckBuilder.h"
+#include "services/CommandAckBuilder.h"
 #include "config/GlobalConfig.h"
 #include "core/VerboseSerial.h"
 #include "modules/laser/LaserModule.h"
@@ -32,7 +32,7 @@ bool CalibrationCommandService::handles(CmdType type) const {
 bool CalibrationCommandService::handle(const Command& command,
                                        String& outAck) const {
   if (!laserModule_) {
-    outAck = HubAckBuilder::simpleNack("CALIBRATION_SERVICE_UNAVAILABLE");
+    outAck = CommandAckBuilder::simpleNack("CALIBRATION_SERVICE_UNAVAILABLE");
     return false;
   }
 
@@ -41,22 +41,22 @@ bool CalibrationCommandService::handle(const Command& command,
     case CmdType::CAL_ZERO: {
       String reason;
       if (!laserModule_->clearCalibrationParameters(reason)) {
-        outAck = HubAckBuilder::simpleNack(reason);
+        outAck = CommandAckBuilder::simpleNack(reason);
         return false;
       }
       outAck = command.type == CmdType::CAL_ZERO
-          ? HubAckBuilder::calibrationZero()
-          : HubAckBuilder::ok();
+          ? CommandAckBuilder::calibrationZero()
+          : CommandAckBuilder::ok();
       return true;
     }
 
     case CmdType::SCALE_CAL: {
       String reason;
       if (!laserModule_->setParams(command.p1, command.p2, reason)) {
-        outAck = HubAckBuilder::simpleNack(reason);
+        outAck = CommandAckBuilder::simpleNack(reason);
         return false;
       }
-      outAck = HubAckBuilder::ok();
+      outAck = CommandAckBuilder::ok();
       return true;
     }
 
@@ -65,10 +65,10 @@ bool CalibrationCommandService::handle(const Command& command,
       String reason;
       if (!laserModule_->captureCalibrationPoint(
               command.capture.referenceWeightKg, capture, reason)) {
-        outAck = HubAckBuilder::simpleNack(reason);
+        outAck = CommandAckBuilder::simpleNack(reason);
         return false;
       }
-      outAck = HubAckBuilder::calibrationPoint(
+      outAck = CommandAckBuilder::calibrationPoint(
           capture.index,
           capture.ts_ms,
           capture.distanceMm,
@@ -81,8 +81,14 @@ bool CalibrationCommandService::handle(const Command& command,
 
     case CmdType::CAL_GET_MODEL: {
       CalibrationModel model{};
-      outAck = HubAckBuilder::calibrationModel(
-          model, laserModule_->getCalibrationModel(model));
+      bool ready = false;
+      String reason;
+      if (!laserModule_->readCalibrationModel(model, ready, reason)) {
+        outAck = "NACK:CAL_GET_MODEL reason=";
+        outAck += reason;
+        return false;
+      }
+      outAck = CommandAckBuilder::calibrationModel(model, ready);
       return true;
     }
 
@@ -98,19 +104,19 @@ bool CalibrationCommandService::handle(const Command& command,
       if (!laserModule_->setCalibrationModel(model, reason)) {
         SW_VERBOSE_SERIAL_PRINTF(
             "[CAL] SET_MODEL result=failure type=%s reason=%s\n",
-            HubAckBuilder::calibrationModelTypeName(model.type),
+            CommandAckBuilder::calibrationModelTypeName(model.type),
             reason.c_str());
-        outAck = HubAckBuilder::calibrationSetModelRejected(model.type, reason);
+        outAck = CommandAckBuilder::calibrationSetModelRejected(model.type, reason);
         return false;
       }
       SW_VERBOSE_SERIAL_PRINTF(
           "[CAL] SET_MODEL result=success type=%s ref=%.4f c0=%.6f c1=%.6f c2=%.6f\n",
-          HubAckBuilder::calibrationModelTypeName(model.type),
+          CommandAckBuilder::calibrationModelTypeName(model.type),
           model.referenceDistance,
           model.coefficients[0],
           model.coefficients[1],
           model.coefficients[2]);
-      outAck = HubAckBuilder::calibrationSetModel(model, true);
+      outAck = CommandAckBuilder::calibrationSetModel(model, true);
       return true;
     }
 
@@ -123,16 +129,16 @@ bool CalibrationCommandService::handle(const Command& command,
     case CmdType::CAL_CLEAR_WEIGHT_MODEL: {
       String reason;
       if (!laserModule_->clearWeightModel(reason)) {
-        outAck = HubAckBuilder::weightModelClearRejected(
+        outAck = CommandAckBuilder::weightModelClearRejected(
             reason, reason != "UNSUPPORTED");
         return false;
       }
-      outAck = HubAckBuilder::weightModelClear(false);
+      outAck = CommandAckBuilder::weightModelClear(false);
       return true;
     }
 
     default:
-      outAck = HubAckBuilder::unsupported();
+      outAck = CommandAckBuilder::unsupported();
       return false;
   }
 }
@@ -144,23 +150,30 @@ bool CalibrationCommandService::handleEmptyDistance(
     DeviceConfigSnapshot config{};
     String configReason;
     if (!laserModule_->getProfileConfig(config, configReason)) {
-      outAck = HubAckBuilder::emptyDistanceRejected("GET", "CONFIG_ERROR");
+      outAck = CommandAckBuilder::emptyDistanceRejected("GET", "CONFIG_ERROR");
       return false;
     }
     if (config.schema1Managed) {
+      if (config.platformModel == PlatformModel::PLUS &&
+          (config.laserState == ModelRecordState::INVALID ||
+           config.laserState == ModelRecordState::READ_FAILED)) {
+        outAck = CommandAckBuilder::emptyDistanceRejected("GET",
+            config.laserState == ModelRecordState::READ_FAILED ? "READ_FAILED" : "CONFIG_ERROR");
+        return false;
+      }
       ProfileEmptyDistanceRecord profileRecord{};
       if (config.platformModel == PlatformModel::PLUS &&
           config.sensorProfile != SensorProfileId::NONE) {
         String reason;
         if (!laserModule_->getProfileEmptyDistance(profileRecord, reason)) {
-          outAck = HubAckBuilder::emptyDistanceRejected("GET", reason);
+          outAck = CommandAckBuilder::emptyDistanceRejected("GET", reason);
           return false;
         }
       } else {
         profileRecord.sensorProfile = config.sensorProfile;
         profileRecord.configGeneration = config.generation;
       }
-      outAck = HubAckBuilder::profileEmptyDistance(
+      outAck = CommandAckBuilder::profileEmptyDistance(
           "GET", profileRecord.isSet,
           profileRecord.distanceMm, profileRecord.toleranceMm,
           profileRecord.sensorProfile, profileRecord.configGeneration,
@@ -172,7 +185,7 @@ bool CalibrationCommandService::handleEmptyDistance(
         (strcmp(laserModule_->sensorBackendName(), "LASER_485") == 0 ||
          strcmp(laserModule_->sensorBackendName(), "CYD3S1612_IIC") == 0);
     const bool ready = supported && laserModule_->getEmptyDistance(record);
-    outAck = HubAckBuilder::emptyDistance(
+    outAck = CommandAckBuilder::emptyDistance(
         "GET", supported,
         ready ? "SET" : (supported ? "UNSET" : "UNSUPPORTED"),
         ready ? record.distanceRuntime * LASER_DISTANCE_RUNTIME_DIVISOR : NAN,
@@ -189,7 +202,7 @@ bool CalibrationCommandService::handleEmptyDistance(
       outAck += reason;
       return false;
     }
-    outAck = HubAckBuilder::profileEmptyDistance(
+    outAck = CommandAckBuilder::profileEmptyDistance(
         "SET_CURRENT", true, saved.distanceMm, saved.toleranceMm,
         saved.sensorProfile, saved.configGeneration, saved.emptyRevision);
     return true;
@@ -201,12 +214,12 @@ bool CalibrationCommandService::handleEmptyDistance(
       const bool supported = laserModule_->laserInstalled() &&
           (strcmp(laserModule_->sensorBackendName(), "LASER_485") == 0 ||
            strcmp(laserModule_->sensorBackendName(), "CYD3S1612_IIC") == 0);
-      outAck = HubAckBuilder::emptyDistanceRejected("SET", reason, supported);
+      outAck = CommandAckBuilder::emptyDistanceRejected("SET", reason, supported);
       return false;
     }
     EmptyDistanceRecord record{};
     laserModule_->getEmptyDistance(record);
-    outAck = HubAckBuilder::emptyDistance(
+    outAck = CommandAckBuilder::emptyDistance(
         "SET", true, "SET",
         record.distanceRuntime * LASER_DISTANCE_RUNTIME_DIVISOR,
         record.toleranceRuntime * LASER_DISTANCE_RUNTIME_DIVISOR,
@@ -219,27 +232,27 @@ bool CalibrationCommandService::handleEmptyDistance(
     const bool supported = laserModule_->laserInstalled() &&
         (strcmp(laserModule_->sensorBackendName(), "LASER_485") == 0 ||
          strcmp(laserModule_->sensorBackendName(), "CYD3S1612_IIC") == 0);
-    outAck = HubAckBuilder::emptyDistanceRejected("CLEAR", reason, supported);
+    outAck = CommandAckBuilder::emptyDistanceRejected("CLEAR", reason, supported);
     return false;
   }
   DeviceConfigSnapshot config{};
   String configReason;
   if (!laserModule_->getProfileConfig(config, configReason)) {
-    outAck = HubAckBuilder::emptyDistanceRejected("CLEAR", "CONFIG_ERROR");
+    outAck = CommandAckBuilder::emptyDistanceRejected("CLEAR", "CONFIG_ERROR");
     return false;
   }
   if (config.schema1Managed) {
     ProfileEmptyDistanceRecord cleared{};
     if (!laserModule_->getProfileEmptyDistance(cleared, configReason)) {
-      outAck = HubAckBuilder::emptyDistanceRejected("CLEAR", configReason);
+      outAck = CommandAckBuilder::emptyDistanceRejected("CLEAR", configReason);
       return false;
     }
-    outAck = HubAckBuilder::profileEmptyDistance(
+    outAck = CommandAckBuilder::profileEmptyDistance(
         "CLEAR", false, NAN, NAN, cleared.sensorProfile,
         cleared.configGeneration, cleared.emptyRevision);
     return true;
   }
-  outAck = HubAckBuilder::emptyDistance(
+  outAck = CommandAckBuilder::emptyDistance(
       "CLEAR", true, "UNSET", NAN, NAN,
       laserModule_->sensorBackendName());
   return true;

@@ -15,6 +15,7 @@ public:
   bool handle(const Command& command, String& outAck) const;
 
 private:
+  bool handleModelCommand(const Command& command, String& outAck) const;
   bool handleGetProfileConfig(String& outAck) const;
   bool handleSetProfileConfig(
       const DeviceProfileConfigCommand& command,
